@@ -27,11 +27,14 @@
 
 ---
 
-Modern smartphone cameras are built to make every picture look hyper-sharp, spotless, and evenly lit — smoothing away real texture, flattening shadows, and repainting the scene before you even see it. Most "film filter" apps simply lay a color tint and artificial noise over that already-finished digital photo.
+Standard smartphone cameras apply heavy automatic denoising, sharpening, and HDR before saving a photo, and most film apps simply put a color filter and noise overlay on top of that finished JPEG. **SilverLab** bypasses the phone's built-in image processing, reads the raw light data directly from the camera sensor, and develops it on the GPU using a physical model of analog film.
 
-**SilverLab** takes a quieter, more honest path. It steps past your phone's automatic beauty and sharpening algorithms to capture the raw, untouched light straight from the camera sensor — and lets that light expose a virtual strip of analog film. Bright streetlights and lamps bloom with a soft crimson glow, harsh highlights fade gently like real celluloid, and living silver grain forms naturally inside the tones instead of sitting on top like a sticker.
+**How the algorithm works:**
+1. **Raw light capture:** Takes a single raw sensor frame — or captures up to 6 rapid RAW frames and aligns them in small tiles to reduce night noise naturally, without digital smoothing.
+2. **Negative development:** Maps linear light through real film response curves so bright areas roll off smoothly instead of clipping, simulates light scattering inside the film layers (including red halation around bright lamps), and generates 3D silver-halide grain directly inside the negative's density.
+3. **Lab scanning & printing:** Inverts the virtual negative through a chosen scanner or photographic paper profile (such as Fuji Frontier, Noritsu, or Kodak Endura) and saves the result as a standard JPEG or Ultra HDR photo.
 
-Shoot directly through a live film viewfinder, stack quiet multi-frame night shots without plastic smoothing, and collect your frames in classic 36-exposure rolls. Whenever you are ready, step into the pocket darkroom: choose iconic film stocks (*Kodak Portra, CineStill 800T, Ektachrome E100, Tri-X 400, Fujifilm Superia* and more), push or pull your development, pick the lab scanner or photographic paper, or tap a ready-made recipe when you simply want to shoot. You can also bring in RAW (DNG) photos from any other camera and develop them offline at your own pace.
+You can shoot through a live film viewfinder, organize shots into 36-frame virtual rolls, customize film stocks (*Kodak Portra, CineStill 800T, Ektachrome E100, Tri-X 400, Superia* and more), push/pull development, and ready-made recipes in the darkroom — or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
 > SilverLab is open-source and currently in active development (**v0.38 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0) page.
