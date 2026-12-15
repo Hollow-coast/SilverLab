@@ -4,7 +4,7 @@
 
 # SilverLab
 
-**Physical Analog Film Camera & OpenGL ES 3.0 Darkroom for Android**
+**Analog Film Camera & Pocket Darkroom for Android & iOS**
 
 [![Release](https://img.shields.io/badge/release-v0.38.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
@@ -27,12 +27,14 @@
 
 ---
 
-SilverLab is an open-source Android camera and offline darkroom that develops 10/12/14/16-bit Bayer `RAW_SENSOR` captures (as well as imported DNGs) through a physically-based silver-halide emulsion model on OpenGL ES 3.0.
+Modern smartphone cameras are built to make every picture look hyper-sharp, spotless, and evenly lit — smoothing away real texture, flattening shadows, and repainting the scene before you even see it. Most "film filter" apps simply lay a color tint and artificial noise over that already-finished digital photo.
 
-Instead of applying 1D filters to an ISP-processed 8-bit JPEG, it reads raw photon data directly from Camera2, disables hardware denoising and sharpening, and simulates spectral exposure, characteristic H&D curves, optical turbidity, halation, 3D Boolean Poisson grain, and photographic paper/scanner inversion.
+**SilverLab** takes a quieter, more honest path. It steps past your phone's automatic beauty and sharpening algorithms to capture the raw, untouched light straight from the camera sensor — and lets that light expose a virtual strip of analog film. Bright streetlights and lamps bloom with a soft crimson glow, harsh highlights fade gently like real celluloid, and living silver grain forms naturally inside the tones instead of sitting on top like a sticker.
+
+Shoot directly through a live film viewfinder, stack quiet multi-frame night shots without plastic smoothing, and collect your frames in classic 36-exposure rolls. Whenever you are ready, step into the pocket darkroom: choose iconic film stocks (*Kodak Portra, CineStill 800T, Ektachrome E100, Tri-X 400, Fujifilm Superia* and more), push or pull your development, pick the lab scanner or photographic paper, or tap a ready-made recipe when you simply want to shoot. You can also bring in RAW (DNG) photos from any other camera and develop them offline at your own pace.
 
 > [!NOTE]
-> SilverLab is currently in active development (**v0.38 beta**). Pre-built APKs are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0) page.
+> SilverLab is open-source and currently in active development (**v0.38 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0) page.
 
 ---
 
