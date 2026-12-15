@@ -86,15 +86,16 @@ Unedited exports developed directly on-device (OnePlus 13, Camera2 `RAW_SENSOR`)
 
 ## 🔬 Processing Pipeline
 
-`RAW_SENSOR (1× / Burst 6×)` → `Demosaic + LSM` → `Spectral & Emulsion` → `Paper / Scan + 3D LUT` → `JPEG / Ultra HDR`
+```mermaid
+flowchart TD
+    A["1. Capture<br/>RAW_SENSOR (1× / Burst 6×) → 16-bit DNG"]
+    B["2. Linear RAW (RGBA16F)<br/>5×5 Demosaic · LensShadingMap · 1/√N Denoise"]
+    C["3. Emulsion Physics<br/>10-Band Spectral · Halation · H&D · 3D Grain"]
+    D["4. Print & Color<br/>Paper / Scanner (C1+C2) → 33³ Tetrahedral LUT"]
+    E["5. Export<br/>JPEG + EXIF · Android 14+ Ultra HDR Gainmap"]
 
-| Stage | Operation |
-|---|---|
-| **1. Capture** | Camera2 `RAW_SENSOR` (1× or 6× `64×64` tile-aligned Burst RAW → 16-bit DNG) |
-| **2. Linear RAW** | Malvar–He–Cutler 5×5 demosaic, `LensShadingMap`, adaptive `1/√N` chroma denoise (`RGBA16F`) |
-| **3. Emulsion** | 10-band spectral (`410–680 nm`), turbidity, halation, H&D curve, 3D Boolean Poisson grain & DIR |
-| **4. Print / Scan** | Optical paper / scanner inversion (`C1+C2` LUT) + post-sRGB `33³` tetrahedral 3D LUT |
-| **5. Export** | JPEG + EXIF or Android 14+ Ultra HDR (ISO 21496-1 `Gainmap`) |
+    A --> B --> C --> D --> E
+```
 
 ---
 
