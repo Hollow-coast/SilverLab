@@ -1,0 +1,235 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* SilverLabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000001 /* SilverLabApp.swift */; };
+		A10000020000000000000001 /* FilmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000020000000000000001 /* FilmModels.swift */; };
+		A10000030000000000000001 /* AssetLoaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* AssetLoaders.swift */; };
+		A10000040000000000000001 /* MetalFilmEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* MetalFilmEngine.swift */; };
+		A10000050000000000000001 /* FilmEmulsion.metal in Sources */ = {isa = PBXBuildFile; fileRef = F10000050000000000000001 /* FilmEmulsion.metal */; };
+		A10000060000000000000001 /* RawCameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000060000000000000001 /* RawCameraManager.swift */; };
+		A10000070000000000000001 /* SplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000070000000000000001 /* SplashView.swift */; };
+		A10000080000000000000001 /* CameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000080000000000000001 /* CameraView.swift */; };
+		A10000090000000000000001 /* DarkroomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000090000000000000001 /* DarkroomView.swift */; };
+		A10000100000000000000001 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = F10000100000000000000001 /* assets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B10000010000000000000001 /* SilverLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SilverLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10000010000000000000001 /* SilverLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/SilverLabApp.swift; sourceTree = "<group>"; };
+		F10000020000000000000001 /* FilmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Models/FilmModels.swift; sourceTree = "<group>"; };
+		F10000030000000000000001 /* AssetLoaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/AssetLoaders.swift; sourceTree = "<group>"; };
+		F10000040000000000000001 /* MetalFilmEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/MetalFilmEngine.swift; sourceTree = "<group>"; };
+		F10000050000000000000001 /* FilmEmulsion.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = SilverLab/Engine/FilmEmulsion.metal; sourceTree = "<group>"; };
+		F10000060000000000000001 /* RawCameraManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Camera/RawCameraManager.swift; sourceTree = "<group>"; };
+		F10000070000000000000001 /* SplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/SplashView.swift; sourceTree = "<group>"; };
+		F10000080000000000000001 /* CameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/CameraView.swift; sourceTree = "<group>"; };
+		F10000090000000000000001 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/DarkroomView.swift; sourceTree = "<group>"; };
+		F10000100000000000000001 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../app/src/main/assets; sourceTree = "<group>"; };
+		F10000110000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SilverLab/Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C10000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		G10000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				F10000010000000000000001 /* SilverLabApp.swift */,
+				F10000020000000000000001 /* FilmModels.swift */,
+				F10000030000000000000001 /* AssetLoaders.swift */,
+				F10000040000000000000001 /* MetalFilmEngine.swift */,
+				F10000050000000000000001 /* FilmEmulsion.metal */,
+				F10000060000000000000001 /* RawCameraManager.swift */,
+				F10000070000000000000001 /* SplashView.swift */,
+				F10000080000000000000001 /* CameraView.swift */,
+				F10000090000000000000001 /* DarkroomView.swift */,
+				F10000100000000000000001 /* assets */,
+				F10000110000000000000001 /* Info.plist */,
+				G10000020000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G10000020000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B10000010000000000000001 /* SilverLab.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T10000010000000000000001 /* SilverLab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L10000020000000000000001 /* Build configuration list for PBXNativeTarget "SilverLab" */;
+			buildPhases = (
+				S10000010000000000000001 /* Sources */,
+				C10000010000000000000001 /* Frameworks */,
+				R10000010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SilverLab;
+			productName = SilverLab;
+			productReference = B10000010000000000000001 /* SilverLab.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P10000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = L10000010000000000000001 /* Build configuration list for PBXProject "SilverLab" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				ru,
+				Base,
+			);
+			mainGroup = G10000010000000000000001;
+			productRefGroup = G10000020000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T10000010000000000000001 /* SilverLab */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R10000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000100000000000000001 /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S10000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000010000000000000001 /* SilverLabApp.swift in Sources */,
+				A10000020000000000000001 /* FilmModels.swift in Sources */,
+				A10000030000000000000001 /* AssetLoaders.swift in Sources */,
+				A10000040000000000000001 /* MetalFilmEngine.swift in Sources */,
+				A10000050000000000000001 /* FilmEmulsion.metal in Sources */,
+				A10000060000000000000001 /* RawCameraManager.swift in Sources */,
+				A10000070000000000000001 /* SplashView.swift in Sources */,
+				A10000080000000000000001 /* CameraView.swift in Sources */,
+				A10000090000000000000001 /* DarkroomView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		D10000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D10000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D10000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 38;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SilverLab/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.38.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.silverlab.film.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D10000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 38;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SilverLab/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.38.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.silverlab.film.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		L10000010000000000000001 /* Build configuration list for PBXProject "SilverLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000010000000000000001 /* Debug */,
+				D10000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		L10000020000000000000001 /* Build configuration list for PBXNativeTarget "SilverLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000030000000000000001 /* Debug */,
+				D10000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = P10000010000000000000001 /* Project object */;
+}

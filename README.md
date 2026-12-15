@@ -8,7 +8,8 @@
 
 [![Release](https://img.shields.io/badge/release-v0.38.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
-[![OpenGL ES](https://img.shields.io/badge/GPU-OpenGL%20ES%203.0-5586A4?style=for-the-badge&logo=opengl&logoColor=white)](#processing-pipeline)
+[![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#ios-port-swift--metal)
+[![OpenGL ES](https://img.shields.io/badge/GPU-GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=opengl&logoColor=white)](#processing-pipeline)
 [![Tests](https://img.shields.io/badge/unit%20tests-90%20passing-26F7C7?style=for-the-badge)](#building-from-source)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
@@ -119,6 +120,15 @@ SilverLab runs on **Android 10–15 (`minSdk 29`, `targetSdk 35`)** and adapts w
 
 > [!TIP]
 > Tap the **`(i)`** button on the camera screen to run the built-in **Self-Test** (checks all bundled profiles and LUTs) or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
+
+---
+
+## 🍎 iOS Port (Swift + Metal)
+
+A native iOS target lives in [`ios/SilverLab.xcodeproj`](ios/SilverLab.xcodeproj) (iOS 17+, SwiftUI, AVFoundation 12-bit Bayer RAW & Apple ProRAW, Apple Metal compute shaders in `FilmEmulsion.metal`) sharing the exact same LUT and film profile assets from `app/src/main/assets/` without duplication.
+
+- **Build in Xcode:** open `ios/SilverLab.xcodeproj`, select your Apple ID under *Signing & Capabilities*, and run on an iPhone.
+- **Sideloading:** an unsigned `SilverLab-v0.38-ios-unsigned.ipa` (for AltStore / SideStore / Sideloadly) is attached to the [v0.38.0 release](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0).
 
 ---
 

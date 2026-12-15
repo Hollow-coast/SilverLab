@@ -1,0 +1,366 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct EmulsionParams {
+    float exposureEv;
+    float chemicalPush;
+    float grainScale;
+    float halationScale;
+    float printContrast;
+    float toeSoftness;
+    float shoulderSoftness;
+    float dirStrength;
+    float grainStrength;
+    float crystalRadius;
+    float crystalClumping;
+    float halationStrength;
+    float halationThreshold;
+    float dyeSaturation;
+    float paperGamma;
+    float shoulderRoll;
+    float blackCrush;
+    float shadowLift;
+    float scannerSat;
+    float formatScale;
+    int isMono;
+    int isReversal;
+    int viewAsNegative;
+    int vintageLens;
+    int mcSamples;
+    float3 gamma;
+    float3 dMin;
+    float3 dMax;
+    float3 halationTint;
+    float3 shadowSplit;
+    float3 midWarmth;
+    float3 paperWhite;
+    float4 cropRect; // minX, minY, spanX, spanY
+};
+
+struct Lut3DParams {
+    int lutSize;
+    float strength;
+    int hasGrainMat;
+    float grainAmt;
+    float3 grainRow0;
+    float3 grainRow1;
+    float3 grainRow2;
+};
+
+static inline uint pcgHash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+static inline float hashUnit(uint2 p, uint salt) {
+    uint h = pcgHash(p.x ^ (pcgHash(p.y) + 0x9E3779B9u + salt));
+    return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+static inline float3 linearToSrgb(float3 c) {
+    c = clamp(c, float3(0.0f), float3(1.0f));
+    float3 lo = c * 12.92f;
+    float3 hi = 1.055f * pow(c, float3(1.0f / 2.4f)) - 0.055f;
+    return select(hi, lo, c < float3(0.0031308f));
+}
+
+// 10-band smooth spectral reconstruction (410..680 nm) projected onto silver-halide layer sensitivities
+static inline float3 spectralEmulsionExposure(float3 linRgb) {
+    constexpr float br[10] = {0.01f, 0.02f, 0.03f, 0.05f, 0.09f, 0.19f, 0.48f, 0.82f, 0.94f, 0.98f};
+    constexpr float bg[10] = {0.04f, 0.09f, 0.22f, 0.56f, 0.80f, 0.74f, 0.48f, 0.16f, 0.05f, 0.01f};
+    constexpr float bb[10] = {0.95f, 0.89f, 0.75f, 0.39f, 0.11f, 0.07f, 0.04f, 0.02f, 0.01f, 0.01f};
+
+    constexpr float sB[10] = {0.26f, 0.34f, 0.24f, 0.11f, 0.04f, 0.01f, 0.00f, 0.00f, 0.00f, 0.00f};
+    constexpr float sG[10] = {0.01f, 0.03f, 0.09f, 0.18f, 0.28f, 0.24f, 0.12f, 0.04f, 0.01f, 0.00f};
+    constexpr float sR[10] = {0.00f, 0.00f, 0.01f, 0.02f, 0.05f, 0.12f, 0.26f, 0.28f, 0.17f, 0.09f};
+
+    float3 acc = float3(0.0f);
+    for (int i = 0; i < 10; i++) {
+        float spd = linRgb.r * br[i] + linRgb.g * bg[i] + linRgb.b * bb[i];
+        acc.r += spd * sR[i];
+        acc.g += spd * sG[i];
+        acc.b += spd * sB[i];
+    }
+    return max(acc, float3(0.0f));
+}
+
+static inline float3 hdNormalizedDensity(float3 H, float3 effGamma, float toeSoft, float shoulderSoft) {
+    float toeOffset = 0.0045f + toeSoft * 0.015f;
+    float shoulderFactor = 1.15f - 0.35f * shoulderSoft;
+    float3 logH = log2(max(H, float3(0.0f)) + float3(toeOffset));
+    float3 x = (logH + float3(2.47f)) * effGamma;
+    float3 sig = float3(1.0f) / (float3(1.0f) + exp(-x * shoulderFactor));
+
+    float logZero = log2(toeOffset);
+    float3 xZero = (float3(logZero) + float3(2.47f)) * effGamma;
+    float3 sigZero = float3(1.0f) / (float3(1.0f) + exp(-xZero * shoulderFactor));
+    return clamp((sig - sigZero) / max(float3(1.0f) - sigZero, float3(1e-4f)), float3(0.0f), float3(1.0f));
+}
+
+static inline float3 densityToPrint(float3 dn, float3 dWhite, float3 dMin, float3 dMax, float ge, float crush, float roll, float lift, int reversal) {
+    float3 p;
+    if (reversal == 1) {
+        p = pow(float3(10.0f), -(ge * 0.62f) * (float3(1.0f) - dn) * (dMax - dMin));
+    } else {
+        p = pow(float3(10.0f), ge * (dn - dWhite) * (dMax - dMin));
+    }
+    p = max(p - float3(crush), float3(0.0f)) / max(1.0f - crush, 1e-3f);
+    constexpr float knee = 0.72f;
+    float k = 1.0f + 4.0f * (1.0f - roll);
+    float3 over = max(p - float3(knee), float3(0.0f));
+    float3 compressed = float3(knee) + (1.0f - knee) * (float3(1.0f) - exp(-over / (1.0f - knee) * k));
+    p = select(p, compressed, p > float3(knee));
+    return p + lift * (float3(1.0f) - p) * (float3(1.0f) - p);
+}
+
+// Fast 3D Boolean Poisson grain cell evaluation (matching SilverLab density-domain crystal model)
+static inline float samplePoissonGrain(float2 pos, float normD, float sigmaR, uint salt) {
+    int2 cell = int2(floor(pos));
+    float2 fracP = pos - float2(cell);
+    float mu = clamp(normD * 2.8f, 0.05f, 3.6f);
+    float hit = 0.0f;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int2 nc = cell + int2(dx, dy);
+            uint h = pcgHash(uint(nc.x) ^ (pcgHash(uint(nc.y)) + salt));
+            float2 center = float2(dx, dy) + float2(float(h & 0xFFFFu), float(h >> 16u)) / 65535.0f;
+            float r = sigmaR * (0.65f + 0.70f * float(pcgHash(h) & 0xFFFFu) / 65535.0f);
+            float dist = length(fracP - center);
+            if (dist < r && (float(pcgHash(h ^ 0x517CC1B7u) & 0xFFFFu) / 65535.0f) < (mu * 0.30f)) {
+                hit = 1.0f;
+            }
+        }
+    }
+    return hit;
+}
+
+kernel void emulsionKernel(
+    texture2d<float, access::sample> inLinear [[texture(0)]],
+    texture2d<float, access::write> outSrgb [[texture(1)]],
+    constant EmulsionParams& P [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = outSrgb.get_width();
+    uint outH = outSrgb.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    float2 vUv = (float2(gid) + 0.5f) / float2(outW, outH);
+    float2 uv = clamp(P.cropRect.xy + vUv * P.cropRect.zw, float2(0.0f), float2(1.0f));
+    float2 texel = 1.0f / float2(inLinear.get_width(), inLinear.get_height());
+    float expMult = exp2(P.exposureEv);
+
+    // Depth-dependent optical turbidity (3-layer R/G/B lateral scattering)
+    float3 c0 = inLinear.sample(linSampler, uv).rgb;
+    float3 r1 = 0.25f * (
+        inLinear.sample(linSampler, uv + float2( texel.x, 0.0f)).rgb +
+        inLinear.sample(linSampler, uv + float2(-texel.x, 0.0f)).rgb +
+        inLinear.sample(linSampler, uv + float2(0.0f,  texel.y)).rgb +
+        inLinear.sample(linSampler, uv + float2(0.0f, -texel.y)).rgb
+    );
+    float3 linScattered = float3(
+        mix(c0.r, r1.r, 0.36f),
+        mix(c0.g, r1.g, 0.24f),
+        mix(c0.b, r1.b, 0.10f)
+    ) * expMult;
+
+    // Optional Vintage 35mm Lens Simulation (cos^4 vignette + corner softness + lateral CA)
+    if (P.vintageLens == 1) {
+        float2 centered = (uv - 0.5f) * 2.0f;
+        float r2 = dot(centered, centered);
+        float r = sqrt(r2);
+        float2 caDir = centered * (0.0017f * r2);
+        float rCa = inLinear.sample(linSampler, clamp(uv + caDir, float2(0.0f), float2(1.0f))).r * expMult;
+        float bCa = inLinear.sample(linSampler, clamp(uv - caDir * 0.85f, float2(0.0f), float2(1.0f))).b * expMult;
+        linScattered.r = mix(linScattered.r, rCa, smoothstep(0.18f, 0.95f, r));
+        linScattered.b = mix(linScattered.b, bCa, smoothstep(0.18f, 0.95f, r));
+
+        float edgeSoft = smoothstep(0.45f, 1.35f, r) * 0.55f;
+        if (edgeSoft > 0.01f) {
+            float2 off = texel * (2.2f + 2.0f * edgeSoft);
+            float3 softRgb = 0.25f * (
+                inLinear.sample(linSampler, clamp(uv + float2( off.x,  off.y), float2(0.0f), float2(1.0f))).rgb +
+                inLinear.sample(linSampler, clamp(uv + float2(-off.x,  off.y), float2(0.0f), float2(1.0f))).rgb +
+                inLinear.sample(linSampler, clamp(uv + float2( off.x, -off.y), float2(0.0f), float2(1.0f))).rgb +
+                inLinear.sample(linSampler, clamp(uv + float2(-off.x, -off.y), float2(0.0f), float2(1.0f))).rgb
+            ) * expMult;
+            linScattered = mix(linScattered, softRgb, edgeSoft);
+        }
+        float cosTheta = cos(min(r * 0.52f, 0.95f));
+        linScattered *= (cosTheta * cosTheta * cosTheta * cosTheta);
+    }
+
+    // 8-tap wide 630nm anti-halation base bounce
+    if (P.halationStrength * P.halationScale > 0.04f) {
+        float2 h1 = texel * 10.0f;
+        float2 h2 = texel * 24.0f;
+        float3 hSum =
+            inLinear.sample(linSampler, uv + float2( h1.x, 0.0f)).rgb +
+            inLinear.sample(linSampler, uv + float2(-h1.x, 0.0f)).rgb +
+            inLinear.sample(linSampler, uv + float2(0.0f,  h1.y)).rgb +
+            inLinear.sample(linSampler, uv + float2(0.0f, -h1.y)).rgb +
+            0.7f * (
+                inLinear.sample(linSampler, uv + float2( h2.x,  h2.y)).rgb +
+                inLinear.sample(linSampler, uv + float2(-h2.x,  h2.y)).rgb +
+                inLinear.sample(linSampler, uv + float2( h2.x, -h2.y)).rgb +
+                inLinear.sample(linSampler, uv + float2(-h2.x, -h2.y)).rgb
+            );
+        float3 hAvg = (hSum / 6.8f) * expMult;
+        float hLum = dot(hAvg, float3(0.2126f, 0.7152f, 0.0722f));
+        float ex = max(hLum - P.halationThreshold, 0.0f);
+        float weight = ex / (ex + 0.45f);
+        linScattered += hAvg * weight * P.halationTint * P.halationStrength * P.halationScale * 0.90f;
+    }
+
+    // Developer tank chemistry (push/pull alters gamma, Dmin, Dmax, clumping — never exposure)
+    float3 effGamma = P.gamma * max(1.0f + 0.20f * P.chemicalPush, 0.55f);
+    float3 effDMin = P.dMin + float3(0.045f * max(P.chemicalPush, 0.0f));
+    float3 effDMax = P.dMax + float3(0.10f * P.chemicalPush);
+    float effClumping = clamp(P.crystalClumping + 0.08f * max(P.chemicalPush, 0.0f), 0.1f, 0.92f);
+    float sigmaR = clamp(0.18f + 0.22f * effClumping, 0.14f, 0.42f);
+
+    // 10-band spectral emulsion exposure
+    float3 specLin = (P.isMono == 1) ? linScattered : mix(linScattered, spectralEmulsionExposure(linScattered), 0.60f);
+    float3 H = max(specLin, float3(0.0f));
+    float3 normD;
+    if (P.isMono == 1) {
+        float lumH = dot(H, float3(0.25f, 0.62f, 0.13f));
+        normD = float3(hdNormalizedDensity(float3(lumH), effGamma, P.toeSoftness, P.shoulderSoftness).r);
+    } else {
+        normD = hdNormalizedDensity(H, effGamma, P.toeSoftness, P.shoulderSoftness);
+        float meanD = (normD.r + normD.g + normD.b) * 0.333333f;
+        float peakD = max(normD.r, max(normD.g, normD.b));
+        float dirFade = 1.0f - smoothstep(0.75f, 0.95f, peakD);
+        normD = clamp(normD + (normD - float3(meanD)) * P.dirStrength * dirFade, float3(0.0f), float3(1.0f));
+    }
+
+    // 3D Boolean Poisson grain with realistic luma/chroma correlation (no digital RGB confetti)
+    float3 developedD = normD;
+    if (P.grainScale > 0.02f) {
+        float shortSide = float(min(inLinear.get_width(), inLinear.get_height()));
+        float2 aspect = float2(inLinear.get_width(), inLinear.get_height()) / max(shortSide, 1.0f);
+        float cells = min(2200.0f * max(P.formatScale, 0.25f) / max(P.crystalRadius * P.grainScale, 0.1f), 0.75f * shortSide);
+        float2 pos = uv * aspect * cells;
+        int samples = clamp(P.mcSamples, 1, 16);
+        float3 gSum = float3(0.0f);
+        for (int s = 0; s < samples; s++) {
+            float2 jitter = float2(hashUnit(gid, uint(s * 17 + 1)), hashUnit(gid, uint(s * 31 + 7))) - 0.5f;
+            float2 jp = pos + jitter * 0.8f;
+            if (P.isMono == 1) {
+                float g = samplePoissonGrain(jp, normD.r, sigmaR, 0x9E3779B9u + uint(s));
+                gSum += float3(g);
+            } else {
+                gSum.r += samplePoissonGrain(jp, normD.r, sigmaR, 0x13579BDFu + uint(s));
+                gSum.g += samplePoissonGrain(jp, normD.g, sigmaR, 0x2468ACE0u + uint(s));
+                gSum.b += samplePoissonGrain(jp, normD.b, sigmaR, 0x7F4A7C15u + uint(s));
+            }
+        }
+        float3 fluct = (gSum / float(samples)) - normD * 0.45f;
+        float amp = clamp(P.grainStrength * 0.34f * min(P.grainScale, 2.0f), 0.0f, 0.22f);
+        if (P.isMono == 1) {
+            developedD = clamp(normD + amp * fluct, float3(0.0f), float3(1.0f));
+        } else {
+            float lumaF = dot(fluct, float3(0.2126f, 0.7152f, 0.0722f));
+            float3 chromaF = fluct - float3(lumaF);
+            float meanD = (normD.r + normD.g + normD.b) * 0.333333f;
+            float chromaKeep = mix(0.22f, 0.38f, smoothstep(0.08f, 0.45f, meanD));
+            developedD = clamp(normD + amp * (float3(lumaF) + chromaF * chromaKeep), float3(0.0f), float3(1.0f));
+        }
+    }
+
+    float3 outCol;
+    if (P.viewAsNegative == 1) {
+        float3 filmD = (P.isReversal == 1)
+            ? (effDMin + (float3(1.0f) - developedD) * (effDMax - effDMin) * 0.72f)
+            : (effDMin + developedD * (effDMax - effDMin) * 0.85f);
+        outCol = linearToSrgb(pow(float3(10.0f), -filmD));
+    } else {
+        float3 dWhite = hdNormalizedDensity(float3(1.0f), effGamma, P.toeSoftness, P.shoulderSoftness);
+        float ge = 0.62f * max(P.paperGamma * P.printContrast, 0.35f);
+        float3 p = densityToPrint(developedD, dWhite, effDMin, effDMax, ge, P.blackCrush, P.shoulderRoll, P.shadowLift, P.isReversal);
+        float luma = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
+        p *= P.paperWhite;
+        float shadowMask = (1.0f - luma) * (1.0f - luma) * smoothstep(0.0f, 0.12f, luma);
+        p += P.shadowSplit * shadowMask;
+        p += P.midWarmth * 4.0f * luma * (1.0f - luma);
+        if (P.isMono == 0) {
+            float newL = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
+            p = mix(float3(newL), p, P.dyeSaturation * P.scannerSat);
+        }
+        outCol = linearToSrgb(p);
+    }
+
+    outSrgb.write(float4(clamp(outCol, float3(0.0f), float3(1.0f)), 1.0f), gid);
+}
+
+// Exact 6-tetrahedron tetrahedral interpolation on Metal texture3d (post-sRGB Output 3D LUT)
+static inline float3 sampleTetrahedral3D(texture3d<float, access::read> lut, float3 rgb, int size) {
+    float n1 = float(size - 1);
+    float3 p = clamp(rgb, float3(0.0f), float3(1.0f)) * n1;
+    uint3 c0 = clamp(uint3(floor(p)), uint3(0), uint3(size - 1));
+    uint3 c1 = min(c0 + uint3(1), uint3(size - 1));
+    float3 f = p - float3(c0);
+
+    float3 v000 = lut.read(c0).rgb;
+    float3 v111 = lut.read(c1).rgb;
+    float3 vA, vB;
+    float w0, wA, wB, w1;
+
+    if (f.r >= f.g) {
+        if (f.g >= f.b) {
+            vA = lut.read(uint3(c1.r, c0.g, c0.b)).rgb;
+            vB = lut.read(uint3(c1.r, c1.g, c0.b)).rgb;
+            w0 = 1.0f - f.r; wA = f.r - f.g; wB = f.g - f.b; w1 = f.b;
+        } else if (f.r >= f.b) {
+            vA = lut.read(uint3(c1.r, c0.g, c0.b)).rgb;
+            vB = lut.read(uint3(c1.r, c0.g, c1.b)).rgb;
+            w0 = 1.0f - f.r; wA = f.r - f.b; wB = f.b - f.g; w1 = f.g;
+        } else {
+            vA = lut.read(uint3(c0.r, c0.g, c1.b)).rgb;
+            vB = lut.read(uint3(c1.r, c0.g, c1.b)).rgb;
+            w0 = 1.0f - f.b; wA = f.b - f.r; wB = f.r - f.g; w1 = f.g;
+        }
+    } else {
+        if (f.b > f.g) {
+            vA = lut.read(uint3(c0.r, c0.g, c1.b)).rgb;
+            vB = lut.read(uint3(c0.r, c1.g, c1.b)).rgb;
+            w0 = 1.0f - f.b; wA = f.b - f.g; wB = f.g - f.r; w1 = f.r;
+        } else if (f.b > f.r) {
+            vA = lut.read(uint3(c0.r, c1.g, c0.b)).rgb;
+            vB = lut.read(uint3(c0.r, c1.g, c1.b)).rgb;
+            w0 = 1.0f - f.g; wA = f.g - f.b; wB = f.b - f.r; w1 = f.r;
+        } else {
+            vA = lut.read(uint3(c0.r, c1.g, c0.b)).rgb;
+            vB = lut.read(uint3(c1.r, c1.g, c0.b)).rgb;
+            w0 = 1.0f - f.g; wA = f.g - f.r; wB = f.r - f.b; w1 = f.b;
+        }
+    }
+    return w0 * v000 + wA * vA + wB * vB + w1 * v111;
+}
+
+kernel void outputLut3dKernel(
+    texture2d<float, access::read> inSrgb [[texture(0)]],
+    texture3d<float, access::read> lut3d [[texture(1)]],
+    texture2d<float, access::write> outSrgb [[texture(2)]],
+    constant Lut3DParams& P [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= outSrgb.get_width() || gid.y >= outSrgb.get_height()) return;
+    float3 src = inSrgb.read(gid).rgb;
+    float3 outCol = src;
+    if (P.strength > 0.0001f && P.lutSize >= 2) {
+        float3 mapped = sampleTetrahedral3D(lut3d, src, P.lutSize);
+        outCol = mix(src, mapped, P.strength);
+    }
+    if (P.hasGrainMat == 1 && P.grainAmt > 0.001f) {
+        float3 n = float3(
+            hashUnit(gid, 11u) + hashUnit(gid, 23u) - 1.0f,
+            hashUnit(gid, 37u) + hashUnit(gid, 53u) - 1.0f,
+            hashUnit(gid, 71u) + hashUnit(gid, 89u) - 1.0f
+        );
+        float3 delta = float3(dot(P.grainRow0, n), dot(P.grainRow1, n), dot(P.grainRow2, n)) * P.grainAmt;
+        outCol = clamp(outCol + delta, float3(0.0f), float3(1.0f));
+    }
+    outSrgb.write(float4(clamp(outCol, float3(0.0f), float3(1.0f)), 1.0f), gid);
+}

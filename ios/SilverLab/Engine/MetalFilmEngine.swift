@@ -1,0 +1,344 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Metal
+import Photos
+import UIKit
+
+struct RawCaptureData {
+    let dngData: Data?
+    let fallbackImage: UIImage?
+    let label: String
+}
+
+/// Apple Metal compute engine mirroring Android FilmGpuEngine + Lut3DRenderer (v0.38).
+final class MetalFilmEngine {
+    static let shared = MetalFilmEngine()
+
+    private let device: MTLDevice?
+    private let queue: MTLCommandQueue?
+    private let ciContext: CIContext?
+    private var emulsionPipe: MTLComputePipelineState?
+    private var lut3dPipe: MTLComputePipelineState?
+
+    private var cachedLutKey: String?
+    private var cachedLutTex: MTLTexture?
+    private var cachedLutSize: Int = 0
+
+    var gpuName: String { device?.name ?? "No Metal GPU" }
+
+    private struct EmulsionParams {
+        var exposureEv: Float
+        var chemicalPush: Float
+        var grainScale: Float
+        var halationScale: Float
+        var printContrast: Float
+        var toeSoftness: Float
+        var shoulderSoftness: Float
+        var dirStrength: Float
+        var grainStrength: Float
+        var crystalRadius: Float
+        var crystalClumping: Float
+        var halationStrength: Float
+        var halationThreshold: Float
+        var dyeSaturation: Float
+        var paperGamma: Float
+        var shoulderRoll: Float
+        var blackCrush: Float
+        var shadowLift: Float
+        var scannerSat: Float
+        var formatScale: Float
+        var isMono: Int32
+        var isReversal: Int32
+        var viewAsNegative: Int32
+        var vintageLens: Int32
+        var mcSamples: Int32
+        var gamma: SIMD3<Float>
+        var dMin: SIMD3<Float>
+        var dMax: SIMD3<Float>
+        var halationTint: SIMD3<Float>
+        var shadowSplit: SIMD3<Float>
+        var midWarmth: SIMD3<Float>
+        var paperWhite: SIMD3<Float>
+        var cropRect: SIMD4<Float>
+    }
+
+    private struct Lut3DParams {
+        var lutSize: Int32
+        var strength: Float
+        var hasGrainMat: Int32
+        var grainAmt: Float
+        var grainRow0: SIMD3<Float>
+        var grainRow1: SIMD3<Float>
+        var grainRow2: SIMD3<Float>
+    }
+
+    private init() {
+        let dev = MTLCreateSystemDefaultDevice()
+        self.device = dev
+        self.queue = dev?.makeCommandQueue()
+        if let dev = dev {
+            self.ciContext = CIContext(mtlDevice: dev, options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!])
+            if let lib = dev.makeDefaultLibrary() {
+                if let fn1 = lib.makeFunction(name: "emulsionKernel") {
+                    self.emulsionPipe = try? dev.makeComputePipelineState(function: fn1)
+                }
+                if let fn2 = lib.makeFunction(name: "outputLut3dKernel") {
+                    self.lut3dPipe = try? dev.makeComputePipelineState(function: fn2)
+                }
+            }
+        } else {
+            self.ciContext = nil
+        }
+    }
+
+    /// Decodes a Bayer RAW / ProRAW DNG into a linear RGBA16F Metal texture with ISP smoothing disabled.
+    func decodeLinearTexture(from capture: RawCaptureData, maxDim: Int) -> MTLTexture? {
+        guard let dev = device, let ctx = ciContext else { return nil }
+        var ciImage: CIImage?
+
+        if let dng = capture.dngData, let rawFilter = CIRAWFilter(imageData: dng, identifierHint: nil) {
+            rawFilter.isDraftModeEnabled = false
+            rawFilter.boostAmount = 0.0
+            rawFilter.boostShadowAmount = 0.0
+            rawFilter.luminanceNoiseReductionAmount = 0.0
+            rawFilter.colorNoiseReductionAmount = 0.25
+            rawFilter.sharpnessAmount = 0.0
+            rawFilter.contrastAmount = 0.0
+            ciImage = rawFilter.outputImage
+        } else if let img = capture.fallbackImage {
+            ciImage = CIImage(image: img)
+        }
+
+        guard var img = ciImage else { return nil }
+        let ext = img.extent
+        let scale = min(1.0, CGFloat(maxDim) / max(ext.width, ext.height))
+        if scale < 0.999 {
+            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let w = max(Int(img.extent.width.rounded()), 16)
+        let h = max(Int(img.extent.height.rounded()), 16)
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite]
+        guard let tex = dev.makeTexture(descriptor: desc),
+              let cmd = queue?.makeCommandBuffer() else { return nil }
+
+        let linCS = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        ctx.render(img, to: tex, commandBuffer: cmd, bounds: CGRect(x: img.extent.minX, y: img.extent.minY, width: CGFloat(w), height: CGFloat(h)), colorSpace: linCS)
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        return tex
+    }
+
+    func develop(
+        linearTex: MTLTexture,
+        settings: DevelopmentSettings,
+        cropRect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
+        mcSamples: Int = 4
+    ) -> UIImage? {
+        guard let dev = device, let q = queue, let pipe = emulsionPipe else { return nil }
+        let outW = linearTex.width
+        let outH = linearTex.height
+
+        let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH, mipmapped: false)
+        outDesc.usage = [.shaderRead, .shaderWrite]
+        guard let stage1Tex = dev.makeTexture(descriptor: outDesc),
+              let cmd = q.makeCommandBuffer(),
+              let enc = cmd.makeComputeCommandEncoder() else { return nil }
+
+        let s = settings.stock
+        let sc = settings.scanner
+        var params = EmulsionParams(
+            exposureEv: settings.exposureEv,
+            chemicalPush: settings.chemicalPushStops,
+            grainScale: settings.grainScale,
+            halationScale: settings.halationScale,
+            printContrast: settings.printContrast,
+            toeSoftness: s.toeSoftness,
+            shoulderSoftness: s.shoulderSoftness,
+            dirStrength: s.dirCouplerStrength,
+            grainStrength: s.grainStrength,
+            crystalRadius: s.crystalRadius,
+            crystalClumping: s.crystalClumping,
+            halationStrength: s.halationStrength,
+            halationThreshold: s.halationThreshold,
+            dyeSaturation: s.dyeSaturation,
+            paperGamma: sc.paperGamma,
+            shoulderRoll: sc.shoulderRoll,
+            blackCrush: sc.blackPointCrush,
+            shadowLift: sc.shadowLift,
+            scannerSat: sc.saturationBoost,
+            formatScale: settings.filmFormat.grainCellsScale,
+            isMono: s.isMonochrome ? 1 : 0,
+            isReversal: s.isReversal ? 1 : 0,
+            viewAsNegative: settings.viewAsNegative ? 1 : 0,
+            vintageLens: settings.vintageLensEnabled ? 1 : 0,
+            mcSamples: Int32(mcSamples),
+            gamma: s.gamma,
+            dMin: s.dMin,
+            dMax: s.dMax,
+            halationTint: s.halationTint,
+            shadowSplit: sc.shadowSplit,
+            midWarmth: sc.midtoneWarmth,
+            paperWhite: sc.paperWhite,
+            cropRect: cropRect
+        )
+
+        enc.setComputePipelineState(pipe)
+        enc.setTexture(linearTex, index: 0)
+        enc.setTexture(stage1Tex, index: 1)
+        enc.setBytes(&params, length: MemoryLayout<EmulsionParams>.stride, index: 0)
+        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        let grid = MTLSize(width: outW, height: outH, depth: 1)
+        enc.dispatchThreads(grid, threadsPerThreadgroup: tg)
+        enc.endEncoding()
+
+        var finalTex = stage1Tex
+
+        // Optional post-sRGB Output 3D LUT + latent table grain
+        if !settings.viewAsNegative, let lutPipe = lut3dPipe {
+            let (lutTex, lutSize, grainMat) = resolveOutputLut(settings: settings)
+            if lutTex != nil || grainMat != nil, let lutOut = dev.makeTexture(descriptor: outDesc), let enc2 = cmd.makeComputeCommandEncoder() {
+                let gm = grainMat ?? [Float](repeating: 0, count: 9)
+                var lp = Lut3DParams(
+                    lutSize: Int32(lutSize),
+                    strength: lutTex != nil ? 1.0 : 0.0,
+                    hasGrainMat: grainMat != nil ? 1 : 0,
+                    grainAmt: grainMat != nil ? 0.045 * settings.grainScale : 0.0,
+                    grainRow0: SIMD3(gm[0], gm[1], gm[2]),
+                    grainRow1: SIMD3(gm[3], gm[4], gm[5]),
+                    grainRow2: SIMD3(gm[6], gm[7], gm[8])
+                )
+                enc2.setComputePipelineState(lutPipe)
+                enc2.setTexture(stage1Tex, index: 0)
+                enc2.setTexture(lutTex ?? dummy3DTexture(), index: 1)
+                enc2.setTexture(lutOut, index: 2)
+                enc2.setBytes(&lp, length: MemoryLayout<Lut3DParams>.stride, index: 0)
+                enc2.dispatchThreads(grid, threadsPerThreadgroup: tg)
+                enc2.endEncoding()
+                finalTex = lutOut
+            }
+        }
+
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        return textureToUIImage(finalTex)
+    }
+
+    private func resolveOutputLut(settings: DevelopmentSettings) -> (MTLTexture?, Int, [Float]?) {
+        var activeLut: Lut3D? = nil
+        var cacheKey: String? = nil
+        var grainMat: [Float]? = nil
+
+        if let lutId = settings.outputLutId, !lutId.isEmpty {
+            if lutId.hasPrefix("latent:") {
+                let lid = String(lutId.dropFirst("latent:".count))
+                if let lp = LatentProfileRepository.shared.profile(forId: lid) {
+                    let idx = lp.tableIndex(forEv: settings.exposureEv)
+                    activeLut = lp.exposureTables[idx]
+                    cacheKey = "latent:\(lid):\(idx)"
+                    if settings.grainMode == .table {
+                        grainMat = lp.sampleMidGrainMatrix(ev: settings.exposureEv)
+                    }
+                }
+            } else if let lut = Lut3DRepository.shared.lut(forId: lutId) {
+                activeLut = lut
+                cacheKey = "olut:\(lutId)"
+            }
+        }
+
+        if let lut = activeLut, let key = cacheKey {
+            if cachedLutKey == key, let hit = cachedLutTex {
+                return (hit, cachedLutSize, grainMat)
+            }
+            if let tex = uploadLut3D(lut) {
+                cachedLutKey = key
+                cachedLutTex = tex
+                cachedLutSize = lut.size
+                return (tex, lut.size, grainMat)
+            }
+        }
+        return (nil, 0, grainMat)
+    }
+
+    private func uploadLut3D(_ lut: Lut3D) -> MTLTexture? {
+        guard let dev = device else { return nil }
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type3D
+        desc.pixelFormat = .rgba32Float
+        desc.width = lut.size
+        desc.height = lut.size
+        desc.depth = lut.size
+        desc.usage = [.shaderRead]
+        guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
+        let rgba = lut.toRgbaFloat16Ready()
+        rgba.withUnsafeBytes { ptr in
+            tex.replace(
+                region: MTLRegionMake3D(0, 0, 0, lut.size, lut.size, lut.size),
+                mipmapLevel: 0,
+                slice: 0,
+                withBytes: ptr.baseAddress!,
+                bytesPerRow: lut.size * 4 * MemoryLayout<Float>.stride,
+                bytesPerImage: lut.size * lut.size * 4 * MemoryLayout<Float>.stride
+            )
+        }
+        return tex
+    }
+
+    private func dummy3DTexture() -> MTLTexture? {
+        guard let dev = device else { return nil }
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type3D
+        desc.pixelFormat = .rgba32Float
+        desc.width = 2; desc.height = 2; desc.depth = 2
+        desc.usage = [.shaderRead]
+        return dev.makeTexture(descriptor: desc)
+    }
+
+    private func textureToUIImage(_ tex: MTLTexture) -> UIImage? {
+        let w = tex.width
+        let h = tex.height
+        let bytesPerRow = w * 4
+        var bytes = [UInt8](repeating: 0, count: bytesPerRow * h)
+        tex.getBytes(&bytes, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let cg = CGImage(
+                width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow, space: cs,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+              ) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Exports developed UIImage to Apple Photos (with JPEG quality 0.97).
+    func exportToPhotos(image: UIImage, completion: @escaping (Result<String, Error>) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(domain: "SilverLab", code: 1, userInfo: [NSLocalizedDescriptionKey: "Photos permission denied"])))
+                }
+                return
+            }
+            guard let jpegData = image.jpegData(compressionQuality: 0.97) else {
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(domain: "SilverLab", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encoding failed"])))
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .photo, data: jpegData, options: nil)
+            }) { ok, err in
+                DispatchQueue.main.async {
+                    if ok {
+                        completion(.success("Saved to Photos"))
+                    } else {
+                        completion(.failure(err ?? NSError(domain: "SilverLab", code: 3, userInfo: nil)))
+                    }
+                }
+            }
+        }
+    }
+}

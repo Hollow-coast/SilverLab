@@ -7,6 +7,9 @@ captures/
 *.apk.idsig
 *.idsig
 *.aab
+*.ipa
+ios/build/
+ios/DerivedData/
 *.ap_
 *.dex
 apk-dist/
