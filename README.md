@@ -14,6 +14,10 @@
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
+  <b>🇺🇸 English</b> &nbsp;|&nbsp; <a href="README_RU.md">🇷🇺 Русский</a>
+</p>
+
+<p>
   <a href="#screenshots">Screenshots</a> •
   <a href="#sample-photos">Samples</a> •
   <a href="#processing-pipeline">Pipeline</a> •
@@ -27,14 +31,14 @@
 
 ---
 
-Standard smartphone cameras apply heavy automatic denoising, sharpening, and HDR before saving a photo, and most film apps simply put a color filter and noise overlay on top of that finished JPEG. **SilverLab** bypasses the phone's built-in image processing, reads the raw light data directly from the camera sensor, and develops it on the GPU using a physical model of analog film.
+Standard smartphone cameras run aggressive automatic denoising, sharpening, and tone mapping before saving an 8-bit JPEG, and typical film apps only apply a color overlay on top of that finished picture. **SilverLab** bypasses the phone's built-in ISP processing, reads linear 10–16-bit Bayer `RAW_SENSOR` data straight from the camera sensor, and develops it on the GPU (**Vulkan 1.1 Compute / OpenGL ES 3.0** on Android, **Apple Metal** on iOS) using a physical model of analog silver-halide film.
 
-**How the algorithm works:**
-1. **Raw light capture:** Takes a single raw sensor frame — or captures up to 6 rapid RAW frames and aligns them in small tiles to reduce night noise naturally, without digital smoothing.
-2. **Negative development:** Maps linear light through real film response curves so bright areas roll off smoothly instead of clipping, simulates light scattering inside the film layers (including red halation around bright lamps), and generates 3D silver-halide grain directly inside the negative's density.
-3. **Lab scanning & printing:** Inverts the virtual negative through a chosen scanner or photographic paper profile (such as Fuji Frontier, Noritsu, or Kodak Endura) and saves the result as a standard JPEG or Ultra HDR photo.
+**How the pipeline works:**
+1. **Linear RAW capture:** Captures a single `RAW_SENSOR` frame — or aligns and merges up to 6 rapid Bayer frames (`64×64` tiles) to cut night noise naturally without digital smoothing, archiving the result as a 16-bit Adobe DNG.
+2. **Emulsion & optical physics:** Applies `LensShadingMap` correction, 10-band spectral reconstruction (`410–680 nm`), **2D Radix-2 FFT physical halation** (Lorentzian substrate reflection around bright light sources), datasheet H&D characteristic curves, and **3D Boolean Poisson silver-halide grain** directly inside the negative's optical density.
+3. **Lab scanning & printing:** Inverts the virtual negative through a chosen scanner or photographic paper profile (*Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura RA-4, Ilford Multigrade FB*), optional `33³` tetrahedral 3D LUTs, and exports either a standard JPEG or an Android 14+ **Ultra HDR (`Gainmap`)** photo.
 
-You can shoot through a live film viewfinder, organize shots into 36-frame virtual rolls, customize film stocks (*Kodak Portra, CineStill 800T, Ektachrome E100, Tri-X 400, Superia* and more), push/pull development, and ready-made recipes in the darkroom — or import DNG files from any other camera to develop offline.
+Shoot through a minimalist live film viewfinder with optical zoom pills and collapsible controls, collect shots in 36-frame virtual rolls, compare **Original RAW vs. Developed Film** at up to `16×` zoom in the darkroom, or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
 > SilverLab is open-source and currently in active development (**v0.39 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0) page.
@@ -110,7 +114,7 @@ flowchart TD
 - **Pure Camera2 `RAW_SENSOR`:** disables `NOISE_REDUCTION_MODE` and `EDGE_MODE`, applies `STATISTICS_LENS_SHADING_CORRECTION_MAP` during demosaicing, and uses `SENSOR_FORWARD_MATRIX1` for calibrated linear sRGB conversion.
 - **Multi-Frame Burst 6× RAW:** captures up to 6 rapid Bayer frames, aligns each `64×64` tile in even-pixel steps (preserving CFA phase), merges with shot-noise-aware Huber/Cauchy outlier rejection, and saves the merged negative as a standard **16-bit uncompressed Adobe DNG 1.4** (`DngWriter`).
 - **DNG Import & 35mm Roll Archive:** opens external DNG files (including Lossless JPEG SOF3 tiled/stripped DNGs) and organizes captured negatives into 36-frame virtual rolls.
-- **Controls:** hardware **Volume Up / Down** shutter, tap-to-focus/meter, live RGB histogram, focus peaking, manual ISO/shutter, and bilingual **Russian / English (`RU / EN`)** interface.
+- **Minimalist Viewfinder & Controls:** unobstructed 3:4 liveview with collapsible top Tools/Exposure drawer (`⚙️`) and bottom Film/Recipes tray, hardware-calibrated optical zoom switcher (`0.7× / 1× / 3.3×` from `SENSOR_INFO_PHYSICAL_SIZE`) with a floating focal-length bubble (`15mm / 22mm / 73mm`), hardware **Volume Up / Down** shutter, **Original RAW (`ORIG`)** comparison & pannable `4×–16×` Grain Microscope in Darkroom, and full **Russian / English (`RU / EN`)** localization.
 
 ### Emulsion, Optics & Output
 - **Vulkan 1.1 Compute "Ultra Lab" (Android):** optional native C++/SPIR-V compute backend (`libsilverlab_vk.so`) with **2D Radix-2 FFT physical substrate halation** (pre-H&D Lorentzian PSF), **tiled 32–64 ray R2 Quasi-Monte-Carlo 3D silver-halide emulsion**, workgroup-shared DIR Eberhard micro-contrast, thermal-adaptive ray count, and native **FP16** (`VK_KHR_shader_float16_int8`) with automatic fallback to OpenGL ES 3.0.
@@ -147,7 +151,7 @@ SilverLab runs on **Android 10–15 (`minSdk 29`, `targetSdk 35`)** and adapts w
 - **Devices without `RAW_SENSOR`:** installable and usable as an offline DNG darkroom via **Import DNG**.
 
 > [!TIP]
-> Tap the **`(i)`** button on the camera screen to run the built-in **Self-Test** (checks all bundled profiles and LUTs) or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
+> Open the **`⚙️` Tools** drawer on the camera screen and tap **Diagnostics** to check Vulkan / GLES GPU status, run the built-in **Self-Test** (checks all bundled profiles and LUTs), or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
 
 ---
 
@@ -156,13 +160,13 @@ SilverLab runs on **Android 10–15 (`minSdk 29`, `targetSdk 35`)** and adapts w
 A native iOS target lives in [`ios/SilverLab.xcodeproj`](ios/SilverLab.xcodeproj) (iOS 17+, SwiftUI, AVFoundation 12-bit Bayer RAW & Apple ProRAW, Apple Metal compute shaders in `FilmEmulsion.metal`) sharing the exact same LUT and film profile assets from `app/src/main/assets/` without duplication.
 
 - **Build in Xcode:** open `ios/SilverLab.xcodeproj`, select your Apple ID under *Signing & Capabilities*, and run on an iPhone.
-- **Sideloading:** an unsigned `SilverLab-v0.38-ios-unsigned.ipa` (for AltStore / SideStore / Sideloadly) is attached to the [v0.38.0 release](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0).
+- **Sideloading:** an unsigned `SilverLab-v0.38-ios-unsigned.ipa` (for AltStore / SideStore / Sideloadly) is attached to the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0) page.
 
 ---
 
 ## 🧪 Building from Source
 
-**Requirements:** JDK 17, Android SDK (API 35), Gradle 8.9.
+**Requirements:** JDK 17, Android SDK (API 35), Android NDK `27.2.12479018`, CMake `3.22.1`, Gradle 8.9.
 
 ```bash
 git clone https://github.com/Hollow-coast/SilverLab.git
