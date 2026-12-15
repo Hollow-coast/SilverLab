@@ -6,10 +6,10 @@
 
 **Analog Film Camera & Pocket Darkroom for Android & iOS**
 
-[![Release](https://img.shields.io/badge/release-v0.38.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0)
+[![Release](https://img.shields.io/badge/release-v0.39.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#ios-port-swift--metal)
-[![OpenGL ES](https://img.shields.io/badge/GPU-GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=opengl&logoColor=white)](#processing-pipeline)
+[![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#processing-pipeline)
 [![Tests](https://img.shields.io/badge/unit%20tests-90%20passing-26F7C7?style=for-the-badge)](#building-from-source)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
@@ -37,7 +37,7 @@ Standard smartphone cameras apply heavy automatic denoising, sharpening, and HDR
 You can shoot through a live film viewfinder, organize shots into 36-frame virtual rolls, customize film stocks (*Kodak Portra, CineStill 800T, Ektachrome E100, Tri-X 400, Superia* and more), push/pull development, and ready-made recipes in the darkroom — or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
-> SilverLab is open-source and currently in active development (**v0.38 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0) page.
+> SilverLab is open-source and currently in active development (**v0.39 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0) page.
 
 ---
 
@@ -113,6 +113,7 @@ flowchart TD
 - **Controls:** hardware **Volume Up / Down** shutter, tap-to-focus/meter, live RGB histogram, focus peaking, manual ISO/shutter, and bilingual **Russian / English (`RU / EN`)** interface.
 
 ### Emulsion, Optics & Output
+- **Vulkan 1.1 Compute "Ultra Lab" (Android):** optional native C++/SPIR-V compute backend (`libsilverlab_vk.so`) with **2D Radix-2 FFT physical substrate halation** (pre-H&D Lorentzian PSF), **tiled 32–64 ray R2 Quasi-Monte-Carlo 3D silver-halide emulsion**, workgroup-shared DIR Eberhard micro-contrast, thermal-adaptive ray count, and native **FP16** (`VK_KHR_shader_float16_int8`) with automatic fallback to OpenGL ES 3.0.
 - **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`), 9 sampled Fotufilm H&D profiles (`SLFP`), 3 stock-matched C1+C2 paper LUT pairs (`SLL1`), 11 post-sRGB `33³` tetrahedral Output 3D LUTs (`7 MIT` + `4 CC BY-SA`), and all **12 × 7-EV (`-4..+2 EV`)** latent spectral & dye-grain tables (`SLLT0001`).
 - **Grain Synthesis:** 3D Boolean Poisson silver-halide model (Newson et al., IPOL 2017) in the optical density domain with luminance-weighted chroma correlation, plus optional `9³×7×9` latent dye-grain tables.
 - **Physical Push / Pull:** modifies developer tank contrast (`γ`), base fog (`Dmin`), `Dmax`, and crystal clumping without adding artificial digital exposure gain.

@@ -1,0 +1,148 @@
+#include "vulkan_engine.h"
+
+#include <android/bitmap.h>
+#include <android/log.h>
+#include <jni.h>
+
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "SilverLabVK", __VA_ARGS__)
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeProbeAvailable(JNIEnv*, jobject) {
+    return silverlab::VulkanEngine::instance().probe().available ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeSupportsFp16(JNIEnv*, jobject) {
+    return silverlab::VulkanEngine::instance().probe().supportsFp16 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeGetSummary(JNIEnv* env, jobject) {
+    const auto caps = silverlab::VulkanEngine::instance().probe();
+    return env->NewStringUTF(caps.summary.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeGetDeviceName(JNIEnv* env, jobject) {
+    const auto caps = silverlab::VulkanEngine::instance().probe();
+    return env->NewStringUTF(caps.deviceName.c_str());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraLab(
+    JNIEnv* env,
+    jobject,
+    jobject linearFloatDirectBuf,
+    jint width,
+    jint height,
+    jintArray intParams,       // [rayCount, isMono, isSlide, isNeg]
+    jfloatArray floatParams,   // [expGain, pushPull, grainStr, grainScale, halStr, dirStr, vintageLens, tempShift,
+                               //  gammaR,G,B,Dmax, dminR,G,B,shoulderSoft, scanGainR,G,B,contrast, scanShadR,G,B,sat,
+                               //  psfHalRadius, psfTurbRadius, psfR, psfG, psfB, psfThresh] (30 floats)
+    jobject outBitmap,
+    jobject progressCallback   // ProgressListener { fun onProgress(fraction: Float) } or null
+) {
+    if (!linearFloatDirectBuf || !intParams || !floatParams || !outBitmap) return JNI_FALSE;
+
+    const auto* linearPtr = static_cast<const float*>(env->GetDirectBufferAddress(linearFloatDirectBuf));
+    const jlong linearCap = env->GetDirectBufferCapacity(linearFloatDirectBuf);
+    const jlong neededBytes = static_cast<jlong>(width) * static_cast<jlong>(height) * 4LL * sizeof(float);
+    if (!linearPtr || linearCap < neededBytes) {
+        LOGE("Invalid linear buffer: ptr=%p cap=%lld need=%lld", linearPtr, (long long)linearCap, (long long)neededBytes);
+        return JNI_FALSE;
+    }
+
+    if (env->GetArrayLength(intParams) < 4 || env->GetArrayLength(floatParams) < 30) {
+        LOGE("Parameter arrays too small");
+        return JNI_FALSE;
+    }
+
+    jint ip[4];
+    jfloat fp[30];
+    env->GetIntArrayRegion(intParams, 0, 4, ip);
+    env->GetFloatArrayRegion(floatParams, 0, 30, fp);
+
+    silverlab::UltraLabUniforms u{};
+    u.width = width;
+    u.height = height;
+    u.tileX = 0;
+    u.tileY = 0;
+    u.rayCount = ip[0];
+    u.isMonochrome = ip[1];
+    u.isSlide = ip[2];
+    u.isNegativeOutput = ip[3];
+
+    u.exposureGain = fp[0];
+    u.pushPullStops = fp[1];
+    u.grainStrength = fp[2];
+    u.grainScale = fp[3];
+    u.halationStrength = fp[4];
+    u.dirStrength = fp[5];
+    u.vintageLens = fp[6];
+    u.colorTempShift = fp[7];
+
+    for (int i = 0; i < 4; ++i) u.gammaRGB[i] = fp[8 + i];
+    for (int i = 0; i < 4; ++i) u.dminRGB[i] = fp[12 + i];
+    for (int i = 0; i < 4; ++i) u.scannerGainRGB[i] = fp[16 + i];
+    for (int i = 0; i < 4; ++i) u.scannerShadowRGB[i] = fp[20 + i];
+
+    silverlab::HalationPsfConfig psf{};
+    psf.halationRadius = fp[24];
+    psf.turbidityRadius = fp[25];
+    psf.redWeight = fp[26];
+    psf.greenWeight = fp[27];
+    psf.blueWeight = fp[28];
+    psf.highlightThreshold = fp[29];
+
+    AndroidBitmapInfo bmpInfo{};
+    if (AndroidBitmap_getInfo(env, outBitmap, &bmpInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        bmpInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+        static_cast<int>(bmpInfo.width) != width ||
+        static_cast<int>(bmpInfo.height) != height) {
+        LOGE("Output bitmap mismatch: %ux%u fmt=%d expected %dx%d",
+             bmpInfo.width, bmpInfo.height, bmpInfo.format, width, height);
+        return JNI_FALSE;
+    }
+
+    void* bmpPixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, outBitmap, &bmpPixels) != ANDROID_BITMAP_RESULT_SUCCESS || !bmpPixels) {
+        LOGE("AndroidBitmap_lockPixels failed");
+        return JNI_FALSE;
+    }
+
+    jmethodID onProgMethod = nullptr;
+    if (progressCallback) {
+        jclass cls = env->GetObjectClass(progressCallback);
+        if (cls) {
+            onProgMethod = env->GetMethodID(cls, "onProgress", "(F)V");
+            env->DeleteLocalRef(cls);
+        }
+    }
+
+    const bool ok = silverlab::VulkanEngine::instance().runUltraLab(
+        linearPtr,
+        width,
+        height,
+        u,
+        psf,
+        static_cast<uint32_t*>(bmpPixels),
+        [&](float frac) {
+            if (progressCallback && onProgMethod) {
+                env->CallVoidMethod(progressCallback, onProgMethod, static_cast<jfloat>(frac));
+                if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+        }
+    );
+
+    AndroidBitmap_unlockPixels(env, outBitmap);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeShutdown(JNIEnv*, jobject) {
+    silverlab::VulkanEngine::instance().shutdown();
+}
+
+} // extern "C"

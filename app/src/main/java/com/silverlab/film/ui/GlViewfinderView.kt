@@ -95,6 +95,10 @@ class GlViewfinderView(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        val renderer = GLES30.glGetString(GLES30.GL_RENDERER) ?: "Unknown GLES"
+        val version = GLES30.glGetString(GLES30.GL_VERSION) ?: ""
+        com.silverlab.film.debug.DebugLogExporter.gpuRendererInfo =
+            if (version.isNotBlank()) "$renderer ($version)" else renderer
         // A new EGL context invalidates previously created LUT textures; rebuild them lazily.
         curveLutTex = 0
         curveLutProfileId = null

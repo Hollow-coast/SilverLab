@@ -7,3 +7,10 @@
 # Keep the Kotlin coroutines service loader metadata used by Dispatchers
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+
+# Keep JNI Vulkan Compute bridge and progress callback
+-keep class com.silverlab.film.engine.VulkanComputeBridge { *; }
+-keep interface com.silverlab.film.engine.VulkanComputeBridge$ProgressListener { *; }
+-keep class * implements com.silverlab.film.engine.VulkanComputeBridge$ProgressListener {
+    public void onProgress(float);
+}

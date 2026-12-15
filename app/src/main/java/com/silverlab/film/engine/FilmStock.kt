@@ -84,7 +84,9 @@ data class DevelopmentSettings(
     // v3.6: Android 14+ (API 34+) Ultra HDR Gain Map export for OLED highlights & halation glow
     val ultraHdrEnabled: Boolean = true,
     // v3.7: Vintage 35mm lens optical simulation (cos^4 vignetting, edge softness, lateral CA)
-    val vintageLensEnabled: Boolean = false
+    val vintageLensEnabled: Boolean = false,
+    // v0.39: Vulkan 1.1 Compute "Ultra Lab" HQ backend (2D FFT PSF halation + 32-64 ray R2 QMC + FP16)
+    val ultraLabVulkan: Boolean = true
 )
 
 object FilmStocks {

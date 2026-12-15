@@ -335,8 +335,8 @@ class SampledProfileTest {
         assertTrue(spektra.contains("Modified by SilverLab"))
         assertTrue(Credits.FOTUFILM_ATTRIBUTION.contains("© MUAStudio Inc., CC BY-SA 4.0"))
         assertTrue(Credits.SPEKTRAFILM_ATTRIBUTION.contains("© MUAStudio") == false)
-        assertEquals("SILVERLAB 0.38", Credits.APP_VERSION_LABEL)
-        assertEquals("SilverLab 0.38", Credits.SOFTWARE_TAG)
+        assertEquals("SILVERLAB 0.39", Credits.APP_VERSION_LABEL)
+        assertEquals("SilverLab 0.39", Credits.SOFTWARE_TAG)
 
         // Attribution strings must not be mixed: each data set has its own credits file.
         assertFalse(spektra.contains("MUAStudio"))
@@ -346,8 +346,8 @@ class SampledProfileTest {
     @Test fun buildVersionIs34AndManifestsCarryAttribution() {
         val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("versionCode = 38"))
-        assertTrue(gradle.contains("versionName = \"0.38.0\""))
+        assertTrue(gradle.contains("versionCode = 39"))
+        assertTrue(gradle.contains("versionName = \"0.39.0\""))
         val filmManifest = File(assetsDir("filmprofiles"), "manifest.json").readText()
         assertTrue(filmManifest.contains("CC BY-SA 4.0"))
         assertTrue(filmManifest.contains("MUAStudio Inc."))

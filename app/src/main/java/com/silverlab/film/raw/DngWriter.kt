@@ -26,7 +26,7 @@ object DngWriter {
     fun writeBayerDng(
         file: File,
         frame: RawFrame,
-        softwareTag: String = "SilverLab 0.38"
+        softwareTag: String = "SilverLab 0.39"
     ) {
         val bayer = frame.bayerData ?: throw IllegalArgumentException("RawFrame has no Bayer data")
         val w = frame.width

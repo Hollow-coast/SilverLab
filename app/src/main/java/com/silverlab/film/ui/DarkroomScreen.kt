@@ -1020,6 +1020,47 @@ fun DarkroomScreen(
                                 )
                             }
                         }
+                        if (com.silverlab.film.engine.VulkanComputeBridge.isAvailable) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = AppStrings.tr(
+                                        "VULKAN ULTRA LAB (64-RAY + FFT)",
+                                        "VULKAN ULTRA LAB (64 ЛУЧА + FFT)"
+                                    ),
+                                    color = Color(0xFF9A9AA6),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (settings.ultraLabVulkan) Color(0xFF152426) else Color(0xFF1E1E24))
+                                        .border(
+                                            1.dp,
+                                            if (settings.ultraLabVulkan) Color(0xFF26F7C7) else Color(0xFF2E2E38),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { onSettingsChange(settings.copy(ultraLabVulkan = !settings.ultraLabVulkan)) }
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (settings.ultraLabVulkan) {
+                                            if (com.silverlab.film.engine.VulkanComputeBridge.supportsFp16) "VK FP16" else "VK FP32"
+                                        } else AppStrings.off,
+                                        color = if (settings.ultraLabVulkan) Color(0xFF26F7C7) else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 8.5.sp
+                                    )
+                                }
+                            }
+                        }
                         DarkroomSlider(
                             label = AppStrings.slHalation,
                             valueText = String.format(Locale.US, "%.0f%%", settings.halationScale * 100f),

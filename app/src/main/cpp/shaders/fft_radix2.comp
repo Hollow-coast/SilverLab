@@ -1,0 +1,108 @@
+#version 450
+
+// 512-point Radix-2 Cooley-Tukey 1D FFT / IFFT in workgroup shared memory.
+// Processes R, G, B complex channels simultaneously (12,288 bytes shared memory < 16 KB Vulkan min).
+// Dispatched with 512 workgroups: horizontal pass (axis == 0), then vertical pass (axis == 1).
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Packed complex RGB: 3 x vec2 = 6 floats per texel (stored as two vec4s or flat vec2 array).
+// Using flat vec2 arrays with stride 3 for clean alignment: index = (y * 512 + x) * 3 + ch
+layout(std430, set = 0, binding = 0) readonly buffer InComplex {
+    vec2 inData[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutComplex {
+    vec2 outData[];
+};
+
+layout(push_constant) uniform FftParams {
+    int axis;       // 0 = horizontal (rows), 1 = vertical (cols)
+    float dir;      // +1.0 = forward FFT, -1.0 = inverse IFFT
+    float invScale; // 1.0 for forward, 1.0/512.0 for inverse
+    int pad;
+} pc;
+
+shared vec2 sR[512];
+shared vec2 sG[512];
+shared vec2 sB[512];
+
+const float TWO_PI = 6.28318530717958647692;
+
+uint bitrev9(uint x) {
+    x = ((x & 0x55555555u) << 1u) | ((x & 0xAAAAAAAAu) >> 1u);
+    x = ((x & 0x33333333u) << 2u) | ((x & 0xCCCCCCCCu) >> 2u);
+    x = ((x & 0x0F0F0F0Fu) << 4u) | ((x & 0xF0F0F0F0u) >> 4u);
+    x = ((x & 0x00FF00FFu) << 8u) | ((x & 0xFF00FF00u) >> 8u);
+    return x >> 7u; // 16-bit reverse shifted to 9 bits (0..511)
+}
+
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+uint bufIndex(uint line, uint pos) {
+    uint x = (pc.axis == 0) ? pos : line;
+    uint y = (pc.axis == 0) ? line : pos;
+    return (y * 512u + x) * 3u;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;   // 0..255
+    uint line = gl_WorkGroupID.x;        // 0..511
+
+    uint p0 = tid;
+    uint p1 = tid + 256u;
+
+    uint r0 = bitrev9(p0);
+    uint r1 = bitrev9(p1);
+
+    uint idx0 = bufIndex(line, p0);
+    uint idx1 = bufIndex(line, p1);
+
+    sR[r0] = inData[idx0 + 0u];
+    sG[r0] = inData[idx0 + 1u];
+    sB[r0] = inData[idx0 + 2u];
+
+    sR[r1] = inData[idx1 + 0u];
+    sG[r1] = inData[idx1 + 1u];
+    sB[r1] = inData[idx1 + 2u];
+
+    barrier();
+
+    for (uint stage = 0u; stage < 9u; stage++) {
+        uint halfM = 1u << stage;
+        uint m = halfM << 1u;
+        uint group = tid >> stage;
+        uint j = tid & (halfM - 1u);
+
+        uint i0 = group * m + j;
+        uint i1 = i0 + halfM;
+
+        float angle = pc.dir * (-TWO_PI) * float(j) / float(m);
+        vec2 w = vec2(cos(angle), sin(angle));
+
+        vec2 uR = sR[i0]; vec2 tR = cmul(w, sR[i1]);
+        vec2 uG = sG[i0]; vec2 tG = cmul(w, sG[i1]);
+        vec2 uB = sB[i0]; vec2 tB = cmul(w, sB[i1]);
+
+        barrier();
+
+        sR[i0] = uR + tR; sR[i1] = uR - tR;
+        sG[i0] = uG + tG; sG[i1] = uG - tG;
+        sB[i0] = uB + tB; sB[i1] = uB - tB;
+
+        barrier();
+    }
+
+    uint out0 = bufIndex(line, p0);
+    uint out1 = bufIndex(line, p1);
+
+    outData[out0 + 0u] = sR[p0] * pc.invScale;
+    outData[out0 + 1u] = sG[p0] * pc.invScale;
+    outData[out0 + 2u] = sB[p0] * pc.invScale;
+
+    outData[out1 + 0u] = sR[p1] * pc.invScale;
+    outData[out1 + 1u] = sG[p1] * pc.invScale;
+    outData[out1 + 2u] = sB[p1] * pc.invScale;
+}

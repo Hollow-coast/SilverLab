@@ -36,6 +36,9 @@ object DebugLogExporter {
     @Volatile
     var gpuRendererInfo: String = "Pending GL init"
 
+    @Volatile
+    var vulkanInfo: String = "Not probed"
+
     @Synchronized
     fun log(category: String, message: String) {
         val line = "${tsFmt.format(Date())} [$category] $message"
@@ -92,6 +95,7 @@ object DebugLogExporter {
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         sb.appendLine("Tier: ${DeviceTier.summary()}")
         sb.appendLine("GPU: $gpuRendererInfo")
+        sb.appendLine("Vulkan: $vulkanInfo")
         sb.appendLine("Self-Test: ${runSelfTest()}")
         if (extraContext.isNotBlank()) {
             sb.appendLine("\n--- Active State ---")
@@ -132,7 +136,7 @@ object DebugLogExporter {
             try {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "SilverLab 0.38 Bug Report ($ts)")
+                    putExtra(Intent.EXTRA_SUBJECT, "SilverLab 0.39 Bug Report ($ts)")
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }

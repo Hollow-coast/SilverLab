@@ -88,7 +88,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val tier = com.silverlab.film.engine.DeviceTier.detect(applicationContext)
-        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.38 — ${com.silverlab.film.engine.DeviceTier.summary()}")
+        com.silverlab.film.engine.VulkanComputeBridge.probe()
+        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.39 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
         FilmProfileRepository.init(applicationContext)
         PaperLutRepository.init(applicationContext)
         Lut3DRepository.init(applicationContext)
@@ -306,11 +307,18 @@ private fun SilverLabApp(
                             }
                         )
                     } else {
+                        val useVk = devSettings.ultraLabVulkan && com.silverlab.film.engine.VulkanComputeBridge.isAvailable
+                        val rays = if (useVk) {
+                            com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
+                        } else {
+                            tier.hqMonteCarloRays
+                        }
                         gpuEngine.develop(
                             frame = frame,
                             settings = devSettings,
                             maxDimension = tier.exportMaxDim,
-                            monteCarloRays = tier.hqMonteCarloRays,
+                            monteCarloRays = rays,
+                            useVulkanUltraLab = useVk,
                             isCancelled = { renderEpoch.get() != myEpoch },
                             onProgress = { pct, partialBmp, doneB ->
                                 activity.runOnUiThread {
@@ -451,6 +459,13 @@ private fun SilverLabApp(
                             try {
                                 val t0 = System.nanoTime()
                                 val hiRes = withContext(glDispatcher) {
+                                    val useVk = !isCrop && devSettings.ultraLabVulkan &&
+                                        com.silverlab.film.engine.VulkanComputeBridge.isAvailable
+                                    val exportRays = if (useVk) {
+                                        com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
+                                    } else {
+                                        settlingSamples
+                                    }
                                     gpuEngine.develop(
                                         frame = activeFrame,
                                         settings = devSettings,
@@ -458,7 +473,8 @@ private fun SilverLabApp(
                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                         targetViewportWidth = cropVpW,
                                         targetViewportHeight = cropVpH,
-                                        monteCarloRays = settlingSamples,
+                                        monteCarloRays = exportRays,
+                                        useVulkanUltraLab = useVk,
                                         isCancelled = { renderEpoch.get() != myEpoch },
                                         onProgress = { pct, _, doneB ->
                                             activity.runOnUiThread {
@@ -585,7 +601,7 @@ private fun SilverLabApp(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SILVERLAB 0.38",
+                    text = "SILVERLAB 0.39",
                     color = Color(0xFFE88D4F),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 22.sp,

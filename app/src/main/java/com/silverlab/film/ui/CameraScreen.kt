@@ -203,7 +203,7 @@ fun CameraScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "SILVERLAB 0.38",
+                    text = "SILVERLAB 0.39",
                     color = SafelightAmber,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -734,7 +734,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.38 — Diagnostics & Tools", "SilverLab 0.38 — Диагностика и тесты"),
+                    AppStrings.tr("SilverLab 0.39 — Diagnostics & Tools", "SilverLab 0.39 — Диагностика и тесты"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp
                 )
@@ -746,7 +746,8 @@ fun CameraScreen(
                 ) {
                     Text(
                         text = "TIER: ${com.silverlab.film.engine.DeviceTier.summary()}\n" +
-                            "GPU: ${com.silverlab.film.debug.DebugLogExporter.gpuRendererInfo}",
+                            "GLES: ${com.silverlab.film.debug.DebugLogExporter.gpuRendererInfo}\n" +
+                            "VK:   ${com.silverlab.film.engine.VulkanComputeBridge.summary}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.5.sp,
                         color = PeakingCyan
@@ -903,7 +904,7 @@ fun CameraScreen(
             containerColor = PanelBg,
             titleContentColor = SafelightAmber,
             textContentColor = Color.White,
-            title = { Text("SilverLab 0.38 — About & Credits", fontFamily = FontFamily.Monospace, fontSize = 14.sp) },
+            title = { Text("SilverLab 0.39 — About & Credits", fontFamily = FontFamily.Monospace, fontSize = 14.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),

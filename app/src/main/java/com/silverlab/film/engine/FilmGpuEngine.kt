@@ -125,6 +125,7 @@ class FilmGpuEngine {
         targetViewportWidth: Int = 0,
         targetViewportHeight: Int = 0,
         monteCarloRays: Int = 16,
+        useVulkanUltraLab: Boolean = false,
         isCancelled: (() -> Boolean)? = null,
         onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null
     ): DevelopResult? {
@@ -157,6 +158,24 @@ class FilmGpuEngine {
 
         if (isCancelled?.invoke() == true) return null
 
+        // v0.39: Optional Vulkan 1.1 Compute "Ultra Lab" backend (2D FFT physical PSF halation +
+        // tiled 32-64 ray R2 Quasi-Monte-Carlo 3D silver-halide emulsion + DIR Eberhard + FP16).
+        // Falls back transparently to OpenGL ES 3.0 if unavailable or cancelled.
+        val isFullFrame = targetViewportWidth == 0 && targetViewportHeight == 0 &&
+            cropUvRect.size >= 4 &&
+            cropUvRect[0] <= 0.001f && cropUvRect[1] <= 0.001f &&
+            cropUvRect[2] >= 0.999f && cropUvRect[3] >= 0.999f
+        if (useVulkanUltraLab && isFullFrame && VulkanComputeBridge.probe()) {
+            val vkRes = tryDevelopWithVulkanUltraLab(
+                settings = settings,
+                rayCount = monteCarloRays.coerceIn(24, 64),
+                isCancelled = isCancelled,
+                onProgress = onProgress
+            )
+            if (vkRes != null) return vkRes
+            if (isCancelled?.invoke() == true) return null
+        }
+
         renderHalation(settings)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
@@ -173,6 +192,106 @@ class FilmGpuEngine {
             isCancelled = isCancelled,
             onProgress = onProgress
         )
+    }
+
+    private fun tryDevelopWithVulkanUltraLab(
+        settings: DevelopmentSettings,
+        rayCount: Int,
+        isCancelled: (() -> Boolean)?,
+        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?
+    ): DevelopResult? {
+        if (linearWidth <= 0 || linearHeight <= 0 || bufBFbo == 0) return null
+        val byteCount = linearWidth.toLong() * linearHeight.toLong() * 4L * 4L
+        if (byteCount > 280L * 1024L * 1024L) return null // safety guard against OOM
+
+        val linBuf = try {
+            ByteBuffer.allocateDirect(byteCount.toInt()).order(ByteOrder.nativeOrder())
+        } catch (_: OutOfMemoryError) {
+            return null
+        }
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufBFbo)
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
+        GLES30.glReadPixels(0, 0, linearWidth, linearHeight, GLES30.GL_RGBA, GLES30.GL_FLOAT, linBuf)
+        val glErr = GLES30.glGetError()
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        if (glErr != GLES30.GL_NO_ERROR) {
+            Log.w(TAG, "GL_FLOAT readback unsupported (0x${Integer.toHexString(glErr)}), falling back to GLES 3.0")
+            return null
+        }
+        if (isCancelled?.invoke() == true) return null
+
+        val totalCrystalsBillions =
+            (linearWidth.toFloat() * linearHeight.toFloat() * rayCount.toFloat()) / 1_000_000_000f
+
+        var vkBmp = VulkanComputeBridge.developUltraLab(
+            linearFloatBuf = linBuf,
+            width = linearWidth,
+            height = linearHeight,
+            settings = settings,
+            rayCount = rayCount,
+            onProgress = { frac ->
+                val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                onProgress?.invoke(pct, null, totalCrystalsBillions * frac)
+            }
+        ) ?: return null
+
+        if (isCancelled?.invoke() == true) {
+            vkBmp.recycle()
+            return null
+        }
+
+        // Apply optional post-sRGB 33^3 Output 3D LUT on top of Vulkan Ultra Lab output
+        if (!settings.viewAsNegative && !settings.outputLutId.isNullOrBlank()) {
+            val lutId = settings.outputLutId
+            var activeLut: Lut3D? = null
+            var activeCacheKey: String? = null
+            if (lutId.startsWith("latent:")) {
+                val lp = LatentProfileRepository.profileForId(lutId.removePrefix("latent:"))
+                if (lp != null) {
+                    val stopIdx = lp.tableIndexForEv(settings.exposureEv)
+                    activeLut = lp.exposureTables[stopIdx]
+                    activeCacheKey = "latent:${lp.id}:$stopIdx"
+                }
+            } else {
+                val lut = Lut3DRepository.lutForId(lutId)
+                if (lut != null) {
+                    activeLut = lut
+                    activeCacheKey = "olut:$lutId"
+                }
+            }
+            if (activeLut != null && activeCacheKey != null) {
+                val texIds = IntArray(1)
+                GLES30.glGenTextures(1, texIds, 0)
+                val tmpTex = texIds[0]
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tmpTex)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, vkBmp, 0)
+
+                lut3dRenderer.uploadLutIfNeeded(activeCacheKey, activeLut)
+                ensureLutOutFbo(linearWidth, linearHeight)
+                lut3dRenderer.render(
+                    inputTexId = tmpTex,
+                    targetFbo = lutOutFbo,
+                    width = linearWidth,
+                    height = linearHeight,
+                    strength = 1.0f,
+                    grainMatrix3x3 = null,
+                    grainAmount = 0f,
+                    drawQuad = ::drawQuad
+                )
+                GLES30.glFinish()
+                val graded = readFramebufferToBitmap(linearWidth, linearHeight, 1)
+                GLES30.glDeleteTextures(1, texIds, 0)
+                vkBmp.recycle()
+                vkBmp = graded
+            }
+        }
+
+        return DevelopResult(vkBmp, totalCrystalsBillions)
     }
 
     /**
