@@ -1,0 +1,1107 @@
+package com.silverlab.film.ui
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.silverlab.film.engine.DevelopmentSettings
+import com.silverlab.film.engine.FilmFormat
+import com.silverlab.film.engine.FilmProfileRepository
+import com.silverlab.film.engine.FilmStocks
+import com.silverlab.film.engine.GrainMode
+import com.silverlab.film.engine.LabRecipe
+import com.silverlab.film.engine.LabRecipes
+import com.silverlab.film.engine.LatentProfileRepository
+import com.silverlab.film.engine.Lut3DRepository
+import com.silverlab.film.engine.PaperLutRepository
+import com.silverlab.film.engine.ScannerProfiles
+import com.silverlab.film.raw.RawFrame
+import java.util.Locale
+
+private val SafelightAmber = Color(0xFFE88D4F)
+private val MicroscopeCyan = Color(0xFF26F7C7)
+private val MonteCarloGold = Color(0xFFFFD166)
+private val DarkroomBg = Color(0xFF0B0B0D)
+private val PanelBg = Color(0xFF16161A)
+
+@Composable
+fun DarkroomScreen(
+    rawFrame: RawFrame,
+    developedBitmap: Bitmap?,
+    settings: DevelopmentSettings,
+    activeRecipeId: String?,
+    microscopeZoom: Int,
+    microscopeCenter: Offset,
+    auto3dMonteCarlo: Boolean,
+    is3dComplete: Boolean,
+    crystalsBillions: Float,
+    monteCarloProgress: Int?,
+    isDeveloping: Boolean,
+    lastDevelopTimeMs: Long,
+    saveStatus: String?,
+    onDismissSaveStatus: () -> Unit = {},
+    errorMessage: String?,
+    onDismissError: () -> Unit,
+    onToggleAuto3d: () -> Unit,
+    onSelectRecipe: (LabRecipe) -> Unit,
+    onSettingsChange: (DevelopmentSettings) -> Unit,
+    onMicroscopeChange: (Int, Offset) -> Unit,
+    onTrigger3dNow: () -> Unit,
+    onSaveToGallery: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler {
+        if (microscopeZoom > 1) {
+            onMicroscopeChange(1, Offset(0.5f, 0.5f))
+        } else {
+            onBack()
+        }
+    }
+
+    var activeTab by remember { mutableIntStateOf(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkroomBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Top Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(onClick = {
+                if (microscopeZoom > 1) onMicroscopeChange(1, Offset(0.5f, 0.5f))
+                else onBack()
+            }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                val modeTitle = when {
+                    microscopeZoom > 1 -> "3D POISSON MICROSCOPE (${microscopeZoom}× • 24 RAYS/PX)"
+                    settings.viewAsNegative && settings.stock.isReversal -> "E-6 POSITIVE SLIDE LIGHT TABLE"
+                    settings.viewAsNegative -> "${settings.stock.process} DEVELOPED NEGATIVE"
+                    is3dComplete -> String.format(Locale.US, "✓ %.1fB GRAIN SAMPLES", crystalsBillions)
+                    else -> "${settings.stock.name} → ${settings.scanner.name.substringBefore(" (")}"
+                }
+                Text(
+                    text = modeTitle.uppercase(),
+                    color = when {
+                        microscopeZoom > 1 -> MicroscopeCyan
+                        is3dComplete -> MonteCarloGold
+                        else -> SafelightAmber
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${rawFrame.summaryString()} • ${lastDevelopTimeMs}ms GPU",
+                    color = Color(0xFF8E8E9A),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onSaveToGallery, enabled = developedBitmap != null) {
+                Icon(Icons.Default.Download, contentDescription = "Export JPEG", tint = SafelightAmber)
+            }
+        }
+
+        // Main Film Viewport
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .clipToBounds()
+                .pointerInput(microscopeZoom, microscopeCenter) {
+                    if (microscopeZoom > 1) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val sensX = 1.0f / (size.width.coerceAtLeast(1) * microscopeZoom.toFloat())
+                            val sensY = 1.0f / (size.height.coerceAtLeast(1) * microscopeZoom.toFloat())
+                            val halfSpan = 0.5f / microscopeZoom.toFloat()
+                            val newX = (microscopeCenter.x - dragAmount.x * sensX)
+                                .coerceIn(halfSpan, 1f - halfSpan)
+                            val newY = (microscopeCenter.y + dragAmount.y * sensY)
+                                .coerceIn(halfSpan, 1f - halfSpan)
+                            onMicroscopeChange(microscopeZoom, Offset(newX, newY))
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (developedBitmap != null) {
+                Image(
+                    bitmap = developedBitmap.asImageBitmap(),
+                    contentDescription = "Developed Film",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (microscopeZoom > 1) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .background(Color(0xCC061814), RoundedCornerShape(8.dp))
+                        .border(1.dp, MicroscopeCyan, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "BOOLEAN POISSON GRAIN (${microscopeZoom}×)",
+                        color = MicroscopeCyan,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = String.format(Locale.US, "Drag to inspect grain • (%.2f, %.2f)", microscopeCenter.x, microscopeCenter.y),
+                        color = Color(0xFFB8EFE2),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp
+                    )
+                }
+            }
+
+            // Live high-sample render progress bar & grain-sample counter
+            if (isDeveloping) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xE612100A))
+                        .border(1.dp, if (monteCarloProgress != null) MonteCarloGold else SafelightAmber, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (monteCarloProgress != null) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "HQ GRAIN RENDER: %.1fB SAMPLES (%d%%)",
+                                crystalsBillions,
+                                monteCarloProgress
+                            ),
+                            color = MonteCarloGold,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { (monteCarloProgress / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .width(210.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = MonteCarloGold,
+                            trackColor = Color(0xFF332B14)
+                        )
+                    } else {
+                        Text(
+                            text = "LATENT PREVIEW...",
+                            color = SafelightAmber,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+            }
+
+            // Bottom Viewport Action Pills: NEGATIVE | GRAIN MICROSCOPE | HQ 3D
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val negLabel = when {
+                    settings.viewAsNegative && settings.stock.isReversal -> "E-6 SLIDE ●"
+                    settings.viewAsNegative -> "${AppStrings.negative} ●"
+                    else -> AppStrings.negative
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (settings.viewAsNegative) SafelightAmber else Color(0xDD16161A))
+                        .border(1.dp, SafelightAmber, RoundedCornerShape(20.dp))
+                        .clickable { onSettingsChange(settings.copy(viewAsNegative = !settings.viewAsNegative)) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = negLabel,
+                        color = if (settings.viewAsNegative) Color.Black else Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+
+                val microActive = microscopeZoom > 1
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (microActive) MicroscopeCyan else Color(0xDD16161A))
+                        .border(1.dp, if (microActive) MicroscopeCyan else Color(0xFF4A4A55), RoundedCornerShape(20.dp))
+                        .clickable {
+                            val nextZoom = when (microscopeZoom) {
+                                1 -> 4
+                                4 -> 8
+                                8 -> 16
+                                else -> 1
+                            }
+                            val nextCenter = if (nextZoom == 1) Offset(0.5f, 0.5f) else microscopeCenter
+                            onMicroscopeChange(nextZoom, nextCenter)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Microscope",
+                        tint = if (microActive) Color.Black else Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "${AppStrings.grainPrefix} ${microscopeZoom}×",
+                        color = if (microActive) Color.Black else Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+
+                // Opt-in high-sample (16/24-ray) grain render toggle / manual trigger
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (auto3dMonteCarlo || is3dComplete) MonteCarloGold else Color(0xDD16161A))
+                        .border(1.dp, MonteCarloGold, RoundedCornerShape(20.dp))
+                        .clickable {
+                            if (!auto3dMonteCarlo && !is3dComplete) {
+                                onTrigger3dNow()
+                            }
+                            onToggleAuto3d()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = "HQ 3D grain render",
+                        tint = if (auto3dMonteCarlo || is3dComplete) Color.Black else MonteCarloGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = if (auto3dMonteCarlo) AppStrings.hqOn else AppStrings.hqOff,
+                        color = if (auto3dMonteCarlo || is3dComplete) Color.Black else MonteCarloGold,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    text = "⚠ $errorMessage  (tap to dismiss)",
+                    color = Color(0xFFFF8A8A),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 56.dp, start = 10.dp, end = 10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xEE260808))
+                        .clickable { onDismissError() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+
+            if (saveStatus != null) {
+                Text(
+                    text = saveStatus,
+                    color = Color(0xFF9EF0A8),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (errorMessage != null) 98.dp else 56.dp, start = 10.dp, end = 10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xEE0B1F10), RoundedCornerShape(8.dp))
+                        .clickable { onDismissSaveStatus() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // 4 Darkroom Tabs: [★ RECIPES] | [FILM] | [SCANNER] | [SLIDERS]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DarkroomTabButton(AppStrings.tabRecipes, activeTab == 0, Modifier.weight(1.1f)) { activeTab = 0 }
+            DarkroomTabButton(AppStrings.tabFilm, activeTab == 1, Modifier.weight(0.9f)) { activeTab = 1 }
+            DarkroomTabButton(AppStrings.tabScanner, activeTab == 2, Modifier.weight(1f)) { activeTab = 2 }
+            DarkroomTabButton(AppStrings.tabSliders, activeTab == 3, Modifier.weight(1f)) { activeTab = 3 }
+        }
+
+        // Responsive Control Deck
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (activeTab == 3) Modifier.height(236.dp) else Modifier.wrapContentHeight())
+                .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelBg)
+                .padding(12.dp)
+        ) {
+            when (activeTab) {
+                0 -> {
+                    val activeRecipe = LabRecipes.ALL.firstOrNull { it.id == activeRecipeId }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0E0E12))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = activeRecipe?.let { "★ ${it.name} [${it.tag}]" }
+                                    ?: "CUSTOM LAB COMBINATION (${settings.stock.name})",
+                                color = SafelightAmber,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = activeRecipe?.description
+                                    ?: "Pick any ready-made lab recipe below, then fine-tune in FILM / SCANNER / SLIDERS.",
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LabRecipes.ALL.forEach { recipe ->
+                                val selected = recipe.id == activeRecipeId
+                                Column(
+                                    modifier = Modifier
+                                        .width(174.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                        .border(1.dp, if (selected) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
+                                        .clickable { onSelectRecipe(recipe) }
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = recipe.name,
+                                        color = if (selected) SafelightAmber else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = recipe.tag,
+                                        color = Color(0xFF9EF0A8),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${recipe.settings.stock.name.substringAfter(" ")} → ${recipe.settings.scanner.name.substringBefore(" ")}",
+                                        color = Color(0xFF8E8E9A),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    val s = settings.stock
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0E0E12))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${s.name} [${s.process}]",
+                                    color = SafelightAmber,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "RMS ${s.rmsGranularity} • DIR ${(s.dirCouplerStrength * 100).toInt()}%",
+                                    color = Color(0xFF9EF0A8),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "γ=(%.2f,%.2f,%.2f) • Dmin=(%.2f,%.2f,%.2f) • Dmax=%.2f",
+                                    s.gammaR, s.gammaG, s.gammaB,
+                                    s.dMinR, s.dMinG, s.dMinB,
+                                    s.dMaxB
+                                ),
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "BALANCE: FILM %dK • SCENE %dK • SCANNER WB %d%%",
+                                    s.balanceCct, rawFrame.sceneCct, (settings.scannerWb * 100f).toInt()
+                                ),
+                                color = MicroscopeCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            val sampledStatus = FilmProfileRepository.statusLabel(s)
+                            val lutId = settings.outputLutId
+                            val lutEntry = if (!lutId.isNullOrBlank() && !lutId.startsWith("latent:")) Lut3DRepository.entryForId(lutId) else null
+                            val lutBadge = when {
+                                lutId != null && lutId.startsWith("latent:") -> "LUT: LATENT TABLE 7-EV • SOURCE: spektrafilm (CC BY-SA)"
+                                lutEntry != null -> "LUT: ${lutEntry.badgeLabel} • SOURCE: ${lutEntry.shortSource} (${lutEntry.licence})"
+                                else -> "LUT: NONE (ANALYTIC) • SOURCE: ${if (sampledStatus == "SAMPLED") "Fotufilm" else "Datasheet"}"
+                            }
+                            Text(
+                                text = if (sampledStatus == "SAMPLED")
+                                    "PROFILE: SAMPLED (${s.profileId}) • 1D curve LUT 512"
+                                else
+                                    "PROFILE: ANALYTIC (no sampled profile asset for this stock)",
+                                color = if (sampledStatus == "SAMPLED") Color(0xFF9EF0A8) else Color(0xFFFFC56E),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = lutBadge,
+                                color = if (lutId != null) MicroscopeCyan else Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilmStocks.ALL.forEach { stock ->
+                                val active = stock.id == s.id
+                                Column(
+                                    modifier = Modifier
+                                        .width(164.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                        .border(1.dp, if (active) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
+                                        .clickable { onSettingsChange(settings.copy(stock = stock)) }
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = stock.name,
+                                        color = if (active) SafelightAmber else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${stock.process} • ISO ${stock.isoRating}",
+                                        color = Color(0xFFB0B0BC),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "γ=${stock.gammaG} • RMS ${stock.rmsGranularity} • ${FilmProfileRepository.statusLabel(stock)}",
+                                        color = Color(0xFF7E7E8A),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = AppStrings.filmGateHeader,
+                            color = Color(0xFF9A9AA6),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilmFormat.entries.forEach { format ->
+                                val active = format == settings.filmFormat
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                        .border(
+                                            1.dp,
+                                            if (active) SafelightAmber else Color(0xFF2E2E38),
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable {
+                                            onSettingsChange(settings.copy(filmFormat = format))
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = format.label,
+                                        color = if (active) SafelightAmber else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    val sc = settings.scanner
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0E0E12))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${sc.name} [${sc.category}]",
+                                    color = SafelightAmber,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = PaperLutRepository.stageLabel(settings.stock, sc),
+                                    color = if (PaperLutRepository.pairFor(settings.stock, sc) != null) Color(0xFF9EF0A8) else Color(0xFFFFC56E),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = sc.subtitle,
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (sc.lutCapable && sc.lutStockId != settings.stock.id) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "ANALYTIC FALLBACK: LUT needs stock ${sc.lutStockId}",
+                                    color = Color(0xFFFFC56E),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ScannerProfiles.ALL.forEach { profile ->
+                                val active = profile.id == sc.id
+                                Column(
+                                    modifier = Modifier
+                                        .width(178.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                        .border(1.dp, if (active) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
+                                        .clickable { onSettingsChange(settings.copy(scanner = profile)) }
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = profile.name,
+                                        color = if (active) SafelightAmber else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = profile.category,
+                                        color = Color(0xFFB0B0BC),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = if (profile.lutCapable)
+                                            "LUT • ${PaperLutRepository.stageLabel(settings.stock, profile)}"
+                                        else
+                                            "Curve γ=${profile.paperGamma} • Roll ${profile.shoulderRoll}",
+                                        color = if (profile.lutCapable) Color(0xFF9EF0A8) else Color(0xFF7E7E8A),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        val outputLuts = remember { Lut3DRepository.availableEntries() }
+                        val latentIds = remember { LatentProfileRepository.availableProfileIds().sorted() }
+                        Text(
+                            text = AppStrings.outputLutHeader,
+                            color = Color(0xFF9A9AA6),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val noneActive = settings.outputLutId == null
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (noneActive) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                    .border(1.dp, if (noneActive) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(14.dp))
+                                    .clickable { onSettingsChange(settings.copy(outputLutId = null)) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.none,
+                                    color = if (noneActive) SafelightAmber else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
+                            outputLuts.forEach { entry ->
+                                val active = settings.outputLutId == entry.id
+                                val isMit = entry.licence.equals("MIT", ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (active) Color(0xFF122826) else Color(0xFF1E1E24))
+                                        .border(
+                                            1.dp,
+                                            if (active) MicroscopeCyan else Color(0xFF2E2E38),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { onSettingsChange(settings.copy(outputLutId = entry.id)) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "${entry.referenceFilm} [${if (isMit) "MIT" else "CC BY-SA"}]",
+                                        color = if (active) MicroscopeCyan else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            latentIds.forEach { lid ->
+                                val fullId = "latent:$lid"
+                                val active = settings.outputLutId == fullId
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                        .border(
+                                            1.dp,
+                                            if (active) MonteCarloGold else Color(0xFF2E2E38),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { onSettingsChange(settings.copy(outputLutId = fullId)) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "7-EV ${lid.uppercase()} [CC BY-SA]",
+                                        color = if (active) MonteCarloGold else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        DarkroomSlider(
+                            label = AppStrings.slExposure,
+                            valueText = String.format(Locale.US, "%+.2f EV", settings.exposureEv),
+                            value = settings.exposureEv,
+                            range = -2.5f..2.5f,
+                            onValueChange = { onSettingsChange(settings.copy(exposureEv = it)) }
+                        )
+                        DarkroomSlider(
+                            label = AppStrings.slScannerWb,
+                            valueText = String.format(Locale.US, "%d%%", (settings.scannerWb * 100f).toInt()),
+                            value = settings.scannerWb,
+                            range = 0f..1f,
+                            onValueChange = { onSettingsChange(settings.copy(scannerWb = it)) }
+                        )
+                        val effIso = (settings.stock.isoRating * Math.pow(2.0, settings.chemicalPushStops.toDouble())).toInt()
+                        DarkroomSlider(
+                            label = AppStrings.slPush(effIso),
+                            valueText = String.format(Locale.US, "%+.1f ST", settings.chemicalPushStops),
+                            value = settings.chemicalPushStops,
+                            range = -1.5f..3.0f,
+                            onValueChange = { onSettingsChange(settings.copy(chemicalPushStops = it)) }
+                        )
+                        DarkroomSlider(
+                            label = AppStrings.slGrainScale,
+                            valueText = String.format(Locale.US, "%.0f%%", settings.grainScale * 100f),
+                            value = settings.grainScale,
+                            range = 0f..2.0f,
+                            onValueChange = { onSettingsChange(settings.copy(grainScale = it)) }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val hasLatentGrain = LatentProfileRepository.profileForStock(settings.stock)?.hasGrainTable == true
+                            Text(
+                                text = AppStrings.slGrainMode(hasLatentGrain),
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                GrainMode.entries.forEach { gm ->
+                                    val active = settings.grainMode == gm
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                            .border(
+                                                1.dp,
+                                                if (active) SafelightAmber else Color(0xFF2E2E38),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { onSettingsChange(settings.copy(grainMode = gm)) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = gm.name,
+                                            color = if (active) SafelightAmber else Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 8.5.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = AppStrings.slUltraHdr,
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            val uhdrSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (uhdrSupported && settings.ultraHdrEnabled) Color(0xFF122826) else Color(0xFF1E1E24))
+                                    .border(
+                                        1.dp,
+                                        if (uhdrSupported && settings.ultraHdrEnabled) MicroscopeCyan else Color(0xFF2E2E38),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable(enabled = uhdrSupported) {
+                                        onSettingsChange(settings.copy(ultraHdrEnabled = !settings.ultraHdrEnabled))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        !uhdrSupported -> "API 34+"
+                                        settings.ultraHdrEnabled -> AppStrings.on
+                                        else -> AppStrings.off
+                                    },
+                                    color = if (uhdrSupported && settings.ultraHdrEnabled) MicroscopeCyan else Color(0xFF8E8E9A),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = AppStrings.slVintageLens,
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (settings.vintageLensEnabled) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                    .border(
+                                        1.dp,
+                                        if (settings.vintageLensEnabled) SafelightAmber else Color(0xFF2E2E38),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSettingsChange(settings.copy(vintageLensEnabled = !settings.vintageLensEnabled)) }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.vintageLensEnabled) AppStrings.on else AppStrings.off,
+                                    color = if (settings.vintageLensEnabled) SafelightAmber else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp
+                                )
+                            }
+                        }
+                        DarkroomSlider(
+                            label = AppStrings.slHalation,
+                            valueText = String.format(Locale.US, "%.0f%%", settings.halationScale * 100f),
+                            value = settings.halationScale,
+                            range = 0f..2.0f,
+                            onValueChange = { onSettingsChange(settings.copy(halationScale = it)) }
+                        )
+                        DarkroomSlider(
+                            label = AppStrings.slPrintContrast,
+                            valueText = String.format(Locale.US, "%.2f", settings.printContrast),
+                            value = settings.printContrast,
+                            range = 0.65f..1.45f,
+                            onValueChange = { onSettingsChange(settings.copy(printContrast = it)) }
+                        )
+                        DarkroomSlider(
+                            label = AppStrings.slChromaDenoise,
+                            valueText = String.format(Locale.US, "%.0f%%", settings.chromaDenoise * 100f),
+                            value = settings.chromaDenoise,
+                            range = 0.0f..1.0f,
+                            onValueChange = { onSettingsChange(settings.copy(chromaDenoise = it)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DarkroomTabButton(
+    title: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Color(0xFF261C15) else PanelBg)
+            .border(1.dp, if (selected) SafelightAmber else Color(0xFF282832), RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 7.dp, horizontal = 4.dp)
+    ) {
+        Text(
+            text = title,
+            color = if (selected) SafelightAmber else Color(0xFFB0B0BC),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DarkroomSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = Color(0xFFB0B0BC), fontFamily = FontFamily.Monospace, fontSize = 9.sp, maxLines = 1)
+            Text(valueText, color = SafelightAmber, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.height(26.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = SafelightAmber,
+                activeTrackColor = SafelightAmber,
+                inactiveTrackColor = Color(0xFF2D2D36)
+            )
+        )
+    }
+}

@@ -1,0 +1,18 @@
+spektrafilm LUT data licence notice
+
+The LUT data derived from spektrafilm (Andrea Volpato,
+https://github.com/andreavolpato/spektrafilm) is licensed under Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+
+The upstream spektrafilm source code is GPLv3; no upstream source code is
+included in SilverLab. GPLv3 applies to that code, not to the LUT data.
+SilverLab's LUT reader (LutCube.kt, LutCubeCodec.kt) is an independent
+implementation written for this project.
+
+Personal, educational and commercial use, free sharing and modification of the
+LUT data are permitted under CC BY-SA 4.0. The original project asks that the
+LUTs are not repackaged as a separate paid pack; SilverLab bundles only three
+converted pairs for use inside the free, open-source app and does not sell them.
+
+Full licence text: CC-BY-SA-4.0.txt (this directory)
+Licence URL: https://creativecommons.org/licenses/by-sa/4.0/

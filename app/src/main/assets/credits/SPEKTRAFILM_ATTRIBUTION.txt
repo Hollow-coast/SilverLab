@@ -1,0 +1,31 @@
+spektrafilm / Pocket Spektra LUT data — attribution
+
+Derived from spektrafilm by Andrea Volpato
+https://github.com/andreavolpato/spektrafilm
+Licensed CC BY-SA 4.0
+Modified by SilverLab (v3.4).
+
+Source of the converted LUT files: the experimental The Pocket Spektra APK
+(package ps.app, "The Pocket Spektra, experimental 4"), assets/luts/*.sflut,
+which bundles LUT data derived from spektrafilm.
+
+Selected LUT files used by SilverLab v3.4 (3 paper pairs):
+  - C1_kodak_portra_400__kodak_endura_premier.sflut + C2_kodak_endura_premier.sflut
+  - C1_kodak_vision3_500t__kodak_2383.sflut        + C2_kodak_2383.sflut
+  - C1_kodak_gold_200__kodak_portra_endura.sflut   + C2_kodak_portra_endura.sflut
+
+Changes made by SilverLab v3.4:
+  - verified the SFL2 container (magic, cube size, header fields, uint16 payload);
+  - removed unused container bytes and re-encoded the selected cubes into the
+    little-endian "SLL1" v1 format (app/src/main/assets/paperluts/*.sllut);
+  - added SilverLab's own LUT decoder/evaluator (no spektrafilm source code is
+    included; upstream code is GPLv3 and was not copied).
+
+The adapted LUT data in app/src/main/assets/paperluts/ remains under CC BY-SA 4.0.
+Rendered photographs and videos are not covered by this licence.
+The name "spektrafilm" is used only as attribution to the original project and is
+not a SilverLab brand. SilverLab is not affiliated with or endorsed by the
+spektrafilm project.
+
+Pocket Spektra / spektrafilm LUT data is not a laboratory scanner calibration and
+SilverLab makes no claim that these LUTs are calibrated to a real lab scanner.

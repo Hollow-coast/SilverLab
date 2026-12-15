@@ -1,0 +1,23 @@
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+captures/
+*.apk
+*.apk.idsig
+*.idsig
+*.aab
+*.ap_
+*.dex
+apk-dist/
+
+# IDE & OS files
+.idea/
+*.iml
+.DS_Store
+local.properties
+*.keystore
+*.jks
+*.log
+__pycache__/
+*.pyc

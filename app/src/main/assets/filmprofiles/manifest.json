@@ -1,0 +1,190 @@
+{
+  "formatVersion": 1,
+  "format": "SLFP v1 little-endian",
+  "generated": "2026-12-15",
+  "source": {
+    "repository": "https://github.com/dhaliwalx/fotufilm-engine",
+    "revision": "b0fd4cfda58a5eb53917c954c5d519d798e938ce"
+  },
+  "license": "CC BY-SA 4.0",
+  "attribution": "Film profile data adapted from Fotufilm (https://fotufilm.com),\n© MUAStudio Inc., CC BY-SA 4.0. Changes: converted to compact binary,\nreduced to fields used by SilverLab.",
+  "notes": [
+    "Sampled curves are log10 exposure relative to mid-grey (x=0 at 18% grey) vs diffuse density.",
+    "Slopes are not stored; the runtime derives C1 Hermite tangents identically to Fotufilm.",
+    "paperCurve is parametric in Fotufilm and is stored as six parameters, not as samples.",
+    "Portra 160 is not present in Fotufilm and intentionally has no SLFP profile (analytic fallback)."
+  ],
+  "files": [
+    {
+      "id": "acros100",
+      "asset": "acros100.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/acros100.json",
+      "sourceSha256": "592e2463a0c1d01db35e6f1515c87a6cb134234677bbec7adde8db4002be338c",
+      "sha256": "e39ac0fc0aeee76edfdd698eafba27a8c05946b0694f1c6ce827cee3e7d3514c",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.007,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "cinestill800t",
+      "asset": "cinestill800t.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/cinestill800t.json",
+      "sourceSha256": "2f998534ee8348c7b8ff8be16922ea9f6c2ebba4145aedcd9a58b5e815bac7fd",
+      "sha256": "25950e2384e9943370b40466492ec3b4f41b21cf99af9af86ae3c2b062d8e31a",
+      "bytes": 12116,
+      "curveCount": 3,
+      "sampleCounts": [
+        483,
+        483,
+        483
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.00709,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "ektachromee100",
+      "asset": "ektachromee100.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/ektachromee100.json",
+      "sourceSha256": "aac4d69b16970c57d151872df7d2861613f45ba5ebd40648423bbd33ce3a53f9",
+      "sha256": "8a82dfc5ba3b489d22400229515996097fcbd69d9dac7baa331f83941cdf42ef",
+      "bytes": 22076,
+      "curveCount": 3,
+      "sampleCounts": [
+        898,
+        898,
+        898
+      ],
+      "monochrome": false,
+      "reversal": true,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.008,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "gold200",
+      "asset": "gold200.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/gold200.json",
+      "sourceSha256": "8d54dbcee9fb3b55762cfc8e879953628ef3cd21a1dd5d3a4a483780b24b3174",
+      "sha256": "f8eba8dc8cd54f7557d4562746a028a1d24f272f5b0a3cb3cb47b2c820e0eb8c",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.0105,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "hp5plus400",
+      "asset": "hp5plus400.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/hp5plus400.json",
+      "sourceSha256": "c6a9db0f138409eccc86f2fd019bafd3df57e491e43eaff54f84b828b03f8cec",
+      "sha256": "d31c90a1bbb7b9042fe72095dd571159e61f9d83e99ba8b424bb74f6e3d6c002",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.008,
+      "grainStrength": 0.016,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "portra400",
+      "asset": "portra400.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/portra400.json",
+      "sourceSha256": "9bfead4aae0563a40e00a8f85f2b797bc58d45c1ffafce5f3997e224b85641d3",
+      "sha256": "ac08b265d4dd2d31124cf5dc51ec12a6e2fcf48d94b985d9c18aa5c809b6bf8b",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.009,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "superia400",
+      "asset": "superia400.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/superia400.json",
+      "sourceSha256": "54b4df52654ac307b6437710552dd78a5203cefc8dc21cf5e25b19fb65e97658",
+      "sha256": "3961f3ca6dfbf142687e25037bd043b9ff2e6d8fbec25f414c213ded6c4e70f8",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.004,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "trix400",
+      "asset": "trix400.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/trix400.json",
+      "sourceSha256": "9d83989cb617a545ca934dc6bb053da1b5ce23f2639218c297a757f499c3e9bf",
+      "sha256": "288b64bb49f988d53fe4c078569c8effab14c0e2a2838d501d5cb8280c709d48",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.008,
+      "grainStrength": 0.017,
+      "conversionDate": "2026-12-15"
+    },
+    {
+      "id": "vision500t",
+      "asset": "vision500t.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/vision500t.json",
+      "sourceSha256": "79b2615d78179de9fa9e6aa091de9bf2451ce867510072105583f175eec5d2f3",
+      "sha256": "951c58cdc62af46082321679dcdba244c5f28f6731e5a9576ce316c231829241",
+      "bytes": 12116,
+      "curveCount": 3,
+      "sampleCounts": [
+        483,
+        483,
+        483
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.00709,
+      "conversionDate": "2026-12-15"
+    }
+  ]
+}

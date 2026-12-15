@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pure darkroom black launch window so no white/grey flash appears during cold start -->
+    <style name="Theme.SilverLab" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B0B0D</item>
+        <item name="android:statusBarColor">#0B0B0D</item>
+        <item name="android:navigationBarColor">#0B0B0D</item>
+    </style>
+</resources>

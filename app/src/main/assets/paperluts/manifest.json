@@ -1,0 +1,250 @@
+{
+  "formatVersion": 1,
+  "format": "SLL1 v1 little-endian",
+  "generated": "2026-12-15",
+  "source": {
+    "package": "ps.app (The Pocket Spektra, experimental 4 APK)",
+    "assetRoot": "assets/luts/",
+    "totalLutsInSource": 259,
+    "selectedPairs": 3
+  },
+  "license": "CC BY-SA 4.0",
+  "attribution": "Derived from spektrafilm by Andrea Volpato\nhttps://github.com/andreavolpato/spektrafilm\nLicensed CC BY-SA 4.0\nModified by SilverLab (v3.4).",
+  "notes": [
+    "C1_<stock>__<paper> maps 0..~2.5 film density above base to paper log exposure.",
+    "C2_<paper> maps paper log exposure (-3.2..+2.2) to linear print RGB reflectance.",
+    "Variants __arctic / __hanatos2026 / __mallett are spectral reconstruction variants, not laboratory scanner calibrations, and are not bundled.",
+    "A_*, B_* and SCAN_* LUT families are not bundled; see report for rationale.",
+    "LUT data is not a calibration to a real lab scanner and carries no such claim."
+  ],
+  "filmcurvesBin": {
+    "valid": true,
+    "magic": "SFC1",
+    "headerCurveCount": 22,
+    "headerSampleCount": 256,
+    "bytes": 135440,
+    "bytesPerTable": 2048,
+    "wholeTables": 66,
+    "trailingBytes": 260,
+    "firstX": [
+      -3.0,
+      4.0
+    ],
+    "firstY": [
+      0.0,
+      1.6711
+    ],
+    "note": "Header curveCount=22, sampleCount=256; body parses as 66 float32 tables (22 stocks x 3 channels, 256 x-knots -3..+4 + 256 responses) plus 260 trailing bytes of unconfirmed metadata. Not integrated at runtime."
+  },
+  "files": [
+    {
+      "paperId": "kodak_endura_premier",
+      "role": "c1",
+      "asset": "kodak_endura_premier_c1.sllut",
+      "sourceFile": "C1_kodak_portra_400__kodak_endura_premier.sflut",
+      "sourceSha256": "bea9d3d2b6d0012015d856ca1c9bf6eab90bf8a5d5a234f40af839c17c0cad01",
+      "sha256": "fa1b2a35049a4fa1f7c5e69daaf1c977d2fa0374ab94391dcfc7b9a1325c5aac",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        2.291001081466675,
+        2.09871768951416,
+        2.4638776779174805
+      ],
+      "outLo": [
+        -1.6116943359375,
+        -1.6669865846633911,
+        -1.642196536064148
+      ],
+      "outHi": [
+        0.8341953754425049,
+        0.8804429769515991,
+        0.8583194613456726
+      ]
+    },
+    {
+      "paperId": "kodak_endura_premier",
+      "role": "c2",
+      "asset": "kodak_endura_premier_c2.sllut",
+      "sourceFile": "C2_kodak_endura_premier.sflut",
+      "sourceSha256": "9ac8a0251d60d7d266b8a8aaa963a258a022fcc15262cf8aebafb0395049dee3",
+      "sha256": "316d8486267a04e82bc7fcb8f047e094ee180a39e0221067ef6c91c9cf9305e0",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.0984432697296143,
+        -3.293092966079712,
+        -3.5055556297302246
+      ],
+      "inHi": [
+        2.231334924697876,
+        2.0936810970306396,
+        2.0650148391723633
+      ],
+      "outLo": [
+        0.008720559999346733,
+        0.04555170238018036,
+        0.056132972240448
+      ],
+      "outHi": [
+        0.9144730567932129,
+        0.8508465886116028,
+        0.8972315788269043
+      ]
+    },
+    {
+      "paperId": "kodak_2383",
+      "role": "c1",
+      "asset": "kodak_2383_c1.sllut",
+      "sourceFile": "C1_kodak_vision3_500t__kodak_2383.sflut",
+      "sourceSha256": "98c90f7f3006a7e7802de2d76214570e6c6412fd2b20fc9eeeaa4fcc45ea6593",
+      "sha256": "51c96baf326789079b5be51aeb26d0a1c3d8f9f2fa023b107676cdd578be2583",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        2.036999225616455,
+        1.9368181228637695,
+        2.22116756439209
+      ],
+      "outLo": [
+        -1.4408161640167236,
+        -1.5650696754455566,
+        -1.481648325920105
+      ],
+      "outHi": [
+        0.8762558698654175,
+        0.9329686760902405,
+        0.9253208637237549
+      ]
+    },
+    {
+      "paperId": "kodak_2383",
+      "role": "c2",
+      "asset": "kodak_2383_c2.sllut",
+      "sourceFile": "C2_kodak_2383.sflut",
+      "sourceSha256": "2e4f97e8b928a79468cc72ddf65dde0d49ddaffe77ee68a6ea7959bd4ac9ce74",
+      "sha256": "1ff675023f1a8b6ffb13fcaa92b1c789708a32b8453e77a5d2dede0fd0931dea",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.1786539554595947,
+        -3.247081995010376,
+        -3.6004350185394287
+      ],
+      "inHi": [
+        2.2327494621276855,
+        2.0829687118530273,
+        2.0885889530181885
+      ],
+      "outLo": [
+        0.00044300046283751726,
+        0.0016581994714215398,
+        0.0012700785882771015
+      ],
+      "outHi": [
+        0.942655086517334,
+        0.8734273314476013,
+        0.8591771125793457
+      ]
+    },
+    {
+      "paperId": "kodak_portra_endura",
+      "role": "c1",
+      "asset": "kodak_portra_endura_c1.sllut",
+      "sourceFile": "C1_kodak_gold_200__kodak_portra_endura.sflut",
+      "sourceSha256": "e219b8aeb9d21e51cc0a6d0d10bb20d0ebe66fcf0c55077735f12b5ca51cc519",
+      "sha256": "22ce722b477d40ab5dc3bab53fd6dc8da85635734c1ddf3ac417d1b2d63f8280",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        1.9270628690719604,
+        1.8141932487487793,
+        1.9870567321777344
+      ],
+      "outLo": [
+        -1.209865689277649,
+        -1.2534761428833008,
+        -1.2100791931152344
+      ],
+      "outHi": [
+        0.8127444982528687,
+        0.8787144422531128,
+        0.8424928784370422
+      ]
+    },
+    {
+      "paperId": "kodak_portra_endura",
+      "role": "c2",
+      "asset": "kodak_portra_endura_c2.sllut",
+      "sourceFile": "C2_kodak_portra_endura.sflut",
+      "sourceSha256": "bfbc9d58b23a6415fcd3455c95ea9153ae46df4e366d57176b4bec32f1051983",
+      "sha256": "f425e8ada936eeaa06ca6bf8fd8519fca8477fa963b76136449493cf8276d4a7",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.025247097015381,
+        -3.2667243480682373,
+        -3.469869613647461
+      ],
+      "inHi": [
+        2.210433006286621,
+        2.095381021499634,
+        2.0690441131591797
+      ],
+      "outLo": [
+        0.011890406720340252,
+        0.0402044914662838,
+        0.061306919902563095
+      ],
+      "outHi": [
+        0.9304358959197998,
+        0.8582900762557983,
+        0.8810843229293823
+      ]
+    }
+  ],
+  "papers": {
+    "kodak_endura_premier": {
+      "paperId": "kodak_endura_premier",
+      "files": {
+        "c1": "kodak_endura_premier_c1.sllut",
+        "c2": "kodak_endura_premier_c2.sllut"
+      }
+    },
+    "kodak_2383": {
+      "paperId": "kodak_2383",
+      "files": {
+        "c1": "kodak_2383_c1.sllut",
+        "c2": "kodak_2383_c2.sllut"
+      }
+    },
+    "kodak_portra_endura": {
+      "paperId": "kodak_portra_endura",
+      "files": {
+        "c1": "kodak_portra_endura_c1.sllut",
+        "c2": "kodak_portra_endura_c2.sllut"
+      }
+    }
+  }
+}

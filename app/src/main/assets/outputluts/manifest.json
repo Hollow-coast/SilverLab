@@ -1,0 +1,536 @@
+{
+  "format": "SL_LUT3D",
+  "version": 1,
+  "generatedAt": "2026-12-15T19:20:46.115790+00:00",
+  "note": "Only _sl (MIT) and _sk (CC BY-SA 4.0) physically-based LUTs imported; _rt excluded.",
+  "luts": [
+    {
+      "id": "olut_D12_sk",
+      "file": "olut_D12_sk.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spektrafilm_osl",
+      "sourceName": "Andrea Volpato (spektrafilm)",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Derived from spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0, Modified by NicePhoto & SilverLab (v3.5)",
+      "referenceFilm": "Fujicolor Superia X-TRA 400",
+      "sourceTitle": "Superia X-TRA 400",
+      "category": "daily",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 400,
+      "printPaper": "fujifilm_crystal_archive_typeii",
+      "sourceSha256": "49d4b56cb8fb83decf55bf4a8424aede84d92112024f287911582828ad70fb79",
+      "outputSha256": "ab3fcbfe7314d068781aec7ed832a89489f2b304ac739ac6d877d4837c783ce5",
+      "sanity": {
+        "minRgb": [
+          0.012543,
+          0.054108,
+          0.067201
+        ],
+        "maxRgb": [
+          0.906996,
+          0.859571,
+          0.882872
+        ],
+        "greyBlack": [
+          0.0257,
+          0.0541,
+          0.0672
+        ],
+        "greyMid": [
+          0.5149,
+          0.5191,
+          0.5182
+        ],
+        "greyWhite": [
+          0.8533,
+          0.8428,
+          0.8331
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_P06_sk",
+      "file": "olut_P06_sk.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spektrafilm_osl",
+      "sourceName": "Andrea Volpato (spektrafilm)",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Derived from spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0, Modified by NicePhoto & SilverLab (v3.5)",
+      "referenceFilm": "Kodak Portra 160",
+      "sourceTitle": "Kodak Portra 160",
+      "category": "pro",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 160,
+      "printPaper": "kodak_portra_endura",
+      "sourceSha256": "2adc96d526254b81ac2ba27d7d677cda5ecfdb4b16345ff7ccc3c950909a10cf",
+      "outputSha256": "386c7ffb0e69088412b31953314dbc9594ab8ff96b5e9fbdcd506f9e0a38f21e",
+      "sanity": {
+        "minRgb": [
+          0.02356,
+          0.054734,
+          0.065705
+        ],
+        "maxRgb": [
+          0.877928,
+          0.829984,
+          0.858503
+        ],
+        "greyBlack": [
+          0.0498,
+          0.0547,
+          0.0657
+        ],
+        "greyMid": [
+          0.5043,
+          0.5102,
+          0.5111
+        ],
+        "greyWhite": [
+          0.8107,
+          0.8233,
+          0.8238
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_P09_sk",
+      "file": "olut_P09_sk.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spektrafilm_osl",
+      "sourceName": "Andrea Volpato (spektrafilm)",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Derived from spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0, Modified by NicePhoto & SilverLab (v3.5)",
+      "referenceFilm": "Kodak Portra 400",
+      "sourceTitle": "Kodak Portra 400",
+      "category": "pro",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 400,
+      "printPaper": "kodak_portra_endura",
+      "sourceSha256": "aabebbf1adece84929900d4ac57c4fa5d27fe1658c101458277b3f99bd49e5dd",
+      "outputSha256": "800a7ac920ac7cac3975a920065ab4d8491244e0ddfc43994baa09baefea3bb5",
+      "sanity": {
+        "minRgb": [
+          0.022538,
+          0.053285,
+          0.065675
+        ],
+        "maxRgb": [
+          0.881651,
+          0.831174,
+          0.858152
+        ],
+        "greyBlack": [
+          0.0497,
+          0.0533,
+          0.0657
+        ],
+        "greyMid": [
+          0.5027,
+          0.51,
+          0.5091
+        ],
+        "greyWhite": [
+          0.8187,
+          0.8228,
+          0.8215
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_C13_sk",
+      "file": "olut_C13_sk.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spektrafilm_osl",
+      "sourceName": "Andrea Volpato (spektrafilm)",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Derived from spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0, Modified by NicePhoto & SilverLab (v3.5)",
+      "referenceFilm": "Kodak Vision3 500T 5219",
+      "sourceTitle": "Vision3 500T",
+      "category": "cine",
+      "process": "\u7535\u5f71\u8d1f\u7247",
+      "iso": 500,
+      "printPaper": "kodak_2383",
+      "sourceSha256": "c2ab04db3cb1e78be9f33a96a8f81dd8d852067c8a2b95ce30e5a3d50204721e",
+      "outputSha256": "4b3f4c39dd0d521d8b261fcb91634865930bcc5cea98e9028af0cbb867636447",
+      "sanity": {
+        "minRgb": [
+          0.001068,
+          0.003693,
+          0.003311
+        ],
+        "maxRgb": [
+          0.853971,
+          0.811994,
+          0.795361
+        ],
+        "greyBlack": [
+          0.0027,
+          0.0037,
+          0.0033
+        ],
+        "greyMid": [
+          0.5064,
+          0.5053,
+          0.5006
+        ],
+        "greyWhite": [
+          0.8216,
+          0.8054,
+          0.7615
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_D12_sl",
+      "file": "olut_D12_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Fujicolor Superia X-TRA 400",
+      "sourceTitle": "Fuji Superia X-Tra 400",
+      "category": "daily",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 400,
+      "printPaper": "Fuji Crystal Archive DPII",
+      "sourceSha256": "ea26e45c3b33e4ad4b3449339e02aa0f36861d8cc01d4ff10640329f8dc0f426",
+      "outputSha256": "09478cf15021dce180183f712a2b98dc4d6cb091cfecfbd3bf17af0ca14caaa9",
+      "sanity": {
+        "minRgb": [
+          0.037552,
+          0.071687,
+          0.045838
+        ],
+        "maxRgb": [
+          0.880064,
+          0.905913,
+          0.947005
+        ],
+        "greyBlack": [
+          0.0511,
+          0.0859,
+          0.0794
+        ],
+        "greyMid": [
+          0.5269,
+          0.5309,
+          0.5321
+        ],
+        "greyWhite": [
+          0.8798,
+          0.9059,
+          0.947
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_S11_sl",
+      "file": "olut_S11_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Ektachrome 100D",
+      "sourceTitle": "Kodak Ektachrome 100D",
+      "category": "slide",
+      "process": "\u53cd\u8f6c\u7247",
+      "iso": 100,
+      "printPaper": "",
+      "sourceSha256": "b7837a43a9218d3be6329302f5b3935e076c00a4fe6fd080d826d97eae5f8b1e",
+      "outputSha256": "5f254a10bfc3a819f4e17b4ccf52f4818990d5ba7c30e3c81cb3a9c5fdddbaf2",
+      "sanity": {
+        "minRgb": [
+          0.000885,
+          0.003052,
+          0.003677
+        ],
+        "maxRgb": [
+          0.915343,
+          0.937072,
+          0.941543
+        ],
+        "greyBlack": [
+          0.0094,
+          0.0076,
+          0.0069
+        ],
+        "greyMid": [
+          0.4719,
+          0.5316,
+          0.5529
+        ],
+        "greyWhite": [
+          0.9146,
+          0.9371,
+          0.9415
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_D17_sl",
+      "file": "olut_D17_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Gold 200",
+      "sourceTitle": "Kodak Gold 200",
+      "category": "daily",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 200,
+      "printPaper": "Kodak Portra Endura Paper",
+      "sourceSha256": "c225f3e1279c5b6ee93db6a40a43d56ec770ee5e9ba8f58884a59c37d2071c0e",
+      "outputSha256": "7bc9d134c21c306dc12ed049f14f5d57f347925111b21e5396963d2e0558726d",
+      "sanity": {
+        "minRgb": [
+          0.083619,
+          0.079591,
+          0.043717
+        ],
+        "maxRgb": [
+          0.918517,
+          0.900267,
+          0.897093
+        ],
+        "greyBlack": [
+          0.1116,
+          0.0803,
+          0.0832
+        ],
+        "greyMid": [
+          0.5205,
+          0.524,
+          0.528
+        ],
+        "greyWhite": [
+          0.881,
+          0.9003,
+          0.8971
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_P06_sl",
+      "file": "olut_P06_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Portra 160",
+      "sourceTitle": "Kodak Portra 160",
+      "category": "pro",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 160,
+      "printPaper": "Kodak Portra Endura Paper",
+      "sourceSha256": "2df420b8b4f850cd5179ccc5fcd36225db2819f68a7232952946dca5e0bce78a",
+      "outputSha256": "4668f7ec80e29346e9435b4edbf19a374e7cf8b1b0c0dd46bf295c36f6053a20",
+      "sanity": {
+        "minRgb": [
+          0.03772,
+          0.082017,
+          0.04358
+        ],
+        "maxRgb": [
+          0.876402,
+          0.894804,
+          0.915084
+        ],
+        "greyBlack": [
+          0.1208,
+          0.082,
+          0.0803
+        ],
+        "greyMid": [
+          0.5171,
+          0.5195,
+          0.5211
+        ],
+        "greyWhite": [
+          0.8661,
+          0.8948,
+          0.9151
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_P09_sl",
+      "file": "olut_P09_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Portra 400",
+      "sourceTitle": "Kodak Portra 400",
+      "category": "pro",
+      "process": "\u5f69\u8272\u8d1f\u7247",
+      "iso": 400,
+      "printPaper": "Kodak Portra Endura Paper",
+      "sourceSha256": "eca04874d671c1f067306c106a345194326c80515d77b197ad30d685fd78538f",
+      "outputSha256": "fe6f2b204cb19b3fccebdde61304b41f08beb387e9367683f259e63ea20922fd",
+      "sanity": {
+        "minRgb": [
+          0.05713,
+          0.07837,
+          0.040009
+        ],
+        "maxRgb": [
+          0.901335,
+          0.89865,
+          0.918959
+        ],
+        "greyBlack": [
+          0.112,
+          0.0784,
+          0.079
+        ],
+        "greyMid": [
+          0.5191,
+          0.5215,
+          0.5243
+        ],
+        "greyWhite": [
+          0.8779,
+          0.8986,
+          0.919
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_B18_sl",
+      "file": "olut_B18_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Tri-X 400",
+      "sourceTitle": "Kodak Tri-X 400",
+      "category": "bw",
+      "process": "\u9ed1\u767d\u8d1f\u7247",
+      "iso": 400,
+      "printPaper": "Kodak Polymax Fine-Art Paper Grade 2",
+      "sourceSha256": "a481b4fa9fe69fffcd84ebc099858cfcc7584a155fe8a019201d16a99124d6be",
+      "outputSha256": "e60b5b73f855e652499035d32712d32f24ef901120b746e028635563be63f39d",
+      "sanity": {
+        "minRgb": [
+          0.066529,
+          0.066529,
+          0.066529
+        ],
+        "maxRgb": [
+          0.923033,
+          0.923033,
+          0.923033
+        ],
+        "greyBlack": [
+          0.0665,
+          0.0665,
+          0.0665
+        ],
+        "greyMid": [
+          0.5091,
+          0.5091,
+          0.5091
+        ],
+        "greyWhite": [
+          0.923,
+          0.923,
+          0.923
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    },
+    {
+      "id": "olut_C13_sl",
+      "file": "olut_C13_sl.sl3d",
+      "size": 33,
+      "inputColorSpace": "sRGB",
+      "outputColorSpace": "sRGB",
+      "redFastest": true,
+      "sourceId": "spectral_film_lut",
+      "sourceName": "Jan Lohse (Spectral Film LUT)",
+      "license": "MIT",
+      "attribution": "Generated with Spectral Film LUT by Jan Lohse (https://github.com/JanLohse/spectral_film_lut), MIT License",
+      "referenceFilm": "Kodak Vision3 500T 5219",
+      "sourceTitle": "Kodak Vision3 500T 5219",
+      "category": "cine",
+      "process": "\u7535\u5f71\u8d1f\u7247",
+      "iso": 500,
+      "printPaper": "Kodak Vision 2383",
+      "sourceSha256": "bad36a02c0bc0805bfe49643fb84df91228c9ea36b75ca8e6954e860a7349511",
+      "outputSha256": "5630c8ca822f02d9c4f67c156758df038522eef6fae8cec6b0ea947f629f68e4",
+      "sanity": {
+        "minRgb": [
+          0.006897,
+          0.008087,
+          0.003357
+        ],
+        "maxRgb": [
+          0.837812,
+          0.858717,
+          0.812207
+        ],
+        "greyBlack": [
+          0.0118,
+          0.0081,
+          0.0054
+        ],
+        "greyMid": [
+          0.5159,
+          0.5167,
+          0.5117
+        ],
+        "greyWhite": [
+          0.8214,
+          0.8587,
+          0.8122
+        ],
+        "greyNonMonotonicSteps": 0
+      }
+    }
+  ]
+}

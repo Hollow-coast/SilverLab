@@ -1,0 +1,31 @@
+Fotufilm film profile data — attribution
+
+Film profile data adapted from Fotufilm (https://fotufilm.com),
+© MUAStudio Inc., CC BY-SA 4.0. Changes: converted to compact binary,
+reduced to fields used by SilverLab.
+
+Source repository: https://github.com/dhaliwalx/fotufilm-engine
+Source revision:   b0fd4cfda58a5eb53917c954c5d519d798e938ce
+Source files:      Sources/FotufilmCore/Stocks/{portra400,gold200,trix400,hp5plus400,
+                   vision500t,cinestill800t,ektachromee100,superia400,acros100}.json
+License:           Creative Commons Attribution-ShareAlike 4.0 International
+                   https://creativecommons.org/licenses/by-sa/4.0/
+                   Full legal text: CC-BY-SA-4.0.txt (this directory)
+
+Changes made by SilverLab v3.4:
+  - extracted only the sampled characteristic curves (logExposure, density) and the
+    subset of metadata fields used by SilverLab (sensitivity, spectral dye peaks,
+    81-band minimum density, grain size/strength/profile, halation strength,
+    parametric paperCurve values);
+  - encoded them into the compact little-endian binary format "SLFP" v1
+    (app/src/main/assets/filmprofiles/*.slfp + manifest.json);
+  - C1 Hermite tangents are recomputed at runtime (not stored);
+  - Portra 160 is not present in Fotufilm and is not derived from pro160ns.
+
+The adapted profile data in app/src/main/assets/filmprofiles/ is distributed under
+CC BY-SA 4.0. Rendered photographs and videos produced with SilverLab are not
+covered by this licence.
+
+Fotufilm is not affiliated with SilverLab; the Fotufilm name is used only for
+attribution. Film and manufacturer names identify simulated film types and remain
+the trademarks of their owners.

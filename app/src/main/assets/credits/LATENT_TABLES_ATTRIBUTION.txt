@@ -1,0 +1,25 @@
+7-EV spectral LUT & grain tables derived from spektrafilm by Andrea Volpato
+via relaxer12/latent-spectral-tables (CC BY-SA 4.0)
+Modified by SilverLab (v3.5): axis-transposed and packed into SLLT binary.
+
+Upstream sources:
+- spektrafilm by Andrea Volpato: https://github.com/andreavolpato/spektrafilm (CC BY-SA 4.0)
+- relaxer12/latent-spectral-tables: https://github.com/relaxer12/latent-spectral-tables (CC BY-SA 4.0)
+- Norton0924/OpenSourceLuts (_sk entries): https://huggingface.co/Norton0924/OpenSourceLuts (CC BY-SA 4.0)
+
+Included CC BY-SA 4.0 assets added in SilverLab v3.5:
+1. 7-EV spectral + 9^3x7 dye-grain tables (assets/latentprofiles/):
+   - film_profile_latent_portrait400.bin (+ .json) — Kodak Portra 400 (-4..+2 EV)
+   - film_profile_latent_portrait160.bin (+ .json) — Kodak Portra 160 (-4..+2 EV)
+   - film_profile_latent_cinema800t.bin (+ .json) — Kodak Vision3 500T / CineStill 800T (-4..+2 EV)
+2. OpenSourceLuts _sk 33^3 Output 3D LUTs (assets/outputluts/):
+   - olut_P09_sk.sl3d — Kodak Portra 400
+   - olut_P06_sk.sl3d — Kodak Portra 160
+   - olut_D12_sk.sl3d — Fujifilm Superia X-TRA 400
+   - olut_C13_sk.sl3d — Kodak Vision3 500T
+
+Changes made by SilverLab v3.5:
+- Transposed 7-EV LUT axis order from red-slowest (blue-fastest) to red-fastest for OpenGL ES 3.0 sampler3D.
+- Packed 7x33^3 uint16 LUTs and 9^3x7x9 float32 grain matrices into SLLT0001 binary with SHA-256 manifest.
+- Kept strictly separate from MIT (_sl) assets.
+- Full CC BY-SA 4.0 legal text: CC-BY-SA-4.0.txt in this directory.

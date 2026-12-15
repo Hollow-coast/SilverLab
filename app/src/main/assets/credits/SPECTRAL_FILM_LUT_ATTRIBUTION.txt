@@ -1,0 +1,22 @@
+Output 3D LUT data (_sl) derived from Spectral Film LUT by Jan Lohse
+https://github.com/JanLohse/spectral_film_lut (via Norton0924/OpenSourceLuts)
+Licensed MIT License — separate from CC BY-SA 4.0 assets.
+Converted to SilverLab SL_LUT3D binary (v3.5).
+
+Upstream dataset distribution:
+https://huggingface.co/Norton0924/OpenSourceLuts (MIT-licensed _sl entries only)
+
+Included MIT (_sl) Output 3D LUT assets in SilverLab v3.5 (7 stocks, 33x33x33 sRGB in/out):
+- olut_P09_sl.sl3d — Kodak Portra 400 (Kodak Endura Premier print)
+- olut_P06_sl.sl3d — Kodak Portra 160 (Kodak Endura Premier print)
+- olut_D17_sl.sl3d — Kodak Gold 200 (Kodak Endura Premier print)
+- olut_D12_sl.sl3d — Fujifilm Superia X-TRA 400 (Fujifilm Crystal Archive print)
+- olut_C13_sl.sl3d — Kodak Vision3 500T (Kodak 2383 print)
+- olut_S11_sl.sl3d — Kodak Ektachrome 100D (slide)
+- olut_B18_sl.sl3d — Kodak Tri-X 400 (Ilford Multigrade print)
+
+Changes made by SilverLab v3.5:
+- Verified SHA-256 against Norton0924/OpenSourceLuts manifest.json.
+- Converted LUT1 uint16 LE 33^3 payload to SilverLab SL_LUT3D v1 binary (red-fastest).
+- Kept strictly separate from CC BY-SA 4.0 assets (_sk, Fotufilm, latent-spectral-tables).
+- RawTherapee (_rt) made-by-eye looks were intentionally excluded.

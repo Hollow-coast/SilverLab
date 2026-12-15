@@ -1,0 +1,1130 @@
+package com.silverlab.film.engine
+
+import android.graphics.Bitmap
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES30
+import android.opengl.GLUtils
+import android.util.Log
+import com.silverlab.film.raw.ColorScience
+import com.silverlab.film.raw.RawFrame
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.ShortBuffer
+
+/**
+ * Offscreen OpenGL ES 3.0 GPU film-emulsion & scanner engine (v3.4).
+ * Pipeline:
+ *  Pass 1:   16-bit Bayer Malvar-He-Cutler demosaicing (or 16-bit LinearRaw / sRGB fallback) -> RGBA16F A
+ *  Pass 1.5: Edge-preserving bilateral CMOS chroma denoiser: A (raw linear) -> RGBA16F B (denoised)
+ *  Pass 2:   Highlight extraction + separable Gaussian blur at 1/4 res -> halation map (from B)
+ *  Pass 2.5: Emulsion turbidity + chemical activity field, evaluated INLINE in pass 3 from B
+ *  Pass 3:   Stochastic 3D Boolean Poisson grain + H&D curve + density-domain tone map + scanner/paper
+ *
+ * Buffers (F-01): A is the immutable raw linear buffer; B is the denoised linear buffer. The
+ * turbidity field used to overwrite A, which corrupted the frame whenever the chroma-denoise
+ * slider moved (pass 1.5 was re-run on turbidity data instead of raw linear). Computing turbidity
+ * inline in the emulsion shader keeps A intact so a strength change only repeats pass 1.5 + pass 3.
+ *
+ * Memory (F-08): two full-resolution float buffers (A, B) at the interactive working resolution
+ * (callers pass a smaller maxDimension for previews and 4096 only for HQ/export), plus a reusable
+ * ~4 MB read-back strip buffer instead of a full-frame ByteBuffer; progress snapshots are
+ * downsampled during read-back. If RGBA16F render targets are unsupported the engine falls back
+ * to RGBA8 (clipped highlights).
+ */
+class FilmGpuEngine {
+    companion object {
+        private const val TAG = "FilmGpuEngine"
+    }
+
+    private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+    private var progDemosaic = 0
+    private var progLinearRgb16 = 0
+    private var progLinearize = 0
+    private var progChromaDenoise = 0
+    private var progHalationExtract = 0
+    private var progBlur = 0
+    private var progEmulsion = 0
+
+    private var quadVao = 0
+    private var quadVbo = 0
+
+    private var cachedFrameRef: RawFrame? = null
+    private var cachedMaxDim: Int = 0
+    private var cachedChromaDenoise: Float = -1f
+
+    // Buffer A: immutable raw linear (pass 1), never overwritten by later passes
+    private var bufATex = 0
+    private var bufAFbo = 0
+    // Buffer B: denoised linear (pass 1.5) + inline turbidity source for pass 3
+    private var bufBTex = 0
+    private var bufBFbo = 0
+    private var linearWidth = 0
+    private var linearHeight = 0
+
+    private var halationTexA = 0
+    private var halationFboA = 0
+    private var halationTexB = 0
+    private var halationFboB = 0
+    private var halWidth = 0
+    private var halHeight = 0
+
+    private var finalTex = 0
+    private var finalFbo = 0
+    private var finalW = 0
+    private var finalH = 0
+
+    // v3.5: post-display-encoding sRGB Output LUT3D + optional latent grain finish
+    private val lut3dRenderer = Lut3DRenderer()
+    private var lutOutTex = 0
+    private var lutOutFbo = 0
+    private var lutOutW = 0
+    private var lutOutH = 0
+
+    // v3.4: sampled-profile 1D curve LUT (512x4 RGBA16F) and optional paper LUT pair (3D textures)
+    private var curveLutTex = 0
+    private var curveLutProfileId: String? = null
+    private var paperLutKey: String? = null
+    private var paperTexC1 = 0
+    private var paperTexC2 = 0
+    private var paperLutN1 = 0
+    private var paperLutN2 = 0
+
+    private var isInitialized = false
+    private var hdrInternalFormat = GLES30.GL_RGBA16F
+    private var hdrFormat = GLES30.GL_RGBA
+    private var hdrType = GLES30.GL_HALF_FLOAT
+    private var maxTextureSize = 4096
+
+    private val uniformCache = HashMap<String, Int>()
+
+    // Reusable strip read-back buffer (~4 MB) and conversion scratch (ARGB ints, ~4 MB).
+    private var readBuf: ByteBuffer? = null
+    private var readBufW = 0
+    private var readBufRows = 0
+    private var readInts: IntArray? = null
+
+    data class DevelopResult(
+        val bitmap: Bitmap,
+        val crystalEvaluationsBillions: Float
+    )
+
+    @Synchronized
+    fun develop(
+        frame: RawFrame,
+        settings: DevelopmentSettings,
+        maxDimension: Int = 4096,
+        cropUvRect: FloatArray = floatArrayOf(0f, 0f, 1f, 1f),
+        targetViewportWidth: Int = 0,
+        targetViewportHeight: Int = 0,
+        monteCarloRays: Int = 16,
+        isCancelled: (() -> Boolean)? = null,
+        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null
+    ): DevelopResult? {
+        ensureEglAndShaders()
+
+        val safeMaxDim = maxDimension.coerceIn(64, maxTextureSize)
+        val needReupload = cachedFrameRef !== frame || cachedMaxDim != safeMaxDim
+        if (needReupload) {
+            uploadAndLinearizeFrame(frame, safeMaxDim)
+            cachedFrameRef = frame
+            cachedMaxDim = safeMaxDim
+            cachedChromaDenoise = -1f
+        }
+
+        if (isCancelled?.invoke() == true) return null
+
+        // F-01: pass 1.5 always reads the untouched raw linear buffer A, so changing the
+        // chroma-denoise strength simply recomputes the denoised buffer B.
+        // v3.8: automatically attenuate chroma denoise by 1/sqrt(N) on multi-frame Burst RAW
+        // (since 6-frame stacking already cuts sensor noise by 2.45x, preserving fine micro-color).
+        val effectiveDenoise = if (frame.burstFrameCount > 1) {
+            settings.chromaDenoise / kotlin.math.sqrt(frame.burstFrameCount.toFloat())
+        } else {
+            settings.chromaDenoise
+        }
+        if (needReupload || kotlin.math.abs(cachedChromaDenoise - effectiveDenoise) > 0.005f) {
+            runChromaDenoise(effectiveDenoise)
+            cachedChromaDenoise = effectiveDenoise
+        }
+
+        if (isCancelled?.invoke() == true) return null
+
+        renderHalation(settings)
+
+        val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
+        val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
+        ensureFinalFbo(renderW, renderH)
+
+        return renderEmulsionToBitmap(
+            settings = settings,
+            sceneCct = frame.sceneCct,
+            cropUvRect = cropUvRect,
+            renderW = renderW,
+            renderH = renderH,
+            monteCarloSamples = monteCarloRays,
+            isCancelled = isCancelled,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Frees the frame-sized GPU buffers (A, B, halation, final) and the cached frame reference while
+     * keeping the EGL context and compiled shaders alive. Call when leaving the Darkroom so the
+     * ~100-300 MB working set is not held while the camera preview is active (F-08).
+     */
+    @Synchronized
+    fun releaseFrameCache() {
+        if (!isInitialized) return
+        EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+        deleteTexturesAndFbos()
+        cachedFrameRef = null
+        cachedMaxDim = 0
+        cachedChromaDenoise = -1f
+        readBuf = null
+        readBufW = 0
+        readBufRows = 0
+        readInts = null
+        linearWidth = 0
+        linearHeight = 0
+    }
+
+    @Synchronized
+    fun release() {
+        if (!isInitialized) return
+        deleteTexturesAndFbos()
+        intArrayOf(
+            progDemosaic, progLinearRgb16, progLinearize, progChromaDenoise,
+            progHalationExtract, progBlur, progEmulsion
+        ).forEach { if (it != 0) GLES30.glDeleteProgram(it) }
+        if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
+        if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
+        // v3.4: delete the cached LUT textures while the EGL context is still current.
+        if (curveLutTex != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(curveLutTex), 0)
+            curveLutTex = 0
+        }
+        curveLutProfileId = null
+        if (paperTexC1 != 0 || paperTexC2 != 0) {
+            val ids = intArrayOf(paperTexC1, paperTexC2).filter { it != 0 }.toIntArray()
+            GLES30.glDeleteTextures(ids.size, ids, 0)
+            paperTexC1 = 0
+            paperTexC2 = 0
+        }
+        paperLutKey = null
+        paperLutN1 = 0
+        paperLutN2 = 0
+        lut3dRenderer.release()
+
+        EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
+        if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext)
+        if (eglDisplay != EGL14.EGL_NO_DISPLAY) EGL14.eglTerminate(eglDisplay)
+
+        eglDisplay = EGL14.EGL_NO_DISPLAY
+        eglContext = EGL14.EGL_NO_CONTEXT
+        eglSurface = EGL14.EGL_NO_SURFACE
+        cachedFrameRef = null
+        cachedMaxDim = 0
+        uniformCache.clear()
+        readBuf = null
+        readBufW = 0
+        readBufRows = 0
+        readInts = null
+        isInitialized = false
+    }
+
+    /**
+     * Uploads (or reuses) the 512x4 RGBA16F 1D curve LUT for [profile]. Returns false when no
+     * sampled profile is available (analytic fallback). The texture is kept NEAREST-filtered:
+     * the emulsion shader performs its own linear interpolation via texelFetch.
+     */
+    private fun ensureCurveLut(profile: FilmProfileData?): Boolean {
+        if (profile == null) {
+            if (curveLutTex == 0) {
+                val ids = IntArray(1)
+                GLES30.glGenTextures(1, ids, 0)
+                curveLutTex = ids[0]
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveLutTex)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                val zeros = FloatArray(ProfileCurveLut.WIDTH * ProfileCurveLut.ROWS * 4)
+                val fb = ByteBuffer.allocateDirect(zeros.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(zeros)
+                fb.position(0)
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
+                    ProfileCurveLut.WIDTH, ProfileCurveLut.ROWS, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, fb)
+            }
+            return false
+        }
+        if (curveLutTex != 0 && curveLutProfileId == profile.id) return true
+        if (curveLutTex == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            curveLutTex = ids[0]
+        }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveLutTex)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        val lut = ProfileCurveLut.build(profile)
+        val fb = ByteBuffer.allocateDirect(lut.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(lut)
+        fb.position(0)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
+            ProfileCurveLut.WIDTH, ProfileCurveLut.ROWS, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, fb)
+        curveLutProfileId = profile.id
+        return true
+    }
+
+    private fun uploadLut3D(cube: LutCube): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, ids[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+        val fb = ByteBuffer.allocateDirect(cube.rgba.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(cube.rgba)
+        fb.position(0)
+        GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA16F,
+            cube.n, cube.n, cube.n, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, fb)
+        return ids[0]
+    }
+
+    /** Uploads (or reuses) the stock-matched C1+C2 paper LUT pair. Returns false for analytic fallback. */
+    private fun ensurePaperLut(pair: PaperLutPair?): Boolean {
+        if (pair == null) return false
+        val key = "${pair.stockId}:${pair.c1.n}:${pair.c2.n}"
+        if (paperLutKey == key && paperTexC1 != 0 && paperTexC2 != 0) return true
+        if (paperTexC1 != 0 || paperTexC2 != 0) {
+            val ids = intArrayOf(paperTexC1, paperTexC2).filter { it != 0 }.toIntArray()
+            GLES30.glDeleteTextures(ids.size, ids, 0)
+            paperTexC1 = 0
+            paperTexC2 = 0
+        }
+        paperTexC1 = uploadLut3D(pair.c1)
+        paperTexC2 = uploadLut3D(pair.c2)
+        paperLutN1 = pair.c1.n
+        paperLutN2 = pair.c2.n
+        paperLutKey = key
+        return true
+    }
+
+    private fun ensureEglAndShaders() {
+        if (isInitialized) {
+            EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+            return
+        }
+
+        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val version = IntArray(2)
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+            throw RuntimeException("EGL initialize failed")
+        }
+
+        val configAttribs = intArrayOf(
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT or 0x0040,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val numConfigs = IntArray(1)
+        EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+        val config = configs[0] ?: throw RuntimeException("No suitable EGLConfig found")
+
+        val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+        eglContext = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+        if (eglContext == EGL14.EGL_NO_CONTEXT) {
+            throw RuntimeException("Failed to create OpenGL ES 3.0 context")
+        }
+
+        val pbufferAttribs = intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE)
+        eglSurface = EGL14.eglCreatePbufferSurface(eglDisplay, config, pbufferAttribs, 0)
+        EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+
+        val maxTex = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTex, 0)
+        maxTextureSize = if (maxTex[0] > 0) maxTex[0] else 4096
+        probeHdrRenderTarget()
+
+        progDemosaic = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_BAYER_FRAG)
+        progLinearRgb16 = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.LINEAR_RGB16_FRAG)
+        progLinearize = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.LINEARIZE_BITMAP_FRAG)
+        progChromaDenoise = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.CHROMA_DENOISE_FRAG)
+        progHalationExtract = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.HALATION_EXTRACT_FRAG)
+        progBlur = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.GAUSSIAN_BLUR_FRAG)
+        progEmulsion = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.SILVER_EMULSION_FRAG)
+
+        setupQuad()
+        isInitialized = true
+        val renderer = GLES30.glGetString(GLES30.GL_RENDERER) ?: "unknown"
+        val vendor = GLES30.glGetString(GLES30.GL_VENDOR) ?: "unknown"
+        val hdrFlag = hdrInternalFormat == GLES30.GL_RGBA16F
+        com.silverlab.film.debug.DebugLogExporter.gpuRendererInfo = "$vendor / $renderer (HDR16F=$hdrFlag, maxTex=$maxTextureSize)"
+        com.silverlab.film.debug.DebugLogExporter.log("GPU", "FilmGpuEngine v0.38 initialized: $renderer, HDR=$hdrFlag, maxTex=$maxTextureSize")
+        Log.i(TAG, "FilmGpuEngine v0.38 initialized (HDR=$hdrFlag, maxTex=$maxTextureSize)")
+    }
+
+    /** Selects RGBA16F when the driver can render to it, otherwise falls back to RGBA8. */
+    private fun probeHdrRenderTarget() {
+        val tex = IntArray(1)
+        val fbo = IntArray(1)
+        GLES30.glGenTextures(1, tex, 0)
+        GLES30.glGenFramebuffers(1, fbo, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, 4, 4, 0, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, null)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex[0], 0)
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glDeleteFramebuffers(1, fbo, 0)
+        GLES30.glDeleteTextures(1, tex, 0)
+        if (status == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            hdrInternalFormat = GLES30.GL_RGBA16F
+            hdrFormat = GLES30.GL_RGBA
+            hdrType = GLES30.GL_HALF_FLOAT
+        } else {
+            Log.w(TAG, "RGBA16F render targets unsupported (0x${Integer.toHexString(status)}), falling back to RGBA8")
+            hdrInternalFormat = GLES30.GL_RGBA8
+            hdrFormat = GLES30.GL_RGBA
+            hdrType = GLES30.GL_UNSIGNED_BYTE
+        }
+    }
+
+    private fun loc(prog: Int, name: String): Int {
+        val key = "$prog/$name"
+        return uniformCache.getOrPut(key) { GLES30.glGetUniformLocation(prog, name) }
+    }
+
+    private fun setupQuad() {
+        val vertices = floatArrayOf(
+            -1f, -1f, 0f, 0f,
+             1f, -1f, 1f, 0f,
+            -1f,  1f, 0f, 1f,
+             1f,  1f, 1f, 1f
+        )
+        val vaos = IntArray(1)
+        val vbos = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        GLES30.glGenBuffers(1, vbos, 0)
+        quadVao = vaos[0]
+        quadVbo = vbos[0]
+
+        GLES30.glBindVertexArray(quadVao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadVbo)
+        val fb: FloatBuffer = ByteBuffer.allocateDirect(vertices.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer().put(vertices)
+        fb.position(0)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertices.size * 4, fb, GLES30.GL_STATIC_DRAW)
+
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 16, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 16, 8)
+        GLES30.glBindVertexArray(0)
+    }
+
+    private fun ensureFinalFbo(w: Int, h: Int) {
+        if (finalFbo != 0 && finalW == w && finalH == h) return
+        if (finalFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(finalFbo), 0)
+        if (finalTex != 0) GLES30.glDeleteTextures(1, intArrayOf(finalTex), 0)
+        val fin = createFbo(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
+        finalFbo = fin.first
+        finalTex = fin.second
+        finalW = w
+        finalH = h
+    }
+
+    private fun ensureLutOutFbo(w: Int, h: Int) {
+        if (lutOutFbo != 0 && lutOutW == w && lutOutH == h) return
+        if (lutOutFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(lutOutFbo), 0)
+        if (lutOutTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lutOutTex), 0)
+        val out = createFbo(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
+        lutOutFbo = out.first
+        lutOutTex = out.second
+        lutOutW = w
+        lutOutH = h
+    }
+
+    /** Reusable read-back buffer holding [w] x [rows] RGBA8 pixels (>= requested capacity). */
+    private fun ensureReadBuffer(w: Int, rows: Int): ByteBuffer {
+        val need = w * rows * 4
+        val existing = readBuf
+        if (existing != null && existing.capacity() >= need && readBufW == w) {
+            existing.rewind()
+            return existing
+        }
+        val buf = ByteBuffer.allocateDirect(maxOf(need, w * 256 * 4)).order(ByteOrder.nativeOrder())
+        readBuf = buf
+        readBufW = w
+        readBufRows = 0
+        buf.rewind()
+        return buf
+    }
+
+    /**
+     * Reads the currently bound framebuffer into a new ARGB_8888 Bitmap using row strips, so the
+     * persistent read-back scratch stays around 4 MB instead of a full 4096x4096 frame (~64 MB).
+     * [downsample] > 1 picks every Nth column/row (used for lightweight progress snapshots).
+     * Row order matches the previous full-frame `copyPixelsFromBuffer` path (bitmap row index ==
+     * GL read row index), preserving the engine's existing orientation convention.
+     */
+    private fun readFramebufferToBitmap(srcW: Int, srcH: Int, downsample: Int = 1): Bitmap {
+        val ds = downsample.coerceIn(1, maxOf(1, minOf(srcW, srcH)))
+        val outW = (srcW / ds).coerceAtLeast(1)
+        val outH = (srcH / ds).coerceAtLeast(1)
+        val targetPixels = 1024 * 1024
+        val maxRows = ((targetPixels / srcW.coerceAtLeast(1)) / ds) * ds
+        val stripRows = minOf(srcH, maxOf(ds, maxRows.coerceAtLeast(ds)))
+        val buf = ensureReadBuffer(srcW, stripRows)
+        var ints = readInts
+        if (ints == null || ints.size < srcW * stripRows) {
+            ints = IntArray(srcW * stripRows)
+            readInts = ints
+        }
+        val maxOutRows = (stripRows + ds - 1) / ds
+        if (ints.size < outW * maxOutRows) {
+            ints = IntArray(maxOf(ints.size, outW * maxOutRows))
+            readInts = ints
+        }
+        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        var glY = 0
+        while (glY < srcH) {
+            val sh = minOf(stripRows, srcH - glY)
+            buf.rewind()
+            GLES30.glReadPixels(0, glY, srcW, sh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            buf.rewind()
+            val firstJ = (ds - (glY % ds)) % ds
+            var outRows = 0
+            var j = firstJ
+            while (j < sh) {
+                val base = j * srcW * 4
+                val o = outRows * outW
+                if (ds == 1) {
+                    for (x in 0 until outW) {
+                        val p = base + x * 4
+                        val r = buf.get(p).toInt() and 0xFF
+                        val g = buf.get(p + 1).toInt() and 0xFF
+                        val b = buf.get(p + 2).toInt() and 0xFF
+                        val a = buf.get(p + 3).toInt() and 0xFF
+                        ints[o + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                } else {
+                    for (x in 0 until outW) {
+                        val p = base + x * ds * 4
+                        val r = buf.get(p).toInt() and 0xFF
+                        val g = buf.get(p + 1).toInt() and 0xFF
+                        val b = buf.get(p + 2).toInt() and 0xFF
+                        val a = buf.get(p + 3).toInt() and 0xFF
+                        ints[o + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                outRows++
+                j += ds
+            }
+            if (outRows > 0) {
+                val bitmapY = glY / ds
+                val rowsToWrite = minOf(outRows, outH - bitmapY)
+                if (rowsToWrite > 0) {
+                    bmp.setPixels(ints, 0, outW, 0, bitmapY, outW, rowsToWrite)
+                }
+            }
+            glY += sh
+        }
+        return bmp
+    }
+
+    private fun uploadAndLinearizeFrame(frame: RawFrame, maxDimension: Int) {
+        deleteTexturesAndFbos()
+
+        val rotated = frame.rotationDegrees == 90 || frame.rotationDegrees == 270
+        val srcW = if (rotated) frame.height else frame.width
+        val srcH = if (rotated) frame.width else frame.height
+
+        val scale = if (maxOf(srcW, srcH) > maxDimension) {
+            maxDimension.toFloat() / maxOf(srcW, srcH).toFloat()
+        } else 1.0f
+
+        linearWidth = (srcW * scale).toInt().coerceAtLeast(64)
+        linearHeight = (srcH * scale).toInt().coerceAtLeast(64)
+        halWidth = (linearWidth / 4).coerceAtLeast(32)
+        halHeight = (linearHeight / 4).coerceAtLeast(32)
+
+        val rawLinPair = createFbo(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
+        bufAFbo = rawLinPair.first
+        bufATex = rawLinPair.second
+
+        val linPair = createFbo(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
+        bufBFbo = linPair.first
+        bufBTex = linPair.second
+
+        val halA = createFbo(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
+        halationFboA = halA.first
+        halationTexA = halA.second
+        val halB = createFbo(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
+        halationFboB = halB.first
+        halationTexB = halB.second
+
+        if (frame.isPureBayer && frame.bayerData != null) {
+            val rawTexIds = IntArray(1)
+            GLES30.glGenTextures(1, rawTexIds, 0)
+            val rawTex = rawTexIds[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 2)
+
+            val sb: ShortBuffer = ByteBuffer.allocateDirect(frame.bayerData.size * 2)
+                .order(ByteOrder.nativeOrder()).asShortBuffer()
+            sb.put(frame.bayerData)
+            sb.position(0)
+
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16UI,
+                frame.width, frame.height, 0,
+                GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
+            )
+
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufAFbo)
+            GLES30.glViewport(0, 0, linearWidth, linearHeight)
+            GLES30.glUseProgram(progDemosaic)
+
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
+            GLES30.glUniform1i(loc(progDemosaic, "uRawTex"), 0)
+            GLES30.glUniform2i(loc(progDemosaic, "uRawSize"), frame.width, frame.height)
+            GLES30.glUniform1i(loc(progDemosaic, "uCfaPattern"), frame.cfaPattern.code)
+            GLES30.glUniform4f(
+                loc(progDemosaic, "uBlackLevel"),
+                frame.blackLevel[0], frame.blackLevel[1], frame.blackLevel[2], frame.blackLevel[3]
+            )
+            GLES30.glUniform1f(loc(progDemosaic, "uWhiteLevel"), frame.whiteLevel)
+            GLES30.glUniform3f(
+                loc(progDemosaic, "uWbGains"),
+                frame.wbGains[0], frame.wbGains[1], frame.wbGains[2]
+            )
+            GLES30.glUniformMatrix3fv(
+                loc(progDemosaic, "uColorMatrix"),
+                1, false, toGlMat3(frame.colorMatrix), 0
+            )
+            GLES30.glUniform1i(loc(progDemosaic, "uRotation"), frame.rotationDegrees)
+
+            // v3.6: Upload Camera2 Lens Shading Map if present (fixes edge color tint / vignette on RAW sensors)
+            var lsmTex = 0
+            val lsm = frame.lensShadingMap
+            if (lsm != null && frame.lsmWidth > 0 && frame.lsmHeight > 0 && lsm.size >= frame.lsmWidth * frame.lsmHeight * 4) {
+                val lsmIds = IntArray(1)
+                GLES30.glGenTextures(1, lsmIds, 0)
+                lsmTex = lsmIds[0]
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lsmTex)
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                val lsmFb = ByteBuffer.allocateDirect(lsm.size * 4)
+                    .order(ByteOrder.nativeOrder()).asFloatBuffer().put(lsm)
+                lsmFb.position(0)
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
+                    frame.lsmWidth, frame.lsmHeight, 0,
+                    GLES30.GL_RGBA, GLES30.GL_FLOAT, lsmFb
+                )
+                GLES30.glUniform1i(loc(progDemosaic, "uLensShadingTex"), 1)
+                GLES30.glUniform1i(loc(progDemosaic, "uHasLensShading"), 1)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            } else {
+                GLES30.glUniform1i(loc(progDemosaic, "uHasLensShading"), 0)
+            }
+
+            drawQuad()
+            if (lsmTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lsmTex), 0)
+            GLES30.glDeleteTextures(1, rawTexIds, 0)
+        } else if (frame.isLinearRgb16 && frame.linearRgb16Data != null) {
+            val numPx = frame.width * frame.height
+            val rgba16 = ShortArray(numPx * 4)
+            val src = frame.linearRgb16Data
+            for (i in 0 until numPx) {
+                rgba16[i * 4] = src[i * 3]
+                rgba16[i * 4 + 1] = src[i * 3 + 1]
+                rgba16[i * 4 + 2] = src[i * 3 + 2]
+                rgba16[i * 4 + 3] = 0
+            }
+
+            val rgbTexIds = IntArray(1)
+            GLES30.glGenTextures(1, rgbTexIds, 0)
+            val rgbTex = rgbTexIds[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rgbTex)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+
+            val sb: ShortBuffer = ByteBuffer.allocateDirect(rgba16.size * 2)
+                .order(ByteOrder.nativeOrder()).asShortBuffer()
+            sb.put(rgba16)
+            sb.position(0)
+
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16UI,
+                frame.width, frame.height, 0,
+                GLES30.GL_RGBA_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
+            )
+
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufAFbo)
+            GLES30.glViewport(0, 0, linearWidth, linearHeight)
+            GLES30.glUseProgram(progLinearRgb16)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rgbTex)
+            GLES30.glUniform1i(loc(progLinearRgb16, "uRgb16Tex"), 0)
+            GLES30.glUniform2i(loc(progLinearRgb16, "uRawSize"), frame.width, frame.height)
+            GLES30.glUniform3f(
+                loc(progLinearRgb16, "uBlackLevel"),
+                frame.blackLevel[0], frame.blackLevel[1], frame.blackLevel[2]
+            )
+            GLES30.glUniform1f(loc(progLinearRgb16, "uWhiteLevel"), frame.whiteLevel)
+            GLES30.glUniform3f(
+                loc(progLinearRgb16, "uWbGains"),
+                frame.wbGains[0], frame.wbGains[1], frame.wbGains[2]
+            )
+            GLES30.glUniformMatrix3fv(
+                loc(progLinearRgb16, "uColorMatrix"),
+                1, false, toGlMat3(frame.colorMatrix), 0
+            )
+            GLES30.glUniform1i(loc(progLinearRgb16, "uRotation"), frame.rotationDegrees)
+
+            drawQuad()
+            GLES30.glDeleteTextures(1, rgbTexIds, 0)
+        } else if (frame.linearBitmap != null) {
+            val bmpTexIds = IntArray(1)
+            GLES30.glGenTextures(1, bmpTexIds, 0)
+            val bmpTex = bmpTexIds[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bmpTex)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, frame.linearBitmap, 0)
+
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufAFbo)
+            GLES30.glViewport(0, 0, linearWidth, linearHeight)
+            GLES30.glUseProgram(progLinearize)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bmpTex)
+            GLES30.glUniform1i(loc(progLinearize, "uBitmapTex"), 0)
+
+            drawQuad()
+            GLES30.glDeleteTextures(1, bmpTexIds, 0)
+        }
+    }
+
+    private fun runChromaDenoise(strength: Float) {
+        // Pass 1.5: edge-preserving CMOS chroma denoiser: bufA (raw linear, immutable) -> bufB.
+        // Turbidity/chemical field (former pass 2.5) is evaluated inline in pass 3 from bufB.
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufBFbo)
+        GLES30.glViewport(0, 0, linearWidth, linearHeight)
+        GLES30.glUseProgram(progChromaDenoise)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufATex)
+        GLES30.glUniform1i(loc(progChromaDenoise, "uRawLinearTex"), 0)
+        GLES30.glUniform2f(
+            loc(progChromaDenoise, "uTexelSize"),
+            1.0f / linearWidth.toFloat(),
+            1.0f / linearHeight.toFloat()
+        )
+        GLES30.glUniform1f(loc(progChromaDenoise, "uStrength"), strength)
+        drawQuad()
+    }
+
+    private fun renderHalation(settings: DevelopmentSettings) {
+        val stock = settings.stock
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, halationFboA)
+        GLES30.glViewport(0, 0, halWidth, halHeight)
+        GLES30.glUseProgram(progHalationExtract)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
+        GLES30.glUniform1i(loc(progHalationExtract, "uLinearTex"), 0)
+        GLES30.glUniform1f(loc(progHalationExtract, "uThreshold"), stock.halationThreshold)
+        // Halation follows the light actually reaching the film (exposure only, not tank push)
+        GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv)
+        drawQuad()
+
+        GLES30.glUseProgram(progBlur)
+        val texLoc = loc(progBlur, "uTex")
+        val dirLoc = loc(progBlur, "uDirection")
+
+        val radii = floatArrayOf(1.6f, 3.4f)
+        for (radius in radii) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, halationFboB)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexA)
+            GLES30.glUniform1i(texLoc, 0)
+            GLES30.glUniform2f(dirLoc, radius / halWidth.toFloat(), 0f)
+            drawQuad()
+
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, halationFboA)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexB)
+            GLES30.glUniform1i(texLoc, 0)
+            GLES30.glUniform2f(dirLoc, 0f, radius / halHeight.toFloat())
+            drawQuad()
+        }
+    }
+
+    private fun renderEmulsionToBitmap(
+        settings: DevelopmentSettings,
+        sceneCct: Int,
+        cropUvRect: FloatArray,
+        renderW: Int,
+        renderH: Int,
+        monteCarloSamples: Int,
+        isCancelled: (() -> Boolean)?,
+        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?
+    ): DevelopResult? {
+        val stock = settings.stock
+        val scanner = settings.scanner
+        val p = progEmulsion
+        val filmBalance = ColorScience.filmBalanceGains(sceneCct, stock.balanceCct, settings.scannerWb)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, finalFbo)
+        GLES30.glUseProgram(p)
+
+        // Prepare curve & paper LUTs BEFORE binding texture units 0..4 so texture uploads can
+        // never clobber GL_TEXTURE1 (uHalationTex) when switching stocks (fixes orange rect artifact).
+        val profile = FilmProfileRepository.profileFor(stock)
+        val hasSampledProfile = ensureCurveLut(profile)
+        val paperLutPair = if (settings.viewAsNegative) null else PaperLutRepository.pairFor(stock, scanner)
+        val hasPaperLut = ensurePaperLut(paperLutPair)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        // F-01: pass 3 reads the denoised linear buffer B (turbidity is evaluated inline).
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
+        GLES30.glUniform1i(loc(p, "uTurbidTex"), 0)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexA)
+        GLES30.glUniform1i(loc(p, "uHalationTex"), 1)
+
+        // v3.4: sampled film profile (1D curve LUT) + optional sampled paper LUT stage
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveLutTex)
+        GLES30.glUniform1i(loc(p, "uCurveLut"), 2)
+        GLES30.glUniform1i(loc(p, "uHasSampledProfile"), if (hasSampledProfile) 1 else 0)
+        val pushScale = ProfileCurveLut.pushScale(settings.chemicalPushStops)
+        GLES30.glUniform1f(loc(p, "uPushScale"), pushScale)
+        if (hasSampledProfile && profile != null) {
+            val w = profile.whiteNormalizedDensity()
+            GLES30.glUniform3f(
+                loc(p, "uDWhite"),
+                (w[0] * pushScale).coerceIn(0f, 1f),
+                (w[1] * pushScale).coerceIn(0f, 1f),
+                (w[2] * pushScale).coerceIn(0f, 1f)
+            )
+        } else {
+            GLES30.glUniform3f(loc(p, "uDWhite"), 0f, 0f, 0f)
+        }
+        GLES30.glUniform1i(loc(p, "uHasPaperLut"), if (hasPaperLut) 1 else 0)
+        // Always bind the sampler3D units to dedicated texture units so no sampler aliases unit 0.
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, paperTexC1)
+        GLES30.glUniform1i(loc(p, "uPaperLutC1"), 3)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, paperTexC2)
+        GLES30.glUniform1i(loc(p, "uPaperLutC2"), 4)
+        if (hasPaperLut && paperLutPair != null) {
+            val c1 = paperLutPair.c1
+            val c2 = paperLutPair.c2
+            GLES30.glUniform3f(loc(p, "uC1InLo"), c1.inLo[0], c1.inLo[1], c1.inLo[2])
+            GLES30.glUniform3f(loc(p, "uC1InHi"), c1.inHi[0], c1.inHi[1], c1.inHi[2])
+            GLES30.glUniform3f(loc(p, "uC2InLo"), c2.inLo[0], c2.inLo[1], c2.inLo[2])
+            GLES30.glUniform3f(loc(p, "uC2InHi"), c2.inHi[0], c2.inHi[1], c2.inHi[2])
+            GLES30.glUniform1f(loc(p, "uC1N"), paperLutN1.toFloat())
+            GLES30.glUniform1f(loc(p, "uC2N"), paperLutN2.toFloat())
+        }
+
+        GLES30.glUniform2f(loc(p, "uFullFilmSize"), linearWidth.toFloat(), linearHeight.toFloat())
+        GLES30.glUniform2f(loc(p, "uOutputSize"), renderW.toFloat(), renderH.toFloat())
+        GLES30.glUniform1i(loc(p, "uMonteCarloSamples"), monteCarloSamples)
+
+        // Development & Chemistry
+        GLES30.glUniform1f(loc(p, "uExposureEv"), settings.exposureEv)
+        GLES30.glUniform3f(loc(p, "uFilmBalance"), filmBalance[0], filmBalance[1], filmBalance[2])
+        GLES30.glUniform1f(loc(p, "uChemicalPush"), settings.chemicalPushStops)
+        GLES30.glUniform1f(loc(p, "uGrainScale"), settings.grainScale)
+        GLES30.glUniform1f(loc(p, "uFormatScale"), settings.filmFormat.grainCellsScale)
+        GLES30.glUniform1f(loc(p, "uHalationScale"), settings.halationScale)
+        GLES30.glUniform1f(loc(p, "uPrintContrast"), settings.printContrast)
+        GLES30.glUniform1i(loc(p, "uViewAsNegative"), if (settings.viewAsNegative) 1 else 0)
+        GLES30.glUniform1i(loc(p, "uVintageLens"), if (settings.vintageLensEnabled) 1 else 0)
+
+        // Datasheet Film Stock
+        GLES30.glUniform1i(loc(p, "uIsMonochrome"), if (stock.isMonochrome) 1 else 0)
+        GLES30.glUniform1i(loc(p, "uIsReversal"), if (stock.isReversal) 1 else 0)
+        GLES30.glUniform3f(loc(p, "uGamma"), stock.gammaR, stock.gammaG, stock.gammaB)
+        GLES30.glUniform3f(loc(p, "uDMin"), stock.dMinR, stock.dMinG, stock.dMinB)
+        GLES30.glUniform3f(loc(p, "uDMax"), stock.dMaxR, stock.dMaxG, stock.dMaxB)
+        GLES30.glUniform1f(loc(p, "uToeSoftness"), stock.toeSoftness)
+        GLES30.glUniform1f(loc(p, "uShoulderSoftness"), stock.shoulderSoftness)
+        GLES30.glUniformMatrix3fv(
+            loc(p, "uSpectralMatrix"),
+            1, false, toGlMat3(stock.spectralMatrix), 0
+        )
+        GLES30.glUniform1f(loc(p, "uDirStrength"), stock.dirCouplerStrength)
+        GLES30.glUniform1f(loc(p, "uCrystalRadius"), stock.crystalRadius)
+        GLES30.glUniform1f(loc(p, "uGrainStrength"), stock.grainStrength)
+        GLES30.glUniform1f(loc(p, "uCrystalClumping"), stock.crystalClumping)
+        GLES30.glUniform1f(loc(p, "uHalationStrength"), stock.halationStrength)
+        GLES30.glUniform3f(
+            loc(p, "uHalationTint"),
+            stock.halationTintR, stock.halationTintG, stock.halationTintB
+        )
+        GLES30.glUniform1f(loc(p, "uDyeSaturation"), stock.dyeSaturation)
+
+        // Scanner / Optical Paper
+        GLES30.glUniform1f(loc(p, "uPaperGamma"), scanner.paperGamma)
+        GLES30.glUniform1f(loc(p, "uScannerShoulder"), scanner.shoulderRoll)
+        GLES30.glUniform1f(loc(p, "uBlackCrush"), scanner.blackPointCrush)
+        GLES30.glUniform1f(loc(p, "uShadowLift"), scanner.shadowLift)
+        GLES30.glUniformMatrix3fv(
+            loc(p, "uScannerMatrix"),
+            1, false, toGlMat3(scanner.colorMatrix), 0
+        )
+        GLES30.glUniform3f(
+            loc(p, "uShadowSplit"),
+            scanner.shadowSplitR, scanner.shadowSplitG, scanner.shadowSplitB
+        )
+        GLES30.glUniform3f(
+            loc(p, "uMidWarmth"),
+            scanner.midtoneWarmthR, scanner.midtoneWarmthG, scanner.midtoneWarmthB
+        )
+        GLES30.glUniform3f(
+            loc(p, "uPaperWhite"),
+            scanner.paperWhiteR, scanner.paperWhiteG, scanner.paperWhiteB
+        )
+        GLES30.glUniform1f(loc(p, "uScannerSat"), scanner.saturationBoost)
+        GLES30.glUniform1f(loc(p, "uScannerAcutance"), scanner.microAcutance)
+
+        val vpLoc = loc(p, "uViewportSize")
+        val cropLoc = loc(p, "uCropRect")
+
+        // Estimated grain samples evaluated (pixels * rays * strata/channels * 9 cells * mean grains/cell)
+        val strataFactor = if (stock.isMonochrome) 3.0 * 9.0 * 2.2 else 3.0 * 2.0 * 9.0 * 2.2
+        val totalCrystalsBillions = ((renderW.toDouble() * renderH.toDouble() * monteCarloSamples * strataFactor) / 1_000_000_000.0).toFloat()
+
+        if (monteCarloSamples <= 2) {
+            GLES30.glViewport(0, 0, renderW, renderH)
+            GLES30.glUniform2f(vpLoc, renderW.toFloat(), renderH.toFloat())
+            GLES30.glUniform4f(cropLoc, cropUvRect[0], cropUvRect[1], cropUvRect[2], cropUvRect[3])
+            drawQuad()
+            GLES30.glFinish()
+        } else {
+            // Progressive band rendering: streams intermediate snapshots to the Darkroom screen
+            // while staying responsive to cancellation.
+            GLES30.glViewport(0, 0, renderW, renderH)
+            GLES30.glClearColor(0.03f, 0.025f, 0.02f, 1.0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+            val numBands = 16
+            for (b in 0 until numBands) {
+                if (isCancelled?.invoke() == true) return null
+
+                val y0 = (renderH * b) / numBands
+                val y1 = (renderH * (b + 1)) / numBands
+                val bandH = (y1 - y0).coerceAtLeast(1)
+                val vStart = cropUvRect[1] + cropUvRect[3] * (y0.toFloat() / renderH.toFloat())
+                val vSpan = cropUvRect[3] * (bandH.toFloat() / renderH.toFloat())
+
+                GLES30.glViewport(0, y0, renderW, bandH)
+                GLES30.glUniform2f(vpLoc, renderW.toFloat(), bandH.toFloat())
+                GLES30.glUniform4f(cropLoc, cropUvRect[0], vStart, cropUvRect[2], vSpan)
+                drawQuad()
+                GLES30.glFinish()
+
+                val pct = ((b + 1) * 100) / numBands
+                val doneB = totalCrystalsBillions * ((b + 1).toFloat() / numBands.toFloat())
+
+                var partialBmp: Bitmap? = null
+                if (onProgress != null && (b % 4 == 3) && b < numBands - 1) {
+                    // F-08: strip read-back with optional downsample; avoids allocating a full
+                    // 4096x4096 temporary ARGB_8888 bitmap (~64 MB) on every progress tick.
+                    val ds = if (renderW > 2048) 2 else 1
+                    partialBmp = readFramebufferToBitmap(renderW, renderH, ds)
+                }
+                onProgress?.invoke(pct, partialBmp, doneB)
+            }
+        }
+
+        if (isCancelled?.invoke() == true) return null
+
+        // v3.5: Optional post-display-encoding sRGB 3D Output LUT (MIT _sl / CC BY-SA _sk /
+        // latent 7-EV table) and/or latent dye-grain table finish. Applied strictly AFTER sRGB
+        // display encoding (never on scene-linear RAW) and skipped when inspecting raw negative.
+        if (!settings.viewAsNegative) {
+            var activeLut: Lut3D? = null
+            var activeCacheKey: String? = null
+            val lutId = settings.outputLutId
+            if (!lutId.isNullOrBlank()) {
+                if (lutId.startsWith("latent:")) {
+                    val latentId = lutId.removePrefix("latent:")
+                    val lp = LatentProfileRepository.profileForId(latentId)
+                    if (lp != null) {
+                        val stopIdx = lp.tableIndexForEv(settings.exposureEv)
+                        activeLut = lp.exposureTables[stopIdx]
+                        activeCacheKey = "latent:${lp.id}:$stopIdx"
+                    }
+                } else {
+                    val lut = Lut3DRepository.lutForId(lutId)
+                    if (lut != null) {
+                        activeLut = lut
+                        activeCacheKey = "olut:$lutId"
+                    }
+                }
+            }
+
+            val grainMat: FloatArray? = if (settings.grainMode == GrainMode.TABLE) {
+                val lp = if (lutId != null && lutId.startsWith("latent:")) {
+                    LatentProfileRepository.profileForId(lutId.removePrefix("latent:"))
+                } else {
+                    LatentProfileRepository.profileForStock(settings.stock)
+                }
+                lp?.sampleGrainMatrix(0.5f, 0.5f, 0.5f, settings.exposureEv)
+            } else null
+
+            if (activeLut != null || grainMat != null) {
+                lut3dRenderer.ensureInitialized(::buildProgram)
+                if (activeLut != null && activeCacheKey != null) {
+                    lut3dRenderer.uploadLutIfNeeded(activeCacheKey, activeLut)
+                }
+                ensureLutOutFbo(renderW, renderH)
+                lut3dRenderer.render(
+                    inputTexId = finalTex,
+                    targetFbo = lutOutFbo,
+                    width = renderW,
+                    height = renderH,
+                    strength = if (activeLut != null) 1.0f else 0.0f,
+                    grainMatrix3x3 = grainMat,
+                    grainAmount = if (grainMat != null) 0.045f * settings.grainScale.coerceIn(0f, 2f) else 0f,
+                    drawQuad = ::drawQuad
+                )
+                GLES30.glFinish()
+                // lutOutFbo is currently bound, so readFramebufferToBitmap reads the LUT-graded output.
+            }
+        }
+
+        val bmp = readFramebufferToBitmap(renderW, renderH, 1)
+        return DevelopResult(bmp, totalCrystalsBillions)
+    }
+
+    private fun toGlMat3(m: FloatArray): FloatArray = floatArrayOf(
+        m[0], m[3], m[6],
+        m[1], m[4], m[7],
+        m[2], m[5], m[8]
+    )
+
+    private fun drawQuad() {
+        GLES30.glBindVertexArray(quadVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindVertexArray(0)
+    }
+
+    private fun createFbo(w: Int, h: Int, internalFormat: Int, format: Int, type: Int): Pair<Int, Int> {
+        val texIds = IntArray(1)
+        val fboIds = IntArray(1)
+        GLES30.glGenTextures(1, texIds, 0)
+        GLES30.glGenFramebuffers(1, fboIds, 0)
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texIds[0])
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, null)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboIds[0])
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_TEXTURE_2D, texIds[0], 0
+        )
+        var status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE && internalFormat == GLES30.GL_RGBA16F) {
+            // Runtime fallback if the probe succeeded but a large allocation did not
+            Log.w(TAG, "RGBA16F FBO incomplete at ${w}x$h, retrying RGBA8")
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+            GLES30.glFramebufferTexture2D(
+                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_TEXTURE_2D, texIds[0], 0
+            )
+            status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            GLES30.glDeleteFramebuffers(1, fboIds, 0)
+            GLES30.glDeleteTextures(1, texIds, 0)
+            throw RuntimeException("FBO incomplete: 0x${Integer.toHexString(status)}")
+        }
+        return fboIds[0] to texIds[0]
+    }
+
+    private fun deleteTexturesAndFbos() {
+        val fbos = intArrayOf(bufAFbo, bufBFbo, halationFboA, halationFboB, finalFbo, lutOutFbo)
+            .filter { it != 0 }.toIntArray()
+        if (fbos.isNotEmpty()) GLES30.glDeleteFramebuffers(fbos.size, fbos, 0)
+        val texs = intArrayOf(bufATex, bufBTex, halationTexA, halationTexB, finalTex, lutOutTex)
+            .filter { it != 0 }.toIntArray()
+        if (texs.isNotEmpty()) GLES30.glDeleteTextures(texs.size, texs, 0)
+        bufAFbo = 0; bufBFbo = 0; halationFboA = 0; halationFboB = 0; finalFbo = 0; lutOutFbo = 0
+        bufATex = 0; bufBTex = 0; halationTexA = 0; halationTexB = 0; finalTex = 0; lutOutTex = 0
+        finalW = 0; finalH = 0; lutOutW = 0; lutOutH = 0
+    }
+
+    private fun buildProgram(vertSrc: String, fragSrc: String): Int {
+        val vs = compileShader(GLES30.GL_VERTEX_SHADER, vertSrc)
+        val fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc)
+        val prog = GLES30.glCreateProgram()
+        GLES30.glAttachShader(prog, vs)
+        GLES30.glAttachShader(prog, fs)
+        GLES30.glLinkProgram(prog)
+        val status = IntArray(1)
+        GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = GLES30.glGetProgramInfoLog(prog)
+            throw RuntimeException("Shader link error: $log")
+        }
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
+        return prog
+    }
+
+    private fun compileShader(type: Int, src: String): Int {
+        val shader = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(shader, src)
+        GLES30.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = GLES30.glGetShaderInfoLog(shader)
+            throw RuntimeException("Shader compile error: $log")
+        }
+        return shader
+    }
+}
