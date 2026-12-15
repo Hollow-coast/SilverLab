@@ -52,6 +52,7 @@ class FilmGpuEngine {
     private var progHalationExtract = 0
     private var progBlur = 0
     private var progEmulsion = 0
+    private var progRawOriginal = 0
 
     private var quadVao = 0
     private var quadVbo = 0
@@ -158,29 +159,15 @@ class FilmGpuEngine {
 
         if (isCancelled?.invoke() == true) return null
 
-        // v0.39: Optional Vulkan 1.1 Compute "Ultra Lab" backend (2D FFT physical PSF halation +
-        // tiled 32-64 ray R2 Quasi-Monte-Carlo 3D silver-halide emulsion + DIR Eberhard + FP16).
-        // Falls back transparently to OpenGL ES 3.0 if unavailable or cancelled.
-        val isFullFrame = targetViewportWidth == 0 && targetViewportHeight == 0 &&
-            cropUvRect.size >= 4 &&
-            cropUvRect[0] <= 0.001f && cropUvRect[1] <= 0.001f &&
-            cropUvRect[2] >= 0.999f && cropUvRect[3] >= 0.999f
-        if (useVulkanUltraLab && isFullFrame && VulkanComputeBridge.probe()) {
-            val vkRes = tryDevelopWithVulkanUltraLab(
-                settings = settings,
-                rayCount = monteCarloRays.coerceIn(24, 64),
-                isCancelled = isCancelled,
-                onProgress = onProgress
-            )
-            if (vkRes != null) return vkRes
-            if (isCancelled?.invoke() == true) return null
-        }
-
-        renderHalation(settings)
+        val useVkFft = useVulkanUltraLab && VulkanComputeBridge.probe()
+        renderHalation(settings, useVulkanFft = useVkFft)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
         ensureFinalFbo(renderW, renderH)
+
+        // Cap GLES band samples at 32 so HQ stays fast & TDR-safe while matching preview gamma 100%
+        val effectiveRays = if (useVkFft) monteCarloRays.coerceIn(16, 32) else monteCarloRays
 
         return renderEmulsionToBitmap(
             settings = settings,
@@ -188,10 +175,51 @@ class FilmGpuEngine {
             cropUvRect = cropUvRect,
             renderW = renderW,
             renderH = renderH,
-            monteCarloSamples = monteCarloRays,
+            monteCarloSamples = effectiveRays,
             isCancelled = isCancelled,
             onProgress = onProgress
         )
+    }
+
+    /**
+     * Renders the untouched, demosaiced linear RAW image directly to sRGB with zero film
+     * emulation, grain, halation, or LUTs — for instant Before/After comparison in Darkroom.
+     */
+    @Synchronized
+    fun renderRawOriginal(
+        frame: RawFrame,
+        maxDimension: Int = 1280,
+        cropUvRect: FloatArray = floatArrayOf(0f, 0f, 1f, 1f),
+        targetViewportWidth: Int = 0,
+        targetViewportHeight: Int = 0
+    ): Bitmap? {
+        ensureEglAndShaders()
+        val safeMaxDim = maxDimension.coerceIn(64, maxTextureSize)
+        val needReupload = cachedFrameRef !== frame || cachedMaxDim != safeMaxDim
+        if (needReupload) {
+            uploadAndLinearizeFrame(frame, safeMaxDim)
+            cachedFrameRef = frame
+            cachedMaxDim = safeMaxDim
+            cachedChromaDenoise = -1f
+        }
+
+        val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
+        val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
+        ensureFinalFbo(renderW, renderH)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, finalFbo)
+        GLES30.glViewport(0, 0, renderW, renderH)
+        GLES30.glUseProgram(progRawOriginal)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufATex)
+        GLES30.glUniform1i(loc(progRawOriginal, "uRawLinearTex"), 0)
+        GLES30.glUniform4f(
+            loc(progRawOriginal, "uCropUvRect"),
+            cropUvRect[0], cropUvRect[1], cropUvRect[2], cropUvRect[3]
+        )
+        drawQuad()
+        GLES30.glFinish()
+        return readFramebufferToBitmap(renderW, renderH, 1)
     }
 
     private fun tryDevelopWithVulkanUltraLab(
@@ -321,7 +349,7 @@ class FilmGpuEngine {
         deleteTexturesAndFbos()
         intArrayOf(
             progDemosaic, progLinearRgb16, progLinearize, progChromaDenoise,
-            progHalationExtract, progBlur, progEmulsion
+            progHalationExtract, progBlur, progEmulsion, progRawOriginal
         ).forEach { if (it != 0) GLES30.glDeleteProgram(it) }
         if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
         if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
@@ -488,6 +516,7 @@ class FilmGpuEngine {
         progHalationExtract = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.HALATION_EXTRACT_FRAG)
         progBlur = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.GAUSSIAN_BLUR_FRAG)
         progEmulsion = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.SILVER_EMULSION_FRAG)
+        progRawOriginal = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.RAW_ORIGINAL_FRAG)
 
         setupQuad()
         isInitialized = true
@@ -874,8 +903,63 @@ class FilmGpuEngine {
         drawQuad()
     }
 
-    private fun renderHalation(settings: DevelopmentSettings) {
+    private fun renderHalation(settings: DevelopmentSettings, useVulkanFft: Boolean = false) {
         val stock = settings.stock
+
+        if (useVulkanFft && stock.halationStrength * settings.halationScale > 0.005f) {
+            // Render highlights into a temporary 512x512 RGBA16F FBO, run Vulkan 2D Radix-2 FFT PSF,
+            // and upload the physical Lorentzian halation map straight into halationTexA.
+            val (fftFbo, fftTex) = createFbo(512, 512, hdrInternalFormat, hdrFormat, hdrType)
+            try {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fftFbo)
+                GLES30.glViewport(0, 0, 512, 512)
+                GLES30.glUseProgram(progHalationExtract)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
+                GLES30.glUniform1i(loc(progHalationExtract, "uLinearTex"), 0)
+                GLES30.glUniform1f(loc(progHalationExtract, "uThreshold"), stock.halationThreshold)
+                GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv)
+                drawQuad()
+
+                val buf = ByteBuffer.allocateDirect(512 * 512 * 4 * 4).order(ByteOrder.nativeOrder())
+                GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
+                GLES30.glReadPixels(0, 0, 512, 512, GLES30.GL_RGBA, GLES30.GL_FLOAT, buf)
+                val err = GLES30.glGetError()
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+
+                val aspect = linearWidth.toFloat() / linearHeight.coerceAtLeast(1).toFloat()
+                if (err == GLES30.GL_NO_ERROR && VulkanComputeBridge.runFftHalationInPlace(buf, aspect, stock)) {
+                    buf.rewind()
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexA)
+                    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                    GLES30.glTexImage2D(
+                        GLES30.GL_TEXTURE_2D, 0, hdrInternalFormat,
+                        512, 512, 0,
+                        GLES30.GL_RGBA, GLES30.GL_FLOAT, buf
+                    )
+                    halWidth = 512
+                    halHeight = 512
+                    return
+                }
+            } finally {
+                GLES30.glDeleteFramebuffers(1, intArrayOf(fftFbo), 0)
+                GLES30.glDeleteTextures(1, intArrayOf(fftTex), 0)
+            }
+        }
+
+        // Standard separable Gaussian halation fallback (re-ensure halationTexA size matches halWidth/halHeight)
+        val expectedHalW = (linearWidth / 4).coerceAtLeast(32)
+        val expectedHalH = (linearHeight / 4).coerceAtLeast(32)
+        if (halWidth != expectedHalW || halHeight != expectedHalH) {
+            halWidth = expectedHalW
+            halHeight = expectedHalH
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexA)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, hdrInternalFormat, halWidth, halHeight, 0, hdrFormat, hdrType, null)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexB)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, hdrInternalFormat, halWidth, halHeight, 0, hdrFormat, hdrType, null)
+        }
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, halationFboA)
         GLES30.glViewport(0, 0, halWidth, halHeight)

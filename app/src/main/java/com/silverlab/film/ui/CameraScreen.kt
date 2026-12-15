@@ -1,6 +1,11 @@
 package com.silverlab.film.ui
 
 import android.graphics.SurfaceTexture
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,8 +85,20 @@ fun CameraScreen(
     val selectedScanner = devSettings.scanner
 
     val allLenses = remember { cameraController.discoverBackCameras() }
-    val rawLenses = remember(allLenses) { allLenses.filter { it.supportsRaw } }
-    var activeLens by remember(rawLenses) { mutableStateOf(rawLenses.firstOrNull()) }
+    // Deduplicate identical logical/physical back lenses (e.g. OnePlus ID 0 & ID 2 both at 6.1mm)
+    // and order naturally from widest to longest focal length.
+    val rawLenses = remember(allLenses) {
+        val unique = mutableListOf<com.silverlab.film.camera.CameraLensInfo>()
+        for (lens in allLenses.filter { it.supportsRaw }) {
+            val dup = unique.any { kotlin.math.abs(it.focalLengthMm - lens.focalLengthMm) < 0.35f }
+            if (!dup) unique.add(lens)
+        }
+        unique.sortedBy { it.focalLengthMm }
+    }
+    var activeLens by remember(rawLenses) {
+        val defaultMain = rawLenses.firstOrNull { it.label.startsWith("Main") } ?: rawLenses.firstOrNull()
+        mutableStateOf(defaultMain)
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { context.getSharedPreferences("silverlab_prefs", android.content.Context.MODE_PRIVATE) }
@@ -93,11 +110,13 @@ fun CameraScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var showCredits by remember { mutableStateOf(false) }
     var showExposurePanel by remember { mutableStateOf(false) }
+    var showFilmDrawer by remember { mutableStateOf(false) }
+    var showLensDetails by remember { mutableStateOf(false) }
     var selectorTab by remember { mutableIntStateOf(0) }
 
     var liveFilmPreview by remember { mutableStateOf(true) }
     var focusPeaking by remember { mutableStateOf(false) }
-    var showHistogram by remember { mutableStateOf(true) }
+    var showHistogram by remember { mutableStateOf(false) }
     var histogramBins by remember { mutableStateOf(FloatArray(32)) }
 
     // Tap-to-focus indicator state
@@ -193,75 +212,71 @@ fun CameraScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Analog Instrument Bar
+        // Minimal Single-Row Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Compact Brand + Active Stock Pill (taps open/close collapsible Film/Recipe drawer)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (showFilmDrawer) Color(0xFF261C15) else PanelBg)
+                    .border(
+                        1.dp,
+                        if (showFilmDrawer) SafelightAmber else Color(0xFF2C2C36),
+                        RoundedCornerShape(14.dp)
+                    )
+                    .clickable {
+                        showFilmDrawer = !showFilmDrawer
+                        if (showFilmDrawer) showExposurePanel = false
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
                 Text(
-                    text = "SILVERLAB 0.39",
+                    text = selectedStock.name,
                     color = SafelightAmber,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    letterSpacing = 1.8.sp
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "${selectedStock.name} → ${selectedScanner.name.substringBefore(" (")} • PROFILE: ${FilmProfileRepository.statusLabel(selectedStock)}",
+                    text = if (showFilmDrawer) "▴" else "▾",
                     color = Color(0xFF9A9AA6),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "FILM %dK • SCENE %dK • AUTO-WB %d%% • %s",
-                        selectedStock.balanceCct,
-                        liveSceneCct,
-                        (devSettings.scannerWb * 100f).toInt(),
-                        devSettings.filmFormat.label
-                    ),
-                    color = PeakingCyan,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 10.sp
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PanelBg)
-                        .border(1.dp, Color(0xFF34343E), RoundedCornerShape(10.dp))
-                        .clickable { onToggleLanguage() }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (isRussian) "RU" else "EN",
-                        color = SafelightAmber,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp
-                    )
-                }
+            Spacer(Modifier.width(6.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Quick 1x / 6x Burst Pill
+                HudTogglePill(
+                    label = if (burstMode) AppStrings.burst6 else AppStrings.singleRaw,
+                    active = burstMode,
+                    activeColor = Color(0xFFFFD166),
+                    onClick = onToggleBurst
+                )
+
+                // Compact Roll Counter Pill
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(PanelBg)
-                        .border(1.dp, Color(0xFF34343E), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF2C2C36), RoundedCornerShape(14.dp))
                         .clickable { onOpenRolls() }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
-                    Icon(Icons.Default.Album, contentDescription = "Film Rolls", tint = SafelightAmber, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.Album, contentDescription = "Film Rolls", tint = SafelightAmber, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(4.dp))
                     val count = activeRoll?.exposures?.size ?: 0
                     val max = activeRoll?.maxExposures ?: 36
@@ -270,29 +285,197 @@ fun CameraScreen(
                         color = Color.White,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 9.5.sp
                     )
                 }
 
-                IconButton(onClick = { showExposurePanel = !showExposurePanel }) {
+                // Collapsible Tools & Exposure Menu Button
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (showExposurePanel || isManual) Color(0xFF261C15) else PanelBg)
+                        .border(
+                            1.dp,
+                            if (showExposurePanel || isManual) SafelightAmber else Color(0xFF2C2C36),
+                            CircleShape
+                        )
+                        .clickable {
+                            showExposurePanel = !showExposurePanel
+                            if (showExposurePanel) showFilmDrawer = false
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         Icons.Default.Tune,
-                        contentDescription = "Exposure Controls",
-                        tint = if (showExposurePanel || isManual) SafelightAmber else Color.White
+                        contentDescription = "Tools & Exposure",
+                        tint = if (showExposurePanel || isManual) SafelightAmber else Color.White,
+                        modifier = Modifier.size(16.dp)
                     )
-                }
-                IconButton(onClick = { showDiagnostics = true }) {
-                    Icon(Icons.Default.Info, contentDescription = "Camera2 RAW Info", tint = Color(0xFFB0B0BC))
                 }
             }
         }
 
-        // True 3:4 Sensor-Aspect Live GL Film Viewfinder Container
-        Box(
+        // Slide-down Quick Tools, Exposure & Diagnostics Drawer (hidden by default)
+        AnimatedVisibility(
+            visible = showExposurePanel,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .background(PanelBg, RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0xFF2A2A34), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Subtle film & sensor telemetry (moved out of main top bar)
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        AppStrings.tr(
+                            "SILVERLAB 0.39 • %s • FILM %dK / SCENE %dK • %s",
+                            "SILVERLAB 0.39 • %s • ПЛЁНКА %dK / СЦЕНА %dK • %s"
+                        ),
+                        selectedScanner.name.substringBefore(" ("),
+                        selectedStock.balanceCct,
+                        liveSceneCct,
+                        devSettings.filmFormat.label
+                    ),
+                    color = PeakingCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 8.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Viewfinder & Utility toggles tucked neatly inside drawer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HudTogglePill(
+                        label = if (liveFilmPreview) AppStrings.filmVf else AppStrings.rawVf,
+                        active = liveFilmPreview,
+                        activeColor = SafelightAmber,
+                        onClick = { liveFilmPreview = !liveFilmPreview }
+                    )
+                    HudTogglePill(
+                        label = AppStrings.peak,
+                        active = focusPeaking,
+                        activeColor = PeakingCyan,
+                        onClick = { focusPeaking = !focusPeaking }
+                    )
+                    HudTogglePill(
+                        label = AppStrings.hist,
+                        active = showHistogram,
+                        activeColor = SafelightAmber,
+                        onClick = { showHistogram = !showHistogram }
+                    )
+                    HudTogglePill(
+                        label = if (isRussian) "RU" else "EN",
+                        active = true,
+                        activeColor = Color(0xFFB8B8C8),
+                        onClick = onToggleLanguage
+                    )
+                    HudTogglePill(
+                        label = AppStrings.tr("DIAG / INFO", "ДИАГНОСТИКА"),
+                        active = false,
+                        activeColor = PeakingCyan,
+                        onClick = {
+                            showExposurePanel = false
+                            showDiagnostics = true
+                        }
+                    )
+                }
+
+                // Exposure AE / Manual ISO + Shutter controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isManual) {
+                            AppStrings.tr("MANUAL SHUTTER & ISO", "РУЧНАЯ ВЫДЕРЖКА И ISO")
+                        } else {
+                            AppStrings.tr(
+                                "AUTO AE (EV ${if (evSteps >= 0) "+$evSteps" else "$evSteps"})",
+                                "АВТО ЭКСПОЗИЦИЯ (EV ${if (evSteps >= 0) "+$evSteps" else "$evSteps"})"
+                            )
+                        },
+                        color = SafelightAmber,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Switch(
+                        checked = isManual,
+                        onCheckedChange = { m ->
+                            isManual = m
+                            cameraController.isManualExposure = m
+                            cameraController.updatePreview()
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = SafelightAmber)
+                    )
+                }
+
+                if (!isManual) {
+                    Slider(
+                        value = evSteps.toFloat(),
+                        onValueChange = {
+                            evSteps = it.roundToInt()
+                            cameraController.evCompensationSteps = evSteps
+                            cameraController.updatePreview()
+                        },
+                        valueRange = cameraController.evRange.lower.toFloat()..cameraController.evRange.upper.toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
+                    )
+                } else {
+                    Text("ISO $manualIso", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Slider(
+                        value = manualIso.toFloat(),
+                        onValueChange = {
+                            manualIso = (it / 50f).roundToInt() * 50
+                            cameraController.manualIso = manualIso
+                            cameraController.updatePreview()
+                        },
+                        valueRange = cameraController.isoRange.lower.toFloat()..minOf(cameraController.isoRange.upper, 6400).toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
+                    )
+                    Text(
+                        AppStrings.tr(
+                            "SHUTTER ${shutterPresetsNs[shutterIndex].second}",
+                            "ВЫДЕРЖКА ${shutterPresetsNs[shutterIndex].second}"
+                        ),
+                        color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp
+                    )
+                    Slider(
+                        value = shutterIndex.toFloat(),
+                        onValueChange = {
+                            shutterIndex = it.roundToInt().coerceIn(0, shutterPresetsNs.lastIndex)
+                            cameraController.manualShutterNs = shutterPresetsNs[shutterIndex].first
+                            cameraController.updatePreview()
+                        },
+                        valueRange = 0f..shutterPresetsNs.lastIndex.toFloat(),
+                        steps = shutterPresetsNs.size - 2,
+                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
+                    )
+                }
+            }
+        }
+
+        // True 3:4 Sensor-Aspect Live GL Film Viewfinder Container (strictly bounded so drawers never overlap)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             val sensorAspect = activeLens?.rawSize?.let { sz ->
@@ -300,14 +483,20 @@ fun CameraScreen(
                     (minOf(sz.width, sz.height).toFloat() / maxOf(sz.width, sz.height).toFloat()).coerceIn(0.5f, 0.9f)
                 } else 3f / 4f
             } ?: (3f / 4f)
+            val fitW = minOf(maxWidth, maxHeight * sensorAspect)
+            val fitH = fitW / sensorAspect
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(sensorAspect)
+                    .size(width = fitW, height = fitH)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.Black)
                     .pointerInput(activeLens) {
                         detectTapGestures { tapOffset ->
+                            if (showExposurePanel || showFilmDrawer || showLensDetails) {
+                                showExposurePanel = false
+                                showFilmDrawer = false
+                                showLensDetails = false
+                            }
                             val normX = (tapOffset.x / size.width.toFloat()).coerceIn(0f, 1f)
                             val normY = (tapOffset.y / size.height.toFloat()).coerceIn(0f, 1f)
                             focusTapPx = tapOffset
@@ -339,7 +528,10 @@ fun CameraScreen(
                     )
                 } else {
                     Text(
-                        text = "RAW_SENSOR camera unavailable.\nUse Import DNG below.",
+                        text = AppStrings.tr(
+                            "RAW_SENSOR camera unavailable.\nUse Import DNG below.",
+                            "Камера RAW_SENSOR недоступна.\nИспользуйте Импорт DNG ниже."
+                        ),
                         color = Color(0xFF9A9AA6),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp
@@ -389,68 +581,6 @@ fun CameraScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HudTogglePill(
-                        label = if (burstMode) AppStrings.burst6 else AppStrings.singleRaw,
-                        active = burstMode,
-                        activeColor = Color(0xFFFFD166),
-                        onClick = onToggleBurst
-                    )
-                    HudTogglePill(
-                        label = if (liveFilmPreview) AppStrings.filmVf else AppStrings.rawVf,
-                        active = liveFilmPreview,
-                        activeColor = SafelightAmber,
-                        onClick = { liveFilmPreview = !liveFilmPreview }
-                    )
-                    HudTogglePill(
-                        label = AppStrings.peak,
-                        active = focusPeaking,
-                        activeColor = PeakingCyan,
-                        onClick = { focusPeaking = !focusPeaking }
-                    )
-                    HudTogglePill(
-                        label = AppStrings.hist,
-                        active = showHistogram,
-                        activeColor = SafelightAmber,
-                        onClick = { showHistogram = !showHistogram }
-                    )
-                }
-
-                if (rawLenses.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp)
-                            .background(Color(0xAA000000), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        rawLenses.forEach { lens ->
-                            val selected = lens.cameraId == activeLens?.cameraId
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) SafelightAmber else Color.Transparent)
-                                    .clickable { activeLens = lens }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = lens.label.substringBefore(" "),
-                                    color = if (selected) Color.Black else Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (isCapturing) {
                     Box(
                         modifier = Modifier
@@ -462,7 +592,10 @@ fun CameraScreen(
                             CircularProgressIndicator(color = SafelightAmber)
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = "EXPOSING ${selectedStock.name.uppercase()}...",
+                                text = AppStrings.tr(
+                                    "EXPOSING ${selectedStock.name.uppercase()}...",
+                                    "ЭКСПОНИРОВАНИЕ ${selectedStock.name.uppercase()}..."
+                                ),
                                 color = SafelightAmber,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp
@@ -485,99 +618,218 @@ fun CameraScreen(
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
+
+                // Floating semi-transparent focal-length bubble overlay (never shifts or resizes liveview!)
+                if (rawLenses.size > 1) {
+                    val mainEquivOv = (rawLenses.firstOrNull { it.label.startsWith("Main") } ?: rawLenses[rawLenses.size / 2])
+                        .equiv35mm.coerceAtLeast(18).toFloat()
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showLensDetails,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xD8121218))
+                                .border(1.dp, Color(0x88444455), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rawLenses.forEach { lens ->
+                                val selected = lens.cameraId == activeLens?.cameraId
+                                val ratio = lens.equiv35mm / mainEquivOv
+                                val zLbl = when {
+                                    kotlin.math.abs(ratio - 1.0f) < 0.12f -> "1×"
+                                    ratio < 0.9f -> String.format(Locale.US, "%.1f×", (ratio * 10f).roundToInt() / 10f)
+                                    kotlin.math.abs(ratio - ratio.roundToInt()) < 0.22f -> "${ratio.roundToInt()}×"
+                                    else -> String.format(Locale.US, "%.1f×", (ratio * 10f).roundToInt() / 10f)
+                                }
+                                val resText = lens.rawSize?.let { "${it.width}×${it.height}" } ?: "RAW"
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Color(0xCC2E2016) else Color(0x991C1C24))
+                                        .border(
+                                            1.dp,
+                                            if (selected) SafelightAmber else Color(0x66383848),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            activeLens = lens
+                                            showLensDetails = false
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "${lens.equiv35mm}mm",
+                                        color = if (selected) SafelightAmber else Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%s • %.1fmm", zLbl, lens.focalLengthMm),
+                                        color = Color(0xFFB4B4C2),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 8.5.sp,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = resText,
+                                        color = PeakingCyan,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 8.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        if (showExposurePanel) {
-            Column(
+        // Dedicated compact zoom switcher (0.7× / 1× / 3.3×) BELOW the liveview
+        if (rawLenses.size > 1) {
+            val mainEquiv = (rawLenses.firstOrNull { it.label.startsWith("Main") } ?: rawLenses[rawLenses.size / 2])
+                .equiv35mm.coerceAtLeast(18).toFloat()
+
+            fun zoomLabelFor(lens: com.silverlab.film.camera.CameraLensInfo): String {
+                val ratio = lens.equiv35mm / mainEquiv
+                return when {
+                    kotlin.math.abs(ratio - 1.0f) < 0.12f -> "1×"
+                    ratio < 0.9f -> String.format(Locale.US, "%.1f×", (ratio * 10f).roundToInt() / 10f)
+                    kotlin.math.abs(ratio - ratio.roundToInt()) < 0.22f -> "${ratio.roundToInt()}×"
+                    else -> String.format(Locale.US, "%.1f×", (ratio * 10f).roundToInt() / 10f)
+                }
+            }
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                    .background(PanelBg, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
+                    .padding(vertical = 3.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(PanelBg)
+                        .border(1.dp, Color(0xFF282832), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (isManual) "MANUAL SHUTTER & ISO" else "AUTO AE (EV ${if (evSteps >= 0) "+$evSteps" else "$evSteps"})",
-                        color = SafelightAmber,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Switch(
-                        checked = isManual,
-                        onCheckedChange = { m ->
-                            isManual = m
-                            cameraController.isManualExposure = m
-                            cameraController.updatePreview()
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = SafelightAmber)
-                    )
-                }
-
-                if (!isManual) {
-                    Slider(
-                        value = evSteps.toFloat(),
-                        onValueChange = {
-                            evSteps = it.roundToInt()
-                            cameraController.evCompensationSteps = evSteps
-                            cameraController.updatePreview()
-                        },
-                        valueRange = cameraController.evRange.lower.toFloat()..cameraController.evRange.upper.toFloat(),
-                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
-                    )
-                } else {
-                    Text("ISO $manualIso", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                    Slider(
-                        value = manualIso.toFloat(),
-                        onValueChange = {
-                            manualIso = (it / 50f).roundToInt() * 50
-                            cameraController.manualIso = manualIso
-                            cameraController.updatePreview()
-                        },
-                        valueRange = cameraController.isoRange.lower.toFloat()..minOf(cameraController.isoRange.upper, 6400).toFloat(),
-                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
-                    )
-                    Text("SHUTTER ${shutterPresetsNs[shutterIndex].second}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                    Slider(
-                        value = shutterIndex.toFloat(),
-                        onValueChange = {
-                            shutterIndex = it.roundToInt().coerceIn(0, shutterPresetsNs.lastIndex)
-                            cameraController.manualShutterNs = shutterPresetsNs[shutterIndex].first
-                            cameraController.updatePreview()
-                        },
-                        valueRange = 0f..shutterPresetsNs.lastIndex.toFloat(),
-                        steps = shutterPresetsNs.size - 2,
-                        colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
-                    )
+                    rawLenses.forEach { lens ->
+                        val selected = lens.cameraId == activeLens?.cameraId
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) SafelightAmber else Color.Transparent)
+                                .clickable {
+                                    if (selected) {
+                                        showLensDetails = !showLensDetails
+                                    } else {
+                                        activeLens = lens
+                                        showLensDetails = true
+                                    }
+                                    if (showLensDetails) {
+                                        showFilmDrawer = false
+                                        showExposurePanel = false
+                                    }
+                                }
+                                .padding(horizontal = 13.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = zoomLabelFor(lens),
+                                color = if (selected) Color.Black else Color(0xFFD0D0DC),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Quick Tabs: [★ RECIPES] | [FILM] | [SCANNER]
+        // Slim collapsible Film / Recipe / Scanner drawer handle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (showFilmDrawer) Color(0xFF1F1915) else PanelBg)
+                .border(
+                    1.dp,
+                    if (showFilmDrawer) SafelightAmber.copy(alpha = 0.7f) else Color(0xFF25252E),
+                    RoundedCornerShape(12.dp)
+                )
+                .clickable {
+                    showFilmDrawer = !showFilmDrawer
+                    if (showFilmDrawer) showExposurePanel = false
+                }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TabChip(AppStrings.tabRecipes, selectorTab == 0, Modifier.weight(1f)) { selectorTab = 0 }
-            TabChip(AppStrings.tabFilm, selectorTab == 1, Modifier.weight(1f)) { selectorTab = 1 }
-            TabChip(AppStrings.tabScanner, selectorTab == 2, Modifier.weight(1f)) { selectorTab = 2 }
+            Text(
+                text = "${selectedStock.name}  →  ${selectedScanner.name.substringBefore(" (")}",
+                color = Color(0xFFD0D0DC),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = AppStrings.tr(
+                    if (showFilmDrawer) "HIDE ▾" else "FILM / RECIPES ▴",
+                    if (showFilmDrawer) "СКРЫТЬ ▾" else "ПЛЁНКА / РЕЦЕПТЫ ▴"
+                ),
+                color = SafelightAmber,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp
+            )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Collapsible Slide-Up Film / Recipes / Scanner Tray (hidden by default for clean viewfinder)
+        AnimatedVisibility(
+            visible = showFilmDrawer,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Quick Tabs: [★ RECIPES] | [FILM] | [SCANNER]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TabChip(AppStrings.tabRecipes, selectorTab == 0, Modifier.weight(1f)) { selectorTab = 0 }
+                    TabChip(AppStrings.tabFilm, selectorTab == 1, Modifier.weight(1f)) { selectorTab = 1 }
+                    TabChip(AppStrings.tabScanner, selectorTab == 2, Modifier.weight(1f)) { selectorTab = 2 }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
             when (selectorTab) {
                 0 -> {
                     LabRecipes.ALL.forEach { recipe ->
@@ -602,7 +854,7 @@ fun CameraScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = recipe.tag,
+                                text = recipe.displayTag(isRussian),
                                 color = Color(0xFF9EF0A8),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
@@ -678,6 +930,8 @@ fun CameraScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
 
@@ -904,7 +1158,13 @@ fun CameraScreen(
             containerColor = PanelBg,
             titleContentColor = SafelightAmber,
             textContentColor = Color.White,
-            title = { Text("SilverLab 0.39 — About & Credits", fontFamily = FontFamily.Monospace, fontSize = 14.sp) },
+            title = {
+                Text(
+                    AppStrings.tr("SilverLab 0.39 — About & Credits", "SilverLab 0.39 — О приложении и лицензии"),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),

@@ -210,10 +210,54 @@ object VulkanComputeBridge {
         return outBitmap
     }
 
+    /**
+     * Runs 512x512 2D Radix-2 FFT -> Physical Lorentzian Substrate PSF -> 2D IFFT in-place on
+     * an RGBA32F direct ByteBuffer. Used by FilmGpuEngine for 100% gamma/color-consistent HQ renders.
+     */
+    fun runFftHalationInPlace(
+        rgba512DirectBuf: ByteBuffer,
+        aspect: Float,
+        stock: FilmStock
+    ): Boolean {
+        if (!probe() || !rgba512DirectBuf.isDirect) return false
+        val isRemjetRemoved = stock.id.contains("cinestill", ignoreCase = true)
+        val halRadius = if (isRemjetRemoved) 0.042f else 0.018f
+        val turbRadius = 0.0045f
+        val t0 = System.nanoTime()
+        val ok = try {
+            nativeRunFftHalation(
+                rgba512DirectBuf,
+                aspect,
+                halRadius,
+                turbRadius,
+                stock.halationTintR,
+                stock.halationTintG,
+                stock.halationTintB
+            )
+        } catch (t: Throwable) {
+            DebugLogExporter.logError("Vulkan", "runFftHalation exception", t)
+            false
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        if (ok) {
+            DebugLogExporter.log("Vulkan", "2D FFT Halation (512x512 PSF) finished in ${ms}ms")
+        }
+        return ok
+    }
+
     private external fun nativeProbeAvailable(): Boolean
     private external fun nativeSupportsFp16(): Boolean
     private external fun nativeGetSummary(): String
     private external fun nativeGetDeviceName(): String
+    private external fun nativeRunFftHalation(
+        rgba512DirectBuf: ByteBuffer,
+        aspect: Float,
+        halRadius: Float,
+        turbRadius: Float,
+        rWeight: Float,
+        gWeight: Float,
+        bWeight: Float
+    ): Boolean
     private external fun nativeRunUltraLab(
         linearFloatDirectBuf: ByteBuffer,
         width: Int,

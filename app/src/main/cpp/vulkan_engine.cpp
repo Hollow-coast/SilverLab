@@ -738,6 +738,162 @@ bool VulkanEngine::runUltraLab(
     return true;
 }
 
+bool VulkanEngine::runFftHalation(
+    float* rgba512InOut,
+    float aspect,
+    const HalationPsfConfig& psfCfg
+) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!probed_) {
+        probed_ = true;
+        initLocked();
+    }
+    if (!caps_.available || !rgba512InOut) return false;
+
+    const VkDeviceSize fftBytes = 512ULL * 512ULL * 3ULL * 2ULL * sizeof(float);
+    const VkMemoryPropertyFlags hostFlags =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+    VkBuffer halBufA = VK_NULL_HANDLE, halBufB = VK_NULL_HANDLE;
+    VkDeviceMemory halMemA = VK_NULL_HANDLE, halMemB = VK_NULL_HANDLE;
+    VkDescriptorSet dsFftAB = VK_NULL_HANDLE, dsFftBA = VK_NULL_HANDLE, dsPsf = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+
+    auto cleanup = [&]() {
+        if (cmd != VK_NULL_HANDLE) vkFreeCommandBuffers_(device_, cmdPool_, 1, &cmd);
+        VkDescriptorSet sets[3] = {dsFftAB, dsFftBA, dsPsf};
+        for (auto s : sets) {
+            if (s != VK_NULL_HANDLE) vkFreeDescriptorSets_(device_, descPool_, 1, &s);
+        }
+        auto freeBuf = [&](VkBuffer& b, VkDeviceMemory& m) {
+            if (b != VK_NULL_HANDLE) vkDestroyBuffer_(device_, b, nullptr);
+            if (m != VK_NULL_HANDLE) vkFreeMemory_(device_, m, nullptr);
+            b = VK_NULL_HANDLE; m = VK_NULL_HANDLE;
+        };
+        freeBuf(halBufA, halMemA);
+        freeBuf(halBufB, halMemB);
+    };
+
+    if (!createBuffer(fftBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostFlags, halBufA, halMemA) ||
+        !createBuffer(fftBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostFlags, halBufB, halMemB)) {
+        cleanup();
+        return false;
+    }
+
+    // Pack RGBA32F -> complex RGB (real, 0)
+    {
+        void* mapped = nullptr;
+        if (vkMapMemory_(device_, halMemA, 0, fftBytes, 0, &mapped) != VK_SUCCESS) {
+            cleanup();
+            return false;
+        }
+        auto* dst = static_cast<float*>(mapped);
+        for (size_t i = 0; i < 512ULL * 512ULL; ++i) {
+            dst[i * 6 + 0] = std::max(0.0f, rgba512InOut[i * 4 + 0]); dst[i * 6 + 1] = 0.0f;
+            dst[i * 6 + 2] = std::max(0.0f, rgba512InOut[i * 4 + 1]); dst[i * 6 + 3] = 0.0f;
+            dst[i * 6 + 4] = std::max(0.0f, rgba512InOut[i * 4 + 2]); dst[i * 6 + 5] = 0.0f;
+        }
+        vkUnmapMemory_(device_, halMemA);
+    }
+
+    auto allocDs = [&](VkDescriptorSetLayout layout, VkDescriptorSet& outSet) -> bool {
+        VkDescriptorSetAllocateInfo dsai{};
+        dsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        dsai.descriptorPool = descPool_;
+        dsai.descriptorSetCount = 1;
+        dsai.pSetLayouts = &layout;
+        return vkAllocateDescriptorSets_(device_, &dsai, &outSet) == VK_SUCCESS;
+    };
+    if (!allocDs(fftDsLayout_, dsFftAB) || !allocDs(fftDsLayout_, dsFftBA) || !allocDs(psfDsLayout_, dsPsf)) {
+        cleanup();
+        return false;
+    }
+
+    VkDescriptorBufferInfo biHalA{halBufA, 0, fftBytes};
+    VkDescriptorBufferInfo biHalB{halBufB, 0, fftBytes};
+    VkWriteDescriptorSet writes[5]{};
+    writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dsFftAB, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biHalA, nullptr};
+    writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dsFftAB, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biHalB, nullptr};
+    writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dsFftBA, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biHalB, nullptr};
+    writes[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dsFftBA, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biHalA, nullptr};
+    writes[4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dsPsf, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biHalA, nullptr};
+    vkUpdateDescriptorSets_(device_, 5, writes, 0, nullptr);
+
+    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, cmdPool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    if (vkAllocateCommandBuffers_(device_, &cbai, &cmd) != VK_SUCCESS) {
+        cleanup();
+        return false;
+    }
+
+    auto computeBarrier = [&]() {
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT,
+                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+        vkCmdPipelineBarrier_(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                              0, 1, &mb, 0, nullptr, 0, nullptr);
+    };
+
+    VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+    vkBeginCommandBuffer_(cmd, &cbbi);
+
+    FftPushConst fftPc{0, 1.0f, 1.0f, 0};
+    vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeline_);
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeLayout_, 0, 1, &dsFftAB, 0, nullptr);
+    vkCmdPushConstants_(cmd, fftPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fftPc), &fftPc);
+    vkCmdDispatch_(cmd, 512, 1, 1);
+    computeBarrier();
+
+    fftPc = {1, 1.0f, 1.0f, 0};
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeLayout_, 0, 1, &dsFftBA, 0, nullptr);
+    vkCmdPushConstants_(cmd, fftPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fftPc), &fftPc);
+    vkCmdDispatch_(cmd, 512, 1, 1);
+    computeBarrier();
+
+    PsfPushConst psfPc{psfCfg.halationRadius, psfCfg.turbidityRadius, psfCfg.redWeight, psfCfg.greenWeight, psfCfg.blueWeight, aspect};
+    vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, psfPipeline_);
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, psfPipeLayout_, 0, 1, &dsPsf, 0, nullptr);
+    vkCmdPushConstants_(cmd, psfPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(psfPc), &psfPc);
+    vkCmdDispatch_(cmd, 32, 32, 1);
+    computeBarrier();
+
+    fftPc = {0, -1.0f, 1.0f / 512.0f, 0};
+    vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeline_);
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeLayout_, 0, 1, &dsFftAB, 0, nullptr);
+    vkCmdPushConstants_(cmd, fftPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fftPc), &fftPc);
+    vkCmdDispatch_(cmd, 512, 1, 1);
+    computeBarrier();
+
+    fftPc = {1, -1.0f, 1.0f / 512.0f, 0};
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fftPipeLayout_, 0, 1, &dsFftBA, 0, nullptr);
+    vkCmdPushConstants_(cmd, fftPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fftPc), &fftPc);
+    vkCmdDispatch_(cmd, 512, 1, 1);
+
+    vkEndCommandBuffer_(cmd);
+    if (!submitAndWait(cmd)) {
+        cleanup();
+        return false;
+    }
+
+    // Unpack complex real part -> RGBA32F
+    {
+        void* mapped = nullptr;
+        if (vkMapMemory_(device_, halMemA, 0, fftBytes, 0, &mapped) != VK_SUCCESS) {
+            cleanup();
+            return false;
+        }
+        const auto* src = static_cast<const float*>(mapped);
+        for (size_t i = 0; i < 512ULL * 512ULL; ++i) {
+            rgba512InOut[i * 4 + 0] = std::max(0.0f, src[i * 6 + 0]);
+            rgba512InOut[i * 4 + 1] = std::max(0.0f, src[i * 6 + 2]);
+            rgba512InOut[i * 4 + 2] = std::max(0.0f, src[i * 6 + 4]);
+            rgba512InOut[i * 4 + 3] = 1.0f;
+        }
+        vkUnmapMemory_(device_, halMemA);
+    }
+
+    cleanup();
+    return true;
+}
+
 void VulkanEngine::shutdown() {
     std::lock_guard<std::mutex> lock(mu_);
     if (device_ != VK_NULL_HANDLE) {

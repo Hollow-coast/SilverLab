@@ -40,6 +40,7 @@ data class CameraLensInfo(
     val cameraId: String,
     val label: String,
     val focalLengthMm: Float,
+    val equiv35mm: Int = 24,
     val supportsRaw: Boolean,
     val hardwareLevel: String,
     val rawSize: Size?
@@ -315,6 +316,19 @@ class RawCameraController(private val context: Context) {
                     else -> "UNKNOWN"
                 }
                 val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f
+                val physSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val equiv35mm = if (focal > 0f && physSize != null && physSize.width > 0.5f && physSize.height > 0.5f) {
+                    val diagMm = kotlin.math.sqrt(
+                        (physSize.width * physSize.width + physSize.height * physSize.height).toDouble()
+                    ).toFloat()
+                    ((focal * 43.2666f) / diagMm).toInt().coerceIn(10, 300)
+                } else {
+                    when {
+                        focal < 3.5f -> 15
+                        focal > 8.0f -> 70
+                        else -> 24
+                    }
+                }
                 val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 val rawSizes = if (supportsRaw) map?.getOutputSizes(ImageFormat.RAW_SENSOR) else null
                 val bestRaw = rawSizes?.maxByOrNull { it.width * it.height }
@@ -331,6 +345,7 @@ class RawCameraController(private val context: Context) {
                         cameraId = id,
                         label = label,
                         focalLengthMm = focal,
+                        equiv35mm = equiv35mm,
                         supportsRaw = supportsRaw,
                         hardwareLevel = hwLevel,
                         rawSize = bestRaw

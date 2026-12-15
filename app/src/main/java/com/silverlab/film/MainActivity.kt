@@ -223,7 +223,9 @@ private fun SilverLabApp(
     //     enabled or explicitly requested for export.
     val tier = com.silverlab.film.engine.DeviceTier.current
     val previewMaxDim = tier.previewMaxDim
-    LaunchedEffect(currentRawFrame, devSettings, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger) {
+    var showOriginalRaw by remember { mutableStateOf(false) }
+    LaunchedEffect(currentRawFrame) { showOriginalRaw = false }
+    LaunchedEffect(currentRawFrame, devSettings, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger, showOriginalRaw) {
         val frame = currentRawFrame ?: return@LaunchedEffect
         val myEpoch = renderEpoch.incrementAndGet()
 
@@ -235,7 +237,39 @@ private fun SilverLabApp(
         delay(16)
 
         try {
-            // Stage 1: instant 2-ray preview at reduced interactive resolution
+            if (showOriginalRaw) {
+                val t0 = System.nanoTime()
+                val rawBmp = withContext(glDispatcher) {
+                    if (microscopeZoom > 1) {
+                        val span = 1.0f / microscopeZoom.toFloat()
+                        val minX = (microscopeCenter.x - span * 0.5f).coerceIn(0f, 1f - span)
+                        val minY = (microscopeCenter.y - span * 0.5f).coerceIn(0f, 1f - span)
+                        val (vpW, vpH) = microscopeViewportSize(frame, 1000)
+                        gpuEngine.renderRawOriginal(
+                            frame = frame,
+                            maxDimension = previewMaxDim,
+                            cropUvRect = floatArrayOf(minX, minY, span, span),
+                            targetViewportWidth = vpW,
+                            targetViewportHeight = vpH
+                        )
+                    } else {
+                        gpuEngine.renderRawOriginal(frame = frame, maxDimension = previewMaxDim)
+                    }
+                }
+                if (renderEpoch.get() == myEpoch && rawBmp != null) {
+                    lastDevelopMs = (System.nanoTime() - t0) / 1_000_000L
+                    developedBitmap = rawBmp
+                    errorMessage = null
+                }
+                return@LaunchedEffect
+            }
+
+            // Stage 1: fast interactive preview (6 rays on HIGH / 4 on MID / 2 on LOW)
+            val previewRays = when (tier) {
+                com.silverlab.film.engine.DeviceTier.HIGH -> 6
+                com.silverlab.film.engine.DeviceTier.MID -> 4
+                com.silverlab.film.engine.DeviceTier.LOW -> 2
+            }
             val t0 = System.nanoTime()
             val fastRes = withContext(glDispatcher) {
                 if (microscopeZoom > 1) {
@@ -250,7 +284,7 @@ private fun SilverLabApp(
                         cropUvRect = floatArrayOf(minX, minY, span, span),
                         targetViewportWidth = vpW,
                         targetViewportHeight = vpH,
-                        monteCarloRays = 2,
+                        monteCarloRays = previewRays,
                         isCancelled = { renderEpoch.get() != myEpoch }
                     )
                 } else {
@@ -258,7 +292,7 @@ private fun SilverLabApp(
                         frame = frame,
                         settings = devSettings,
                         maxDimension = previewMaxDim,
-                        monteCarloRays = 2,
+                        monteCarloRays = previewRays,
                         isCancelled = { renderEpoch.get() != myEpoch }
                     )
                 }
@@ -423,6 +457,8 @@ private fun SilverLabApp(
                 microscopeCenter = center
             },
             onTrigger3dNow = { manual3dTrigger++ },
+            showOriginalRaw = showOriginalRaw,
+            onToggleOriginalRaw = { showOriginalRaw = !showOriginalRaw },
             onSaveToGallery = {
                 scope.launch {
                     saveStatus = null

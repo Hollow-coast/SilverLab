@@ -970,9 +970,10 @@ void main() {
                 transSum += traceSilverHalideBooleanRay(emulsionPos, normD, sigmaR, effClumping);
             }
             float grainD = 1.0 - transSum / float(mcCount);
+            float rayNorm = clamp(sqrt(float(mcCount) / 16.0), 0.35, 1.0);
             float amp = clamp(uGrainStrength * ${Sensitometry.GRAIN_AMP_GAIN_MONO} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP}), 0.0, ${Sensitometry.GRAIN_AMP_CAP_MONO});
-            // Zero-mean fluctuation around the calibrated H&D density: E[developedD] = normD.
-            developedD = vec3(clamp(normD + amp * gain * (grainD - meanGrainD), 0.0, 1.0));
+            // Zero-mean fluctuation normalized to 16-ray RMS so Preview and HQ match in grain intensity.
+            developedD = vec3(clamp(normD + amp * rayNorm * gain * (grainD - meanGrainD), 0.0, 1.0));
         }
     } else {
         // v3.7: Blend 10-band physical spectral reconstruction (410..680nm) with per-stock matrix
@@ -1010,11 +1011,12 @@ void main() {
                 transSum += traceColorDyeCloudRay(emulsionPos, normD, sigmaR, effClumping);
             }
             vec3 grainD = vec3(1.0) - transSum / float(mcCount);
+            float rayNorm = clamp(sqrt(float(mcCount) / 16.0), 0.35, 1.0);
             float amp = clamp(uGrainStrength * ${Sensitometry.GRAIN_AMP_GAIN_COLOR} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP}), 0.0, ${Sensitometry.GRAIN_AMP_CAP_COLOR});
             // v3.7: Real C-41/ECN-2 T-grain scans exhibit predominantly luminance grain (~70%) with
             // subdued dye-cloud chroma fluctuation (~22-38%, tapering in deep shadows) rather than
             // fully uncorrelated RGB confetti that mimics digital CMOS chroma noise.
-            vec3 rawFluct = gain * (grainD - meanGrainD);
+            vec3 rawFluct = gain * (grainD - meanGrainD) * rayNorm;
             float lumaFluct = dot(rawFluct, vec3(0.2126, 0.7152, 0.0722));
             vec3 chromaFluct = rawFluct - vec3(lumaFluct);
             float chromaGrainKeep = mix(0.22, 0.38, smoothstep(0.08, 0.45, meanD));
@@ -1078,6 +1080,30 @@ void main() {
     }
 
     fragColor = vec4(clamp(outColor, 0.0, 1.0), 1.0);
+}
+"""
+
+    // Pure demosaiced linear RAW -> sRGB preview with zero film emulation, grain, halation, or LUT.
+    const val RAW_ORIGINAL_FRAG = """#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uRawLinearTex;
+uniform vec4 uCropUvRect; // (minX, minY, spanX, spanY)
+
+vec3 linearToSrgb(vec3 c) {
+    vec3 x = clamp(c, 0.0, 1.0);
+    vec3 lo = x * 12.92;
+    vec3 hi = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(vec3(0.0031308), x));
+}
+
+void main() {
+    vec2 uv = uCropUvRect.xy + vUv * uCropUvRect.zw;
+    vec3 lin = max(texture(uRawLinearTex, uv).rgb, vec3(0.0));
+    fragColor = vec4(linearToSrgb(lin), 1.0);
 }
 """
 }

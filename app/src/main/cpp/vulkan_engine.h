@@ -69,6 +69,14 @@ public:
         const std::function<void(float)>& progressCb
     );
 
+    // Runs 512x512 2D Radix-2 FFT -> Physical Lorentzian PSF Multiply -> 2D IFFT in-place on an RGBA32F buffer.
+    // Used by FilmGpuEngine for 100% gamma/color-identical WYSIWYG HQ rendering with physical FFT halation.
+    bool runFftHalation(
+        float* rgba512InOut,
+        float aspect,
+        const HalationPsfConfig& psfCfg
+    );
+
     void shutdown();
 
 private:

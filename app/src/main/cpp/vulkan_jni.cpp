@@ -140,6 +140,35 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraLab(
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunFftHalation(
+    JNIEnv* env,
+    jobject,
+    jobject rgba512DirectBuf,
+    jfloat aspect,
+    jfloat halRadius,
+    jfloat turbRadius,
+    jfloat rWeight,
+    jfloat gWeight,
+    jfloat bWeight
+) {
+    if (!rgba512DirectBuf) return JNI_FALSE;
+    auto* ptr = static_cast<float*>(env->GetDirectBufferAddress(rgba512DirectBuf));
+    const jlong cap = env->GetDirectBufferCapacity(rgba512DirectBuf);
+    const jlong need = 512LL * 512LL * 4LL * sizeof(float);
+    if (!ptr || cap < need) return JNI_FALSE;
+
+    silverlab::HalationPsfConfig cfg{};
+    cfg.halationRadius = halRadius;
+    cfg.turbidityRadius = turbRadius;
+    cfg.redWeight = rWeight;
+    cfg.greenWeight = gWeight;
+    cfg.blueWeight = bWeight;
+    cfg.highlightThreshold = 0.0f;
+
+    return silverlab::VulkanEngine::instance().runFftHalation(ptr, aspect, cfg) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_silverlab_film_engine_VulkanComputeBridge_nativeShutdown(JNIEnv*, jobject) {
     silverlab::VulkanEngine::instance().shutdown();

@@ -76,6 +76,8 @@ fun DarkroomScreen(
     onSettingsChange: (DevelopmentSettings) -> Unit,
     onMicroscopeChange: (Int, Offset) -> Unit,
     onTrigger3dNow: () -> Unit,
+    showOriginalRaw: Boolean = false,
+    onToggleOriginalRaw: () -> Unit = {},
     onSaveToGallery: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -113,10 +115,23 @@ fun DarkroomScreen(
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                 val modeTitle = when {
-                    microscopeZoom > 1 -> "3D POISSON MICROSCOPE (${microscopeZoom}× • 24 RAYS/PX)"
-                    settings.viewAsNegative && settings.stock.isReversal -> "E-6 POSITIVE SLIDE LIGHT TABLE"
-                    settings.viewAsNegative -> "${settings.stock.process} DEVELOPED NEGATIVE"
-                    is3dComplete -> String.format(Locale.US, "✓ %.1fB GRAIN SAMPLES", crystalsBillions)
+                    microscopeZoom > 1 -> AppStrings.tr(
+                        "3D POISSON MICROSCOPE (${microscopeZoom}× • 24 RAYS/PX)",
+                        "3D МИКРОСКОП ЗЕРНА (${microscopeZoom}× • 24 ЛУЧА/PX)"
+                    )
+                    settings.viewAsNegative && settings.stock.isReversal -> AppStrings.tr(
+                        "E-6 POSITIVE SLIDE LIGHT TABLE",
+                        "ПРОСМОТР СЛАЙДА E-6"
+                    )
+                    settings.viewAsNegative -> AppStrings.tr(
+                        "${settings.stock.process} DEVELOPED NEGATIVE",
+                        "ПРОЯВЛЕННЫЙ НЕГАТИВ ${settings.stock.process}"
+                    )
+                    is3dComplete -> String.format(
+                        Locale.US,
+                        AppStrings.tr("✓ %.1fB GRAIN SAMPLES", "✓ %.1f млрд КРИСТАЛЛОВ"),
+                        crystalsBillions
+                    )
                     else -> "${settings.stock.name} → ${settings.scanner.name.substringBefore(" (")}"
                 }
                 Text(
@@ -148,6 +163,8 @@ fun DarkroomScreen(
         }
 
         // Main Film Viewport
+        val latestCenter by rememberUpdatedState(microscopeCenter)
+        val latestOnMicroscopeChange by rememberUpdatedState(onMicroscopeChange)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -156,18 +173,19 @@ fun DarkroomScreen(
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
                 .clipToBounds()
-                .pointerInput(microscopeZoom, microscopeCenter) {
+                .pointerInput(microscopeZoom) {
                     if (microscopeZoom > 1) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
+                            val c = latestCenter
                             val sensX = 1.0f / (size.width.coerceAtLeast(1) * microscopeZoom.toFloat())
                             val sensY = 1.0f / (size.height.coerceAtLeast(1) * microscopeZoom.toFloat())
                             val halfSpan = 0.5f / microscopeZoom.toFloat()
-                            val newX = (microscopeCenter.x - dragAmount.x * sensX)
+                            val newX = (c.x - dragAmount.x * sensX)
                                 .coerceIn(halfSpan, 1f - halfSpan)
-                            val newY = (microscopeCenter.y + dragAmount.y * sensY)
+                            val newY = (c.y - dragAmount.y * sensY)
                                 .coerceIn(halfSpan, 1f - halfSpan)
-                            onMicroscopeChange(microscopeZoom, Offset(newX, newY))
+                            latestOnMicroscopeChange(microscopeZoom, Offset(newX, newY))
                         }
                     }
                 },
@@ -192,14 +210,25 @@ fun DarkroomScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "BOOLEAN POISSON GRAIN (${microscopeZoom}×)",
+                        text = AppStrings.tr(
+                            "BOOLEAN POISSON GRAIN (${microscopeZoom}×)",
+                            "3D-ЗЕРНО (${microscopeZoom}×)"
+                        ),
                         color = MicroscopeCyan,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
                     )
                     Text(
-                        text = String.format(Locale.US, "Drag to inspect grain • (%.2f, %.2f)", microscopeCenter.x, microscopeCenter.y),
+                        text = String.format(
+                            Locale.US,
+                            AppStrings.tr(
+                                "Drag to inspect grain • (%.2f, %.2f)",
+                                "Тяните для осмотра зерна • (%.2f, %.2f)"
+                            ),
+                            microscopeCenter.x,
+                            microscopeCenter.y
+                        ),
                         color = Color(0xFFB8EFE2),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp
@@ -223,7 +252,10 @@ fun DarkroomScreen(
                         Text(
                             text = String.format(
                                 Locale.US,
-                                "HQ GRAIN RENDER: %.1fB SAMPLES (%d%%)",
+                                AppStrings.tr(
+                                    "HQ GRAIN RENDER: %.1fB SAMPLES (%d%%)",
+                                    "HQ ПРОЯВКА ЗЕРНА: %.1f млрд (%d%%)"
+                                ),
                                 crystalsBillions,
                                 monteCarloProgress
                             ),
@@ -244,7 +276,7 @@ fun DarkroomScreen(
                         )
                     } else {
                         Text(
-                            text = "LATENT PREVIEW...",
+                            text = AppStrings.tr("LATENT PREVIEW...", "ПРЕДПРОСМОТР..."),
                             color = SafelightAmber,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -254,15 +286,53 @@ fun DarkroomScreen(
                 }
             }
 
-            // Bottom Viewport Action Pills: NEGATIVE | GRAIN MICROSCOPE | HQ 3D
+            if (showOriginalRaw) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .background(Color(0xDD1A1A22), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFE0E0EA), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = AppStrings.tr("RAW ORIGINAL · NO EMULATION", "ОРИГИНАЛ RAW · БЕЗ ЭМУЛЯЦИИ"),
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp
+                    )
+                }
+            }
+
+            // Bottom Viewport Action Pills: ORIG | NEGATIVE | GRAIN MICROSCOPE | HQ 3D
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (showOriginalRaw) Color(0xFFE8E8F0) else Color(0xDD16161A))
+                        .border(1.dp, if (showOriginalRaw) Color.White else Color(0xFF4A4A55), RoundedCornerShape(20.dp))
+                        .clickable { onToggleOriginalRaw() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = AppStrings.tr("ORIG", "ОРИГ"),
+                        color = if (showOriginalRaw) Color.Black else Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 val negLabel = when {
-                    settings.viewAsNegative && settings.stock.isReversal -> "E-6 SLIDE ●"
+                    settings.viewAsNegative && settings.stock.isReversal -> AppStrings.tr("E-6 SLIDE ●", "СЛАЙД E-6 ●")
                     settings.viewAsNegative -> "${AppStrings.negative} ●"
                     else -> AppStrings.negative
                 }
@@ -417,9 +487,13 @@ fun DarkroomScreen(
                                 .background(Color(0xFF0E0E12))
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
                         ) {
+                            val isRu = AppStrings.isRussian
                             Text(
-                                text = activeRecipe?.let { "★ ${it.name} [${it.tag}]" }
-                                    ?: "CUSTOM LAB COMBINATION (${settings.stock.name})",
+                                text = activeRecipe?.let { "★ ${it.name} [${it.displayTag(isRu)}]" }
+                                    ?: AppStrings.tr(
+                                        "CUSTOM LAB COMBINATION (${settings.stock.name})",
+                                        "СВОЯ КОМБИНАЦИЯ (${settings.stock.name})"
+                                    ),
                                 color = SafelightAmber,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -429,8 +503,11 @@ fun DarkroomScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = activeRecipe?.description
-                                    ?: "Pick any ready-made lab recipe below, then fine-tune in FILM / SCANNER / SLIDERS.",
+                                text = activeRecipe?.displayDescription(isRu)
+                                    ?: AppStrings.tr(
+                                        "Pick any ready-made lab recipe below, then fine-tune in FILM / SCANNER / SLIDERS.",
+                                        "Выберите готовый рецепт ниже и при желании подстройте во вкладках ПЛЁНКА / СКАНЕР / НАСТРОЙКИ."
+                                    ),
                                 color = Color(0xFF9A9AA6),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
@@ -469,7 +546,7 @@ fun DarkroomScreen(
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = recipe.tag,
+                                        text = recipe.displayTag(AppStrings.isRussian),
                                         color = Color(0xFF9EF0A8),
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp,
@@ -935,7 +1012,10 @@ fun DarkroomScreen(
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = gm.name,
+                                            text = when (gm) {
+                                                GrainMode.PHYSICAL -> AppStrings.tr("PHYSICAL", "ФИЗИКА")
+                                                GrainMode.TABLE -> AppStrings.tr("TABLE", "ТАБЛИЦА")
+                                            },
                                             color = if (active) SafelightAmber else Color.White,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,

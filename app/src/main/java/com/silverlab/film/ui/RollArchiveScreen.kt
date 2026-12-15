@@ -67,7 +67,7 @@ fun RollArchiveScreen(
             containerColor = PanelBg,
             title = {
                 Text(
-                    text = "CLEAR RAW ARCHIVE?",
+                    text = AppStrings.tr("CLEAR RAW ARCHIVE?", "ОЧИСТИТЬ АРХИВ RAW?"),
                     color = SafelightAmber,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -76,7 +76,10 @@ fun RollArchiveScreen(
             },
             text = {
                 Text(
-                    text = "Deletes $totalFrames archived DNG negative(s) and thumbnails ($sizeLabel) from this device. Exported gallery JPEGs are untouched.",
+                    text = AppStrings.tr(
+                        "Deletes $totalFrames archived DNG negative(s) and thumbnails ($sizeLabel) from this device. Exported gallery JPEGs are untouched.",
+                        "Удалит $totalFrames архивных DNG-негативов и превью ($sizeLabel) с устройства. Сохранённые в галерею JPEG останутся на месте."
+                    ),
                     color = Color(0xFFB8B8C4),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp
@@ -87,12 +90,12 @@ fun RollArchiveScreen(
                     showClearConfirm = false
                     onClearArchive()
                 }) {
-                    Text("DELETE", color = SafelightAmber, fontFamily = FontFamily.Monospace)
+                    Text(AppStrings.tr("DELETE", "УДАЛИТЬ"), color = SafelightAmber, fontFamily = FontFamily.Monospace)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
-                    Text("CANCEL", color = Color(0xFF9A9AA6), fontFamily = FontFamily.Monospace)
+                    Text(AppStrings.tr("CANCEL", "ОТМЕНА"), color = Color(0xFF9A9AA6), fontFamily = FontFamily.Monospace)
                 }
             }
         )
@@ -118,14 +121,17 @@ fun RollArchiveScreen(
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "35MM FILM ROLLS & CONTACT SHEETS",
+                    text = AppStrings.tr("35MM FILM ROLLS & CONTACT SHEETS", "КАТУШКИ 35ММ И КОНТАКТ-ЛИСТЫ"),
                     color = SafelightAmber,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
                 Text(
-                    text = "Tap any archived RAW negative to re-develop or re-scan",
+                    text = AppStrings.tr(
+                        "Tap any archived RAW negative to re-develop or re-scan",
+                        "Нажмите на любой RAW-негатив для повторной проявки"
+                    ),
                     color = Color(0xFF8E8E9A),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp
@@ -149,27 +155,31 @@ fun RollArchiveScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
-                    text = "LOAD NEW 36-EXPOSURE ROLL",
+                    text = AppStrings.tr("LOAD NEW 36-EXPOSURE ROLL", "НОВАЯ КАТУШКА (36 КАДРОВ)"),
                     color = SafelightAmber,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
                 Text(
-                    text = "Stock: $activeStockName",
+                    text = AppStrings.tr("Stock: $activeStockName", "Плёнка: $activeStockName"),
                     color = Color(0xFFB8B8C4),
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    maxLines = 1
                 )
             }
             Text(
-                text = "+ LOAD",
+                text = AppStrings.tr("+ LOAD", "+ ЗАРЯДИТЬ"),
                 color = SafelightAmber,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
 
@@ -186,13 +196,16 @@ fun RollArchiveScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "ARCHIVE: $totalFrames FRAMES • $sizeLabel",
+                text = AppStrings.tr(
+                    "ARCHIVE: $totalFrames FRAMES • $sizeLabel",
+                    "АРХИВ: $totalFrames КАДРОВ • $sizeLabel"
+                ),
                 color = Color(0xFFB8B8C4),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp
             )
             Text(
-                text = "CLEAR",
+                text = AppStrings.tr("CLEAR", "ОЧИСТИТЬ"),
                 color = if (totalFrames > 0) Color(0xFFE05A4F) else Color(0xFF55555F),
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
@@ -239,14 +252,18 @@ private fun FilmRollStripCard(
                 color = Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             Text(
-                text = "${roll.exposures.size}/${roll.maxExposures} EXP",
+                text = AppStrings.tr("${roll.exposures.size}/${roll.maxExposures} EXP", "${roll.exposures.size}/${roll.maxExposures} КАДР."),
                 color = SafelightAmber,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
 
@@ -262,7 +279,10 @@ private fun FilmRollStripCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "UNEXPOSED ROLL • SHOOT IN CAMERA TO POPULATE FRAMES",
+                    text = AppStrings.tr(
+                        "UNEXPOSED ROLL • SHOOT IN CAMERA TO POPULATE FRAMES",
+                        "ПУСТАЯ КАТУШКА • СДЕЛАЙТЕ СНИМКИ В КАМЕРЕ"
+                    ),
                     color = Color(0xFF6E6E7A),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp
