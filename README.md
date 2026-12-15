@@ -86,16 +86,15 @@ Unedited exports developed directly on-device (OnePlus 13, Camera2 `RAW_SENSOR`)
 
 ## 🔬 Processing Pipeline
 
-```mermaid
-flowchart LR
-    A["Camera2 RAW_SENSOR<br/>1× or Burst 6× (64×64 tile-aligned)"] --> B["Malvar-He-Cutler 5×5 Demosaic<br/>+ LensShadingMap (RGBA16F)"]
-    B --> C["Edge-Preserving<br/>Chroma Denoise<br/>(scaled 1/√N in Burst)"]
-    C --> D["10-Band Spectral (410–680 nm)<br/>+ Emulsion Turbidity & Halation"]
-    D --> E["H&D Curve (Sampled / Analytic)<br/>+ 3D Boolean Poisson Grain<br/>+ DIR Coupler"]
-    E --> F["Scanner / Optical Paper<br/>or C1+C2 Paper LUT"]
-    F --> G["sRGB Display Encoding<br/>→ Post-sRGB 33³ Tetrahedral LUT"]
-    G --> H["JPEG + EXIF<br/>or Android 14+ Ultra HDR Gainmap"]
-```
+`RAW_SENSOR (1× / Burst 6×)` → `Demosaic + LSM` → `Spectral & Emulsion` → `Paper / Scan + 3D LUT` → `JPEG / Ultra HDR`
+
+| Stage | Operation |
+|---|---|
+| **1. Capture** | Camera2 `RAW_SENSOR` (1× or 6× `64×64` tile-aligned Burst RAW → 16-bit DNG) |
+| **2. Linear RAW** | Malvar–He–Cutler 5×5 demosaic, `LensShadingMap`, adaptive `1/√N` chroma denoise (`RGBA16F`) |
+| **3. Emulsion** | 10-band spectral (`410–680 nm`), turbidity, halation, H&D curve, 3D Boolean Poisson grain & DIR |
+| **4. Print / Scan** | Optical paper / scanner inversion (`C1+C2` LUT) + post-sRGB `33³` tetrahedral 3D LUT |
+| **5. Export** | JPEG + EXIF or Android 14+ Ultra HDR (ISO 21496-1 `Gainmap`) |
 
 ---
 
