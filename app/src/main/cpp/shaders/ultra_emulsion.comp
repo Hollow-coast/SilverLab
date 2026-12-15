@@ -111,10 +111,10 @@ vec3 sampleFftHalation(vec2 uv) {
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
-// Analytic H&D characteristic curve in FP32 for band-free shadows
+// Analytic H&D characteristic curve in FP32 centered on 18% middle grey (log10(0.18) = -0.745)
 vec3 hdCurve(vec3 logE, vec3 dmin, float dmax, vec3 gamma, float shoulderSoft) {
-    vec3 x = (logE + 0.85) * gamma;
-    vec3 sig = 1.0 / (1.0 + exp(-x * (2.2 / max(shoulderSoft, 0.35))));
+    vec3 x = (logE + 0.745) * gamma;
+    vec3 sig = 1.0 / (1.0 + exp(-x * (2.6 / max(shoulderSoft, 0.35))));
     return dmin + (dmax - dmin) * sig;
 }
 
@@ -235,42 +235,47 @@ void main() {
     vec3 chromaDelta = (qmcChroma - normD) - vec3(lumaDelta);
     vec3 grainDelta = vec3(lumaDelta) + chromaDelta * 0.26;
 
-    // Physical Selwyn RMS scaling (strongest in midtones, gentle in deep toe/shoulder)
+    // Physical Selwyn RMS scaling (normalize variance across 24..64 rays so RMS stays datasheet-true)
+    float rayNorm = sqrt(float(rays) / 16.0);
     float midWeight = 0.35 + 0.65 * sin(clamp(lumaD, 0.0, 1.0) * 3.14159265);
-    float effGrain = u.grainStrength * (1.0 + max(pp, 0.0) * 0.18) * midWeight;
-    vec3 finalD = clamp(baseD + grainDelta * effGrain * (effDmax - effDmin) * 0.42, effDmin, vec3(effDmax + 0.3));
+    float effGrain = u.grainStrength * (1.0 + max(pp, 0.0) * 0.18) * midWeight * rayNorm;
+    vec3 finalD = clamp(baseD + grainDelta * effGrain * (effDmax - effDmin) * 0.55, effDmin, vec3(effDmax + 0.3));
 
     // Scanner / Photographic Paper Inversion (FP16 vector math for fast display mapping)
-    V3H outRgb;
+    V3H outSrgb;
     if (u.isNegativeOutput != 0) {
-        // Raw orange-masked C-41 negative look
+        // Raw orange-masked C-41 negative look (transmittance -> sRGB)
         vec3 trans = pow(vec3(10.0), -finalD);
         vec3 mask = (u.isMonochrome != 0) ? vec3(1.0) : vec3(1.0, 0.62, 0.34);
-        outRgb = V3H(clamp(trans * mask * 1.8, vec3(0.0), vec3(1.0)));
+        outSrgb = V3H(linearToSrgb(clamp(trans * mask * 1.8, vec3(0.0), vec3(1.0))));
     } else if (u.isSlide != 0) {
-        // E-6 reversal positive slide
-        vec3 pos = pow(vec3(10.0), -(effDmax - finalD) * 0.88);
-        outRgb = V3H(clamp(pos * u.scannerGainRGB.xyz, vec3(0.0), vec3(1.0)));
+        // E-6 reversal positive slide (transmittance -> sRGB)
+        vec3 pos = pow(vec3(10.0), -(effDmax - finalD) * 1.05);
+        outSrgb = V3H(linearToSrgb(clamp(pos * u.scannerGainRGB.xyz, vec3(0.0), vec3(1.0))));
     } else {
-        // Print / Lab Scanner inversion from negative density
+        // Print / Lab Scanner optical S-curve directly in display sRGB space (no double-gamma!)
         vec3 normPrint = clamp((finalD - effDmin) / max(effDmax - effDmin, 0.1), vec3(0.0), vec3(1.0));
-        float contrast = max(u.scannerGainRGB.w, 0.5);
-        vec3 printed = pow(normPrint, vec3(1.0 / contrast));
-        printed = printed * u.scannerGainRGB.xyz + (1.0 - printed) * u.scannerShadowRGB.xyz * 0.06;
+        vec3 t = clamp((normPrint - 0.035) / 0.93, vec3(0.0), vec3(1.0));
+        float c = clamp(u.scannerGainRGB.w * 1.12, 0.75, 2.0);
+        vec3 tPow = pow(max(t, vec3(1e-5)), vec3(c));
+        vec3 invPow = pow(max(1.0 - t, vec3(1e-5)), vec3(c));
+        vec3 printed = tPow / max(tPow + invPow, vec3(1e-5));
 
-        // Saturation adjustment
+        // Scanner white balance / split toning
+        printed = printed * u.scannerGainRGB.xyz + (1.0 - printed) * u.scannerShadowRGB.xyz * 0.08;
+
+        // Dye-coupler + scanner saturation in sRGB space
         float l = dot(printed, vec3(0.2126, 0.7152, 0.0722));
-        printed = mix(vec3(l), printed, u.scannerShadowRGB.w);
-        outRgb = V3H(clamp(printed, vec3(0.0), vec3(1.0)));
+        printed = mix(vec3(l), printed, clamp(u.scannerShadowRGB.w * 1.15, 0.5, 1.8));
+        outSrgb = V3H(clamp(printed, vec3(0.0), vec3(1.0)));
     }
 
-    vec3 outF32 = vec3(outRgb);
+    vec3 srgb = clamp(vec3(outSrgb), vec3(0.0), vec3(1.0));
     if (u.isMonochrome != 0) {
-        float bw = dot(outF32, vec3(0.299, 0.587, 0.114));
-        outF32 = vec3(bw);
+        float bw = dot(srgb, vec3(0.299, 0.587, 0.114));
+        srgb = vec3(bw);
     }
 
-    vec3 srgb = clamp(linearToSrgb(clamp(outF32, vec3(0.0), vec3(1.0))), vec3(0.0), vec3(1.0));
     uvec4 rgba = uvec4(round(srgb * 255.0), 255u);
     outPixels[gid.y * u.width + gid.x] =
         (rgba.a << 24u) | (rgba.b << 16u) | (rgba.g << 8u) | rgba.r;
