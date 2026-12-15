@@ -15,6 +15,7 @@
 
 <p>
   <a href="#screenshots">Screenshots</a> •
+  <a href="#sample-photos">Samples</a> •
   <a href="#processing-pipeline">Pipeline</a> •
   <a href="#features">Features</a> •
   <a href="#device-compatibility">Compatibility</a> •
@@ -55,6 +56,27 @@ Instead of applying 1D filters to an ISP-processed 8-bit JPEG, it reads raw phot
     <td align="center" width="25%">
       <img src="docs/screenshots/04_diagnostics.jpg" width="210" alt="Diagnostics & Self-Test" /><br />
       <sub><b>Diagnostics & Self-Test</b><br />DeviceTier, RAW lenses, Log export</sub>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
+## 📸 Sample Photos
+
+Unedited exports developed directly on-device (OnePlus 13, Camera2 `RAW_SENSOR`):
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/samples/cinestill_800t_courier_snow.jpg" width="380" alt="CineStill 800T — Night Snow & Headlight Halation" /><br />
+      <sub><b>CineStill 800T · Noritsu HS-1800</b><br />Burst 6× RAW · Ultra HDR · Highlight halation on snow</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/samples/cinestill_800t_lamp_halation.jpg" width="380" alt="CineStill 800T — Bright Lamp Red Halation" /><br />
+      <sub><b>CineStill 800T · Noritsu HS-1800</b><br />Direct bright LED source · Physical red halation</sub>
     </td>
   </tr>
 </table>
