@@ -1,63 +1,128 @@
-# SilverLab — Physical Analog Film Camera & Darkroom for Android
+<div align="center">
 
-> **Not a filter on top of a smartphone JPEG.** SilverLab is a full physical silver-halide emulsion simulator and Camera2 RAW darkroom for Android — built from the ground up to bring true 35mm analog film physics, laboratory sensitometry, and real-time GPU development to your pocket.
+<img src="docs/assets/logo.svg" width="112" height="112" alt="SilverLab Logo" />
 
----
+# SilverLab
 
-## Why SilverLab Stands Apart from Other Film Apps
+**Physical Analog Film Camera & OpenGL ES 3.0 Darkroom for Android**
 
-Most mobile "film" apps apply a flat 1D tone curve and paste a static PNG grain overlay onto an already over-sharpened, ISP-denoised 8-bit JPEG. **SilverLab throws away the smartphone ISP pipeline entirely:**
+[![Release](https://img.shields.io/badge/release-v0.38.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0)
+[![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
+[![OpenGL ES](https://img.shields.io/badge/GPU-OpenGL%20ES%203.0-5586A4?style=for-the-badge&logo=opengl&logoColor=white)](#processing-pipeline)
+[![Tests](https://img.shields.io/badge/unit%20tests-90%20passing-26F7C7?style=for-the-badge)](#building-from-source)
+[![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
-| Feature | Typical Mobile Film Apps | **SilverLab (v0.38)** |
-|---|---|---|
-| **Image Input** | Processed 8-bit JPEG (baked-in HDR, sharpening, plastic denoising) | Pure **10/12/14/16-bit Bayer `RAW_SENSOR`** + hardware `LensShadingMap` |
-| **Low-Light Strategy** | Aggressive AI smoothing ("watercolor" shadows) | **Multi-Frame Burst 6× RAW ("Night Halide")**: 64×64 tile-aligned Huber/Cauchy Bayer stacking (+1.8–2.5 EV clean shadow DR) + **16-bit Adobe DNG 1.4 archive** |
-| **Color Science** | Arbitrary RGB sliders | **10-band Spectral Reconstruction (410–680 nm)** + **Sampled H&D Curves** (Fotufilm) + **Tetrahedral 33³ 3D LUTs** (Jan Lohse MIT & `spektrafilm` CC BY-SA) + **12 × 7-EV Spectral Tables** |
-| **Film Grain** | Static noise overlay pasted on top | **3D Boolean Poisson Silver-Halide Crystal Simulation** (Newson et al., IPOL 2017) in the optical density domain + optional **`9³×7×9` Latent Dye-Grain Tables** |
-| **Push / Pull Process** | Fake digital exposure slider (+EV) | **True Developer Tank Physics**: alters `γ`, `Dmin` fog, `Dmax`, and crystal clumping — never adds fake exposure |
-| **Optical Character** | Digital smartphone edge-to-edge sharpness | **Depth-dependent Emulsion Turbidity**, **DIR-coupler acutance**, **630 nm Anti-Halation bounce**, and optional **Vintage 35mm Lens (`cos⁴` vignette + lateral CA + corner softness)** |
-| **Display Output** | Standard SDR JPEG | **Android 14+ Ultra HDR (ISO 21496-1 Gain Map)** — specular highlights, neon signs, and CineStill 800T halation genuinely glow on OLED displays |
-| **Privacy & Cost** | Subscriptions, cloud uploads, telemetry | **100% offline, open-source, zero trackers, zero subscriptions** |
+<p>
+  <a href="#screenshots">Screenshots</a> •
+  <a href="#processing-pipeline">Pipeline</a> •
+  <a href="#features">Features</a> •
+  <a href="#device-compatibility">Compatibility</a> •
+  <a href="#building-from-source">Build</a> •
+  <a href="#licenses--attribution">Licenses</a>
+</p>
 
----
-
-## Key Capabilities
-
-### 1. Pure Camera2 RAW & Multi-Frame Burst 6× ("Night Halide")
-- Disables hardware noise reduction (`NOISE_REDUCTION_MODE_OFF`) and edge sharpening (`EDGE_MODE_OFF`) to capture untouched sensor photon counts.
-- Applies hardware `STATISTICS_LENS_SHADING_CORRECTION_MAP` on GPU during Malvar-He-Cutler 5×5 demosaicing to eliminate RAW optical vignetting and edge color casts.
-- **Burst 6× RAW:** captures up to 6 rapid Bayer frames, aligns each 64×64 tile in even-pixel CFA-preserving steps, merges with shot-noise-aware Huber/Cauchy outlier rejection (no handheld ghosting), and saves a real **16-bit uncompressed Adobe DNG 1.4** into your `35MM ROLLS` archive.
-- Supports **Volume Up / Down** hardware shutter, tap-to-focus/meter, live RGB histogram, focus peaking, manual ISO/shutter, and external DNG import (including Lossless JPEG SOF3 DNGs).
-
-### 2. Full Analog Darkroom on OpenGL ES 3.0
-- **10 Film Stocks & 8 Scanner/Paper Profiles:** Kodak Portra 400 / 160, Gold 200, Vision3 500T, CineStill 800T, Ektachrome E100 (E-6 slide), Tri-X 400, Ilford HP5 Plus 400, Fujifilm Superia 400, Acros 100 II — paired with Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier RA-4, Ilford Multigrade FB, Cineon Log DI, and sampled paper LUTs.
-- **11 Post-sRGB Tetrahedral 3D Output LUTs + All 12 × 7-EV Latent Spectral Profiles:** exact 6-tetrahedron GPU `sampler3D` interpolation covering `-4..+2 EV` exposure tables (`portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`).
-- **Grain Microscope (`1× → 4× → 8×`):** aspect-accurate real-time inspection of individual silver-halide crystals at up to 24 Monte-Carlo rays/pixel.
-- **Light-Table Negative Mode:** inspect the physical developed C-41 orange-mask negative or E-6 positive slide.
-- **Ultra HDR (OLED Gain Map):** shadows and midtones remain strictly authentic SDR (`1.0×`), while highlights and red halation bloom naturally into HDR headroom on Android 14+ OLED screens.
-
-### 3. Cross-Device Adaptive Performance (`DeviceTier`)
-SilverLab automatically detects RAM, CPU cores, Camera2 HAL depth, and GPU float-target support at startup so it stays fast and OOM-free across flagships, mid-range, and budget phones (`Android 10–15`, `minSdk 29`):
-- **`HIGH` (≥ 8 GB RAM):** 1280px live preview, 4096px export, 16-ray HQ grain, 6× Burst RAW.
-- **`MID` (5–7 GB RAM):** 1024px preview, 3072px export, 10-ray HQ grain, 4× Burst RAW.
-- **`LOW` (≤ 4 GB RAM):** 768px preview, 2048px export, 6-ray HQ grain, 3× Burst RAW, automatic `RGBA16F → RGBA8` GPU fallback.
-- **50–200 MP Sensors:** automatically selects native 12–16 MP binned `RAW_SENSOR` streams to prevent OOM during multi-frame stacking.
-- **Built-in Diagnostics & Bug Reporter:** tap `(i)` → **Self-Test** (verifies all 9+3+11+12 bundled assets in ~70 ms) & **Export Logs** (saves full hardware/GPU/logcat report to `Downloads/SilverLab/` with one-tap share).
-- **Bilingual UI:** Russian (`RU`) & English (`EN`) with instant toggle + 3-step interactive onboarding guide.
+</div>
 
 ---
 
-## Installation & Quick Start
+SilverLab is an open-source Android camera and offline darkroom that develops 10/12/14/16-bit Bayer `RAW_SENSOR` captures (as well as imported DNGs) through a physically-based silver-halide emulsion model on OpenGL ES 3.0.
 
-1. Download `SilverLab-v0.38-release.apk` from the **Releases** page and install it on any Android 10+ (API 29+) device.
-2. Grant Camera permission (or use **Import DNG** on devices without Camera2 RAW).
-3. **Daylight:** shoot in `1× RAW`. **Indoors / Night:** toggle `BURST 6×` (`СЕРИЯ 6×`) for clean, noise-free shadows.
-4. Use **Volume Up / Down** as a hardware shutter button.
-5. In the **Darkroom**, start with **★ Recipes**, then explore **Film / Scanner / Output 3D LUT / Vintage 35mm Lens / Ultra HDR**.
+Instead of applying 1D filters to an ISP-processed 8-bit JPEG, it reads raw photon data directly from Camera2, disables hardware denoising and sharpening, and simulates spectral exposure, characteristic H&D curves, optical turbidity, halation, 3D Boolean Poisson grain, and photographic paper/scanner inversion.
+
+> [!NOTE]
+> SilverLab is currently in active development (**v0.38 beta**). Pre-built APKs are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.38.0) page.
 
 ---
 
-## Building from Source
+## 📱 Screenshots
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/01_viewfinder.jpg" width="210" alt="Live Film Viewfinder" /><br />
+      <sub><b>Live GL Viewfinder</b><br />Histogram, Burst 6×, RU/EN</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/02_darkroom.jpg" width="210" alt="Darkroom" /><br />
+      <sub><b>GPU Darkroom</b><br />Recipes, Film, Scanner, 3D LUTs</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/03_grain_microscope.jpg" width="210" alt="Grain Microscope 4x" /><br />
+      <sub><b>Grain Microscope (4×)</b><br />3D Boolean Poisson crystals</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/04_diagnostics.jpg" width="210" alt="Diagnostics & Self-Test" /><br />
+      <sub><b>Diagnostics & Self-Test</b><br />DeviceTier, RAW lenses, Log export</sub>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
+## 🔬 Processing Pipeline
+
+```mermaid
+flowchart LR
+    A["Camera2 RAW_SENSOR<br/>1× or Burst 6× (64×64 tile-aligned)"] --> B["Malvar-He-Cutler 5×5 Demosaic<br/>+ LensShadingMap (RGBA16F)"]
+    B --> C["Edge-Preserving<br/>Chroma Denoise<br/>(scaled 1/√N in Burst)"]
+    C --> D["10-Band Spectral (410–680 nm)<br/>+ Emulsion Turbidity & Halation"]
+    D --> E["H&D Curve (Sampled / Analytic)<br/>+ 3D Boolean Poisson Grain<br/>+ DIR Coupler"]
+    E --> F["Scanner / Optical Paper<br/>or C1+C2 Paper LUT"]
+    F --> G["sRGB Display Encoding<br/>→ Post-sRGB 33³ Tetrahedral LUT"]
+    G --> H["JPEG + EXIF<br/>or Android 14+ Ultra HDR Gainmap"]
+```
+
+---
+
+## 🎞️ Features
+
+### Capture & RAW Processing
+- **Pure Camera2 `RAW_SENSOR`:** disables `NOISE_REDUCTION_MODE` and `EDGE_MODE`, applies `STATISTICS_LENS_SHADING_CORRECTION_MAP` during demosaicing, and uses `SENSOR_FORWARD_MATRIX1` for calibrated linear sRGB conversion.
+- **Multi-Frame Burst 6× RAW:** captures up to 6 rapid Bayer frames, aligns each `64×64` tile in even-pixel steps (preserving CFA phase), merges with shot-noise-aware Huber/Cauchy outlier rejection, and saves the merged negative as a standard **16-bit uncompressed Adobe DNG 1.4** (`DngWriter`).
+- **DNG Import & 35mm Roll Archive:** opens external DNG files (including Lossless JPEG SOF3 tiled/stripped DNGs) and organizes captured negatives into 36-frame virtual rolls.
+- **Controls:** hardware **Volume Up / Down** shutter, tap-to-focus/meter, live RGB histogram, focus peaking, manual ISO/shutter, and bilingual **Russian / English (`RU / EN`)** interface.
+
+### Emulsion, Optics & Output
+- **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`), 9 sampled Fotufilm H&D profiles (`SLFP`), 3 stock-matched C1+C2 paper LUT pairs (`SLL1`), 11 post-sRGB `33³` tetrahedral Output 3D LUTs (`7 MIT` + `4 CC BY-SA`), and all **12 × 7-EV (`-4..+2 EV`)** latent spectral & dye-grain tables (`SLLT0001`).
+- **Grain Synthesis:** 3D Boolean Poisson silver-halide model (Newson et al., IPOL 2017) in the optical density domain with luminance-weighted chroma correlation, plus optional `9³×7×9` latent dye-grain tables.
+- **Physical Push / Pull:** modifies developer tank contrast (`γ`), base fog (`Dmin`), `Dmax`, and crystal clumping without adding artificial digital exposure gain.
+- **Vintage 35mm Lens Option:** optional `cos⁴(θ)` optical vignetting, field-curvature corner softness, and subtle lateral chromatic aberration.
+- **Ultra HDR Export (Android 14+):** writes ISO 21496-1 `Gainmap` JPEGs keeping shadows/midtones strictly at `1.0×` SDR while letting specular highlights and halation extend into OLED HDR headroom.
+
+<details>
+<summary><b>Bundled Film Stocks, Scanners & LUTs</b></summary>
+
+- **10 Film Stocks:** Kodak Portra 400, Portra 160, Gold 200, Vision3 500T (5219), CineStill 800T, Ektachrome E100 (E-6 slide), Tri-X 400, Ilford HP5 Plus 400, Fujifilm Superia X-TRA 400, Neopan Acros 100 II.
+- **8 Scanner / Paper Profiles:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier RA-4, Ilford Multigrade FB, Cineon Flat Log, plus sampled paper LUTs (Kodak Endura Premier, Kodak Portra Endura, Kodak 2383).
+- **11 Post-sRGB Output 3D LUTs (`33³`, tetrahedral):** 7 MIT (`_sl` from Jan Lohse's `spectral_film_lut`) + 4 CC BY-SA 4.0 (`_sk` from `spektrafilm`).
+- **12 × 7-EV Latent Spectral + Grain Profiles (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
+
+</details>
+
+---
+
+## ⚙️ Device Compatibility
+
+SilverLab runs on **Android 10–15 (`minSdk 29`, `targetSdk 35`)** and adapts working resolution, ray count, and burst depth automatically via `DeviceTier`:
+
+| Tier | Detection Criteria | Preview | Export | HQ Rays | Burst RAW |
+|---|---|---:|---:|---:|---:|
+| **`HIGH`** | ≥ 8 GB RAM, ≥ 8 cores | `1280 px` | `4096 px` | `16` | `6×` |
+| **`MID`** | 5–7 GB RAM | `1024 px` | `3072 px` | `10` | `4×` |
+| **`LOW`** | ≤ 4.5 GB RAM or low-RAM flag | `768 px` | `2048 px` | `6` | `3×` |
+
+- **50–200 MP Sensors:** selects native `12–16 MP` binned `RAW_SENSOR` streams to prevent OOM during burst stacking.
+- **Constrained Camera2 HALs & GPUs:** `ImageReader` falls back `8 → 4 → 2` buffers; unsupported burst requests fall back cleanly to `1× RAW`; GPUs without `RGBA16F` render targets fall back to `RGBA8`.
+- **Devices without `RAW_SENSOR`:** installable and usable as an offline DNG darkroom via **Import DNG**.
+
+> [!TIP]
+> Tap the **`(i)`** button on the camera screen to run the built-in **Self-Test** (checks all bundled profiles and LUTs) or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
+
+---
+
+## 🧪 Building from Source
 
 **Requirements:** JDK 17, Android SDK (API 35), Gradle 8.9.
 
@@ -67,20 +132,25 @@ cd SilverLab
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
-The test suite (**90 unit & regression tests**) verifies Bayer CFA demosaicing, Lossless JPEG DNG decoding, `DngWriter` 16-bit DNG round-trips, tile-aligned Burst RAW merging, C1 Hermite sensitometry against Fotufilm golden curves, 6-tetrahedron 3D LUT interpolation, 7-EV latent tables, and license attribution integrity.
+The JVM test suite (**90 unit & regression tests**) covers CFA Bayer demosaicing, Lossless JPEG SOF3 decoding, `DngWriter → DngDecoder` round-trips, tile-aligned Burst RAW merging, C1 Hermite curve matching against Fotufilm golden CSVs, 6-tetrahedron 3D LUT interpolation, 7-EV latent tables, and attribution integrity.
 
 ---
 
-## Licenses & Third-Party Attribution
+## 📄 Licenses & Attribution
 
-SilverLab's Kotlin & GLSL source code is licensed under the **MIT License** ([LICENSE](LICENSE)).
-Bundled third-party film profile and LUT datasets are strictly separated by license with full legal texts in `app/src/main/assets/credits/`:
+SilverLab's Kotlin and GLSL source code is licensed under the **[MIT License](LICENSE)**.
+Bundled third-party film profile and LUT datasets are strictly separated by license; full legal texts and modification logs are stored in `app/src/main/assets/credits/`.
 
-| Asset Directory | Source | License |
+<details>
+<summary><b>Third-Party Data Attribution Table</b></summary>
+
+| Asset Path | Upstream Source | License |
 |---|---|---|
-| `assets/outputluts/olut_*_sl.sl3d` | Jan Lohse (`spectral_film_lut` via `Norton0924/OpenSourceLuts`) | **MIT** |
+| `assets/outputluts/olut_*_sl.sl3d` | Jan Lohse ([`spectral_film_lut`](https://github.com/JanLohse/spectral_film_lut) via `Norton0924/OpenSourceLuts`) | **MIT** |
 | `assets/filmprofiles/*.slfp` | Fotufilm (`© MUAStudio Inc.`) | **CC BY-SA 4.0** |
-| `assets/paperluts/*.sllut` | `spektrafilm` by Andrea Volpato | **CC BY-SA 4.0** |
-| `assets/outputluts/olut_*_sk.sl3d` & `assets/latentprofiles/*.bin` | `spektrafilm` via `OpenSourceLuts` / `relaxer12/latent-spectral-tables` | **CC BY-SA 4.0** |
+| `assets/paperluts/*.sllut` | [`spektrafilm`](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato | **CC BY-SA 4.0** |
+| `assets/outputluts/olut_*_sk.sl3d` & `assets/latentprofiles/*.bin` | `spektrafilm` via `OpenSourceLuts` / [`latent-spectral-tables`](https://github.com/relaxer12/latent-spectral-tables) | **CC BY-SA 4.0** |
 
-No GPL, Swift, Halide, or `spektrafilm` source code is included. None of the bundled profiles claim to be a universal calibration to a real laboratory scanner.
+No GPL, Swift, Halide, or `spektrafilm` source code is included. None of the bundled profiles represent a universal calibration to a real laboratory scanner.
+
+</details>
