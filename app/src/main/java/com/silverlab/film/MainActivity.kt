@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val tier = com.silverlab.film.engine.DeviceTier.detect(applicationContext)
         com.silverlab.film.engine.VulkanComputeBridge.probe()
-        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.39 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
+        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.39.2 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
         FilmProfileRepository.init(applicationContext)
         PaperLutRepository.init(applicationContext)
         Lut3DRepository.init(applicationContext)
@@ -144,6 +144,9 @@ private fun SilverLabApp(
     val scope = rememberCoroutineScope()
     val cameraController = remember { RawCameraController(activity) }
     val rollManager = remember { FilmRollManager(activity) }
+    // v0.39.2: persist the hidden RAW-to-liveview exposure match per captured DNG path so a roll
+    // reopened from the archive keeps the same brightness as the original capture.
+    val autoEvPrefs = remember { activity.getSharedPreferences("silverlab_prefs", android.content.Context.MODE_PRIVATE) }
     val renderEpoch = remember { AtomicInteger(0) }
 
     var hasCameraPermission by remember {
@@ -183,6 +186,9 @@ private fun SilverLabApp(
     var monteCarloProgress by remember { mutableStateOf<Int?>(null) }
 
     var isCapturingOrLoading by remember { mutableStateOf(false) }
+    // v0.39.2 audit fix: hoisted out of the camera branch so opening the Darkroom (activeFrame != null)
+    // no longer discards the BURST 6x toggle; it now persists across capture -> develop -> export -> back.
+    var burstModeEnabled by remember { mutableStateOf(false) }
     var isDeveloping by remember { mutableStateOf(false) }
     var lastDevelopMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -196,9 +202,11 @@ private fun SilverLabApp(
         errorMessage = null
         scope.launch {
             try {
-                val frame = withContext(Dispatchers.IO) {
+                val decoded = withContext(Dispatchers.IO) {
                     DngDecoder.decodeFromUri(activity, uri)
                 }
+                val savedAutoEv = decoded.savedDngPath?.let { autoEvPrefs.getFloat("auto_ev_$it", 0f) } ?: 0f
+                val frame = if (savedAutoEv != 0f) decoded.copy(autoExposureEv = savedAutoEv) else decoded
                 microscopeZoom = 1
                 microscopeCenter = Offset(0.5f, 0.5f)
                 is3dComplete = false
@@ -605,9 +613,11 @@ private fun SilverLabApp(
                 showRollArchive = false
                 scope.launch {
                     try {
-                        val frame = withContext(Dispatchers.IO) {
+                        val decoded = withContext(Dispatchers.IO) {
                             DngDecoder.decodeFromFile(File(exp.dngPath))
                         }
+                        val savedAutoEv = autoEvPrefs.getFloat("auto_ev_${exp.dngPath}", 0f)
+                        val frame = if (savedAutoEv != 0f) decoded.copy(autoExposureEv = savedAutoEv) else decoded
                         activeRecipeId = null
                         devSettings = devSettings.copy(
                             stock = FilmStocks.byId(exp.stockId),
@@ -637,7 +647,7 @@ private fun SilverLabApp(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SILVERLAB 0.39",
+                    text = "SILVERLAB 0.39.2",
                     color = Color(0xFFE88D4F),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 22.sp,
@@ -666,7 +676,6 @@ private fun SilverLabApp(
             }
         }
     } else {
-        var burstModeEnabled by remember { mutableStateOf(false) }
         var isRussianUi by remember { mutableStateOf(com.silverlab.film.ui.AppStrings.isRussian) }
 
         val performCapture: () -> Unit = {
@@ -676,26 +685,54 @@ private fun SilverLabApp(
                 val onCaptured: (Result<RawFrame>) -> Unit = { result ->
                     activity.runOnUiThread {
                         result.onSuccess { rawFrame ->
+                            // v0.39.2: match Darkroom exposure to the live film preview median.
+                            // Camera OES preview is brightened by ISP tone mapping while RAW is dark;
+                            // estimate the hidden EV offset needed so F(raw * 2^ev) ~= preview luma.
+                            val previewMed = cameraController.capturedPreviewMedianSrgb
+                            val previewAge = cameraController.capturedPreviewAgeMs
+                            val autoEv = if (!cameraController.isManualExposure && previewMed > 0.15f && previewAge in 0..2500) {
+                                val rawMed = com.silverlab.film.engine.ExposureMatcher.rawMedianLinearLuma(rawFrame)
+                                val ev = com.silverlab.film.engine.ExposureMatcher.estimateAutoExposureEv(
+                                    previewMedianSrgb = previewMed,
+                                    rawMedianLinear = rawMed,
+                                    settings = devSettings,
+                                    sceneCct = rawFrame.sceneCct,
+                                    profile = com.silverlab.film.engine.FilmProfileRepository.profileFor(devSettings.stock)
+                                )
+                                com.silverlab.film.debug.DebugLogExporter.log(
+                                    "Capture",
+                                    "Live preview median %.3f, RAW linear median %.4f -> auto exposure %+.2f EV (age ${previewAge} ms; white=${rawFrame.whiteLevel}, black=${rawFrame.blackLevel.toList()}, wb=${rawFrame.wbGains.toList()}, cm=${rawFrame.colorMatrix.toList()}, center=${rawFrame.bayerData?.getOrNull((rawFrame.height / 2) * rawFrame.width + rawFrame.width / 2)})".format(previewMed, rawMed, ev)
+                                )
+                                if (ev > 0f) ev else 0f
+                            } else {
+                                com.silverlab.film.debug.DebugLogExporter.log(
+                                    "Capture",
+                                    "Auto exposure match skipped (manual=${cameraController.isManualExposure}, previewMedian=$previewMed, age=${previewAge} ms)"
+                                )
+                                0f
+                            }
+                            val matchedFrame = if (autoEv != 0f) rawFrame.copy(autoExposureEv = autoEv) else rawFrame
                             microscopeZoom = 1
                             microscopeCenter = Offset(0.5f, 0.5f)
                             is3dComplete = false
                             developedIsFinal = false
                             developedBitmap = null
                             developedTargetViewport = 0
-                            currentRawFrame = rawFrame
+                            currentRawFrame = matchedFrame
                             isCapturingOrLoading = false
 
-                            val dngPath = rawFrame.savedDngPath
+                            val dngPath = matchedFrame.savedDngPath
                             if (dngPath != null) {
+                                autoEvPrefs.edit().putFloat("auto_ev_$dngPath", autoEv).apply()
                                 pendingExposure = PendingExposure(
                                     dngPath = dngPath,
                                     stockId = devSettings.stock.id,
                                     stockName = devSettings.stock.name,
                                     scannerId = devSettings.scanner.id,
-                                    iso = rawFrame.iso,
-                                    exposureTimeNs = rawFrame.exposureTimeNs,
-                                    width = rawFrame.width,
-                                    height = rawFrame.height
+                                    iso = matchedFrame.iso,
+                                    exposureTimeNs = matchedFrame.exposureTimeNs,
+                                    width = matchedFrame.width,
+                                    height = matchedFrame.height
                                 )
                             }
                         }.onFailure { err ->

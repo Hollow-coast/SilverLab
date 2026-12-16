@@ -26,7 +26,7 @@ object DngWriter {
     fun writeBayerDng(
         file: File,
         frame: RawFrame,
-        softwareTag: String = "SilverLab 0.39"
+        softwareTag: String = "SilverLab 0.39.2"
     ) {
         val bayer = frame.bayerData ?: throw IllegalArgumentException("RawFrame has no Bayer data")
         val w = frame.width
@@ -53,7 +53,10 @@ object DngWriter {
             if (frame.wbGains[2] > 1e-4f) 1f / frame.wbGains[2] else 0.62f
         )
 
-        // DNG ColorMatrix1 (XYZ -> Camera RGB): invert sRGB-from-Cam if needed, or store standard D65 matrix
+        // ForwardMatrix1 (tag 50964): white-balanced camera RGB -> XYZ D50, so DngDecoder and
+        // third-party RAW editors recover frame.colorMatrix with 100% fidelity.
+        val fm1 = ColorScience.multiply3x3(ColorScience.LINEAR_SRGB_TO_XYZ_D50, frame.colorMatrix)
+        // DNG ColorMatrix1 (XYZ -> raw camera RGB) fallback for viewers that ignore ForwardMatrix1
         val cm1 = invert3x3OrIdentity(frame.colorMatrix)
 
         val imageByteCount = w * h * 2
@@ -109,6 +112,7 @@ object DngWriter {
         tags += Tag(50721, TYPE_SRATIONAL, 9, putRationals(cm1, signed = true)) // ColorMatrix1
         tags += Tag(50728, TYPE_RATIONAL, 3, putRationals(neutral, signed = false)) // AsShotNeutral
         tags += Tag(50778, TYPE_SHORT, 1, putShort(21))                         // CalibrationIlluminant1 = D65
+        tags += Tag(50964, TYPE_SRATIONAL, 9, putRationals(fm1, signed = true)) // ForwardMatrix1
 
         tags.sortBy { it.id }
 

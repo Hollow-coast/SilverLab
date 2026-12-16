@@ -525,43 +525,12 @@ fun DarkroomScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             LabRecipes.ALL.forEach { recipe ->
-                                val selected = recipe.id == activeRecipeId
-                                Column(
-                                    modifier = Modifier
-                                        .width(174.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) Color(0xFF261C15) else Color(0xFF1E1E24))
-                                        .border(1.dp, if (selected) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
-                                        .clickable { onSelectRecipe(recipe) }
-                                        .padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = recipe.name,
-                                        color = if (selected) SafelightAmber else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = recipe.displayTag(AppStrings.isRussian),
-                                        color = Color(0xFF9EF0A8),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "${recipe.settings.stock.name.substringAfter(" ")} → ${recipe.settings.scanner.name.substringBefore(" ")}",
-                                        color = Color(0xFF8E8E9A),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                StyledRecipeCard(
+                                    recipe = recipe,
+                                    selected = recipe.id == activeRecipeId,
+                                    isRussian = AppStrings.isRussian,
+                                    onClick = { onSelectRecipe(recipe) }
+                                )
                             }
                         }
                     }
@@ -670,43 +639,11 @@ fun DarkroomScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilmStocks.ALL.forEach { stock ->
-                                val active = stock.id == s.id
-                                Column(
-                                    modifier = Modifier
-                                        .width(164.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
-                                        .border(1.dp, if (active) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
-                                        .clickable { onSettingsChange(settings.copy(stock = stock)) }
-                                        .padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = stock.name,
-                                        color = if (active) SafelightAmber else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "${stock.process} • ISO ${stock.isoRating}",
-                                        color = Color(0xFFB0B0BC),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "γ=${stock.gammaG} • RMS ${stock.rmsGranularity} • ${FilmProfileRepository.statusLabel(stock)}",
-                                        color = Color(0xFF7E7E8A),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1
-                                    )
-                                }
+                                StyledFilmStockCard(
+                                    stock = stock,
+                                    selected = stock.id == s.id,
+                                    onClick = { onSettingsChange(settings.copy(stock = stock)) }
+                                )
                             }
                         }
 
@@ -779,7 +716,7 @@ fun DarkroomScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = PaperLutRepository.stageLabel(settings.stock, sc),
-                                    color = if (PaperLutRepository.pairFor(settings.stock, sc) != null) Color(0xFF9EF0A8) else Color(0xFFFFC56E),
+                                    color = if (PaperLutRepository.renderPairFor(settings.stock, sc) != null) Color(0xFF9EF0A8) else Color(0xFFFFC56E),
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.sp,
@@ -817,45 +754,12 @@ fun DarkroomScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ScannerProfiles.ALL.forEach { profile ->
-                                val active = profile.id == sc.id
-                                Column(
-                                    modifier = Modifier
-                                        .width(178.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) Color(0xFF261C15) else Color(0xFF1E1E24))
-                                        .border(1.dp, if (active) SafelightAmber else Color(0xFF2E2E38), RoundedCornerShape(10.dp))
-                                        .clickable { onSettingsChange(settings.copy(scanner = profile)) }
-                                        .padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = profile.name,
-                                        color = if (active) SafelightAmber else Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = profile.category,
-                                        color = Color(0xFFB0B0BC),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = if (profile.lutCapable)
-                                            "LUT • ${PaperLutRepository.stageLabel(settings.stock, profile)}"
-                                        else
-                                            "Curve γ=${profile.paperGamma} • Roll ${profile.shoulderRoll}",
-                                        color = if (profile.lutCapable) Color(0xFF9EF0A8) else Color(0xFF7E7E8A),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1
-                                    )
-                                }
+                                StyledScannerCard(
+                                    scanner = profile,
+                                    activeStock = settings.stock,
+                                    selected = profile.id == sc.id,
+                                    onClick = { onSettingsChange(settings.copy(scanner = profile)) }
+                                )
                             }
                         }
 

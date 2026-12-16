@@ -6,12 +6,18 @@
 
 **Analog Film Camera & Pocket Darkroom for Android & iOS**
 
-[![Release](https://img.shields.io/badge/release-v0.39.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0)
+[![Release](https://img.shields.io/badge/release-v0.39.2--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.2)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#ios-port-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#processing-pipeline)
-[![Tests](https://img.shields.io/badge/unit%20tests-90%20passing-26F7C7?style=for-the-badge)](#building-from-source)
+[![Tests](https://img.shields.io/badge/unit%20tests-99%20passing-26F7C7?style=for-the-badge)](#building-from-source)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
+
+<p>
+  <a href="https://github.com/Hollow-coast/SilverLab/releases/latest">
+    <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20SILVERLAB%20(APK%20%2F%20IPA)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Download SilverLab APK / IPA" />
+  </a>
+</p>
 
 <p>
   <b>🇺🇸 English</b> &nbsp;|&nbsp; <a href="README_RU.md">🇷🇺 Русский</a>
@@ -41,7 +47,7 @@ Standard smartphone cameras run aggressive automatic denoising, sharpening, and 
 Shoot through a minimalist live film viewfinder with optical zoom pills and collapsible controls, collect shots in 36-frame virtual rolls, compare **Original RAW vs. Developed Film** at up to `16×` zoom in the darkroom, or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
-> SilverLab is open-source and currently in active development (**v0.39 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0) page.
+> SilverLab is open-source and currently in active development (**v0.39.2 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are available on the [Releases](https://github.com/Hollow-coast/SilverLab/releases) page.
 
 ---
 
@@ -99,7 +105,7 @@ Unedited exports developed directly on-device (OnePlus 13, Camera2 `RAW_SENSOR`)
 flowchart TD
     A["1. Capture<br/>RAW_SENSOR (1× / Burst 6×) → 16-bit DNG"]
     B["2. Linear RAW (RGBA16F)<br/>5×5 Demosaic · LensShadingMap · 1/√N Denoise"]
-    C["3. Emulsion Physics<br/>10-Band Spectral · Halation · H&D · 3D Grain"]
+    C["3. Emulsion Physics (Vulkan FP16 / GLES)<br/>10-Band Spectral · 2D FFT PSF Halation · H&D · 64-Ray 3D AgX + DIR"]
     D["4. Print & Color<br/>Paper / Scanner (C1+C2) → 33³ Tetrahedral LUT"]
     E["5. Export<br/>JPEG + EXIF · Android 14+ Ultra HDR Gainmap"]
 
@@ -114,10 +120,10 @@ flowchart TD
 - **Pure Camera2 `RAW_SENSOR`:** disables `NOISE_REDUCTION_MODE` and `EDGE_MODE`, applies `STATISTICS_LENS_SHADING_CORRECTION_MAP` during demosaicing, and uses `SENSOR_FORWARD_MATRIX1` for calibrated linear sRGB conversion.
 - **Multi-Frame Burst 6× RAW:** captures up to 6 rapid Bayer frames, aligns each `64×64` tile in even-pixel steps (preserving CFA phase), merges with shot-noise-aware Huber/Cauchy outlier rejection, and saves the merged negative as a standard **16-bit uncompressed Adobe DNG 1.4** (`DngWriter`).
 - **DNG Import & 35mm Roll Archive:** opens external DNG files (including Lossless JPEG SOF3 tiled/stripped DNGs) and organizes captured negatives into 36-frame virtual rolls.
-- **Minimalist Viewfinder & Controls:** unobstructed 3:4 liveview with collapsible top Tools/Exposure drawer (`⚙️`) and bottom Film/Recipes tray, hardware-calibrated optical zoom switcher (`0.7× / 1× / 3.3×` from `SENSOR_INFO_PHYSICAL_SIZE`) with a floating focal-length bubble (`15mm / 22mm / 73mm`), hardware **Volume Up / Down** shutter, **Original RAW (`ORIG`)** comparison & pannable `4×–16×` Grain Microscope in Darkroom, and full **Russian / English (`RU / EN`)** localization.
+- **Minimalist Viewfinder & Controls:** unobstructed 3:4 liveview with zero-shift floating top Tools/Exposure overlay (`⚙️`) and bottom Film/Recipes tray (color-coded 35mm canisters, cinema reels & scanner cards), hardware-calibrated optical zoom switcher (`0.7× / 1× / 3.3×` from `SENSOR_INFO_PHYSICAL_SIZE`) with a compact focal-length bubble (`15mm / 22mm / 73mm`), hardware **Volume Up / Down** shutter, **Original RAW (`ORIG`)** comparison & pannable `4×–16×` Grain Microscope in Darkroom, and full **Russian / English (`RU / EN`)** localization.
 
 ### Emulsion, Optics & Output
-- **Vulkan 1.1 Compute "Ultra Lab" (Android):** optional native C++/SPIR-V compute backend (`libsilverlab_vk.so`) with **2D Radix-2 FFT physical substrate halation** (pre-H&D Lorentzian PSF), **tiled 32–64 ray R2 Quasi-Monte-Carlo 3D silver-halide emulsion**, workgroup-shared DIR Eberhard micro-contrast, thermal-adaptive ray count, and native **FP16** (`VK_KHR_shader_float16_int8`) with automatic fallback to OpenGL ES 3.0.
+- **Vulkan 1.1 Compute "Ultra Lab" (Android):** native C++/SPIR-V compute backend (`libsilverlab_vk.so`) running three studio-grade physics modules in HQ mode: (A) **Multi-scale 2D Radix-2 FFT physical substrate halation** (narrow Mie turbidity + medium base bounce + wide exponential-Lorentzian reflection tail added pre-H&D), (B) **tiled 32–64 ray Sobol + Blue-Noise R2 quasi-Monte-Carlo bi-modal 3D AgX crystals** with `workgroupShared` DIR Eberhard edge micro-contrast, and (C) **native FP16 (`VK_KHR_shader_float16_int8` / `RGBA16F`) with 32-bit float accumulators** (`log10(E)` & 64-ray sum) for zero shadow banding, plus automatic fallback to OpenGL ES 3.0.
 - **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`), 9 sampled Fotufilm H&D profiles (`SLFP`), 3 stock-matched C1+C2 paper LUT pairs (`SLL1`), 11 post-sRGB `33³` tetrahedral Output 3D LUTs (`7 MIT` + `4 CC BY-SA`), and all **12 × 7-EV (`-4..+2 EV`)** latent spectral & dye-grain tables (`SLLT0001`).
 - **Grain Synthesis:** 3D Boolean Poisson silver-halide model (Newson et al., IPOL 2017) in the optical density domain with luminance-weighted chroma correlation, plus optional `9³×7×9` latent dye-grain tables.
 - **Physical Push / Pull:** modifies developer tank contrast (`γ`), base fog (`Dmin`), `Dmax`, and crystal clumping without adding artificial digital exposure gain.
@@ -142,9 +148,9 @@ SilverLab runs on **Android 10–15 (`minSdk 29`, `targetSdk 35`)** and adapts w
 
 | Tier | Detection Criteria | Preview | Export | HQ Rays | Burst RAW |
 |---|---|---:|---:|---:|---:|
-| **`HIGH`** | ≥ 8 GB RAM, ≥ 8 cores | `1280 px` | `4096 px` | `16` | `6×` |
-| **`MID`** | 5–7 GB RAM | `1024 px` | `3072 px` | `10` | `4×` |
-| **`LOW`** | ≤ 4.5 GB RAM or low-RAM flag | `768 px` | `2048 px` | `6` | `3×` |
+| **`HIGH`** | ≥ 8 GB RAM, ≥ 8 cores | `1280 px` | `4096 px` | `64 (VK) / 16 (GL)` | `6×` |
+| **`MID`** | 5–7 GB RAM | `1024 px` | `3072 px` | `48 (VK) / 10 (GL)` | `4×` |
+| **`LOW`** | ≤ 4.5 GB RAM or low-RAM flag | `768 px` | `2048 px` | `32 (VK) / 6 (GL)` | `3×` |
 
 - **50–200 MP Sensors:** selects native `12–16 MP` binned `RAW_SENSOR` streams to prevent OOM during burst stacking.
 - **Constrained Camera2 HALs & GPUs:** `ImageReader` falls back `8 → 4 → 2` buffers; unsupported burst requests fall back cleanly to `1× RAW`; GPUs without `RGBA16F` render targets fall back to `RGBA8`.

@@ -1,8 +1,11 @@
 package com.silverlab.film.engine
 
 /**
- * Curated ready-made darkroom recipes combining a specific datasheet FilmStock,
- * Lab Scanner / Optical Paper, and optimal exposure / push / grain / halation chemistry.
+ * Curated ready-made darkroom recipes (v0.39.1) updated for SilverLab's modern physical pipeline:
+ *  - Sampled Fotufilm H&D profiles (SLFP) + Pocket Spektra C1+C2 optical paper / 2383 cinema LUTs
+ *  - Post-sRGB 33^3 tetrahedral Spectral 3D LUTs (Jan Lohse MIT / spektrafilm) & 7-EV Latent tables
+ *  - Vulkan 1.1 Compute 2D FFT substrate halation + 64-ray Sobol/R2 3D AgX grain + DIR Eberhard
+ *  - Vintage 35mm Lens optics (cos^4 falloff & lateral CA) + Android 14+ Ultra HDR OLED Gainmap
  */
 data class LabRecipe(
     val id: String,
@@ -22,105 +25,125 @@ object LabRecipes {
     val PORTRA_DAYLIGHT_GOLD = LabRecipe(
         id = "portra_daylight_gold",
         name = "Portra Daylight Lab",
-        tag = "PORTRAIT • SKIN",
-        tagRu = "ПОРТРЕТ • КОЖА",
-        description = "Portra 400 (+0.3 EV overexposed, as labs recommend) scanned on Fuji Frontier SP-3000.",
-        descriptionRu = "Portra 400 (переэкспозиция +0.3 EV по рекомендации лабораторий), скан на Fuji Frontier SP-3000.",
+        tag = "PORTRAIT • RA-4 LUT",
+        tagRu = "ПОРТРЕТ • RA-4 LUT",
+        description = "Portra 400 (+0.25 EV) printed through sampled Kodak Endura Premier C1+C2 paper LUT + Ultra HDR.",
+        descriptionRu = "Portra 400 (+0.25 EV), печать через табличный LUT бумаги Kodak Endura Premier (C1+C2) + Ultra HDR.",
         settings = DevelopmentSettings(
             stock = FilmStocks.KODAK_PORTRA_400,
-            scanner = ScannerProfiles.FRONTIER_SP3000,
+            scanner = ScannerProfiles.KODAK_ENDURA_PREMIER_LUT,
             exposureEv = 0.25f,
             chemicalPushStops = 0.0f,
-            grainScale = 0.85f,
-            halationScale = 0.75f,
-            printContrast = 1.04f,
-            chromaDenoise = 0.88f
+            grainScale = 0.82f,
+            halationScale = 0.72f,
+            printContrast = 1.02f,
+            chromaDenoise = 0.86f,
+            scannerWb = 0.70f,
+            outputLutId = null,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = false
         )
     )
 
     val NIGHT_NEON_HALATION = LabRecipe(
         id = "night_neon_halation",
         name = "Night Neon 800T",
-        tag = "NIGHT • HALATION",
-        tagRu = "НОЧЬ • ГАЛЯЦИЯ",
-        description = "CineStill 800T pushed +0.5 stop on Noritsu HS-1800: open shadows & 630nm red glow.",
-        descriptionRu = "CineStill 800T с пушем +0.5 стопа на Noritsu HS-1800: открытые тени и красный ореол 630 нм.",
+        tag = "HALATION • CINE 800T",
+        tagRu = "ГАЛЯЦИЯ • CINE 800T",
+        description = "CineStill 800T (+0.4 push) on Noritsu HS-1800: strong red substrate halation glow & Ultra HDR.",
+        descriptionRu = "CineStill 800T (пуш +0.4) на Noritsu HS-1800: выраженная красная галяция подложки и свечение Ultra HDR.",
         settings = DevelopmentSettings(
             stock = FilmStocks.CINESTILL_800T,
             scanner = ScannerProfiles.NORITSU_HS1800,
             exposureEv = 0.0f,
             chemicalPushStops = 0.4f,
-            grainScale = 0.90f,
-            halationScale = 1.30f,
-            printContrast = 1.08f,
-            chromaDenoise = 0.92f
+            grainScale = 0.88f,
+            halationScale = 1.35f,
+            printContrast = 1.06f,
+            chromaDenoise = 0.90f,
+            scannerWb = 0.45f,
+            outputLutId = null,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = false
         )
     )
 
     val HOLLYWOOD_ECN2_PRINT = LabRecipe(
         id = "hollywood_ecn2_print",
-        name = "Hollywood 35mm Print",
-        tag = "CINEMA • ECN-2",
-        tagRu = "КИНО • ECN-2",
-        description = "Kodak Vision3 500T (5219) printed optically on Kodak Endura RA-4: deep blacks, soft highlights.",
-        descriptionRu = "Киноплёнка Kodak Vision3 500T (5219), оптическая печать на Kodak Endura RA-4: глубокий чёрный и мягкие света.",
+        name = "Hollywood 2383 Print",
+        tag = "ECN-2 • 2383 LUT",
+        tagRu = "КИНО • 2383 LUT",
+        description = "Vision3 500T (5219) through sampled Kodak 2383 Cinema Print C1+C2 LUT + Vintage 35mm lens falloff.",
+        descriptionRu = "Киноплёнка Vision3 500T через табличный кинопринт Kodak 2383 (C1+C2 LUT) + винтажная 35-мм оптика.",
         settings = DevelopmentSettings(
             stock = FilmStocks.KODAK_VISION3_500T,
-            scanner = ScannerProfiles.KODAK_ENDURA_RA4,
-            exposureEv = 0.15f,
+            scanner = ScannerProfiles.KODAK_2383_LUT,
+            exposureEv = 0.20f,
             chemicalPushStops = 0.0f,
-            grainScale = 0.80f,
-            halationScale = 0.60f,
-            printContrast = 1.12f,
-            chromaDenoise = 0.90f
+            grainScale = 0.78f,
+            halationScale = 0.65f,
+            printContrast = 0.95f,
+            chromaDenoise = 0.88f,
+            scannerWb = 0.55f,
+            outputLutId = null,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = true
         )
     )
 
-    val STREET_GRIT_1600 = LabRecipe(
-        id = "street_grit_1600",
-        name = "Street Grit EI 1600",
-        tag = "B&W • +1.5 PUSH",
-        tagRu = "Ч/Б • ПУШ +1.5",
-        description = "Kodak Tri-X 400 pushed in D-76 on Ilford Multigrade FB: deep silver blacks & organic clumps.",
-        descriptionRu = "Kodak Tri-X 400 с пушем в D-76 на бумаге Ilford Multigrade FB: глубокий серебряный чёрный и фактурное зерно.",
+    val STUDIO_PORTRA_160 = LabRecipe(
+        id = "studio_portra_160",
+        name = "Editorial Portra 160",
+        tag = "FINE SKIN • 3D LUT",
+        tagRu = "СТУДИЯ • 3D LUT",
+        description = "Portra 160 on Noritsu HS-1800 + Spectral Portra Endura 33³ tetrahedral LUT: micro-fine grain & pastel skin.",
+        descriptionRu = "Portra 160 на Noritsu HS-1800 + спектральный 33³ LUT Portra Endura: сверхмелкое зерно и чистый скинтон.",
         settings = DevelopmentSettings(
-            stock = FilmStocks.KODAK_TRIX_400,
-            scanner = ScannerProfiles.ILFORD_MULTIGRADE_FB,
-            exposureEv = 0.05f,
-            chemicalPushStops = 1.4f,
-            grainScale = 0.95f,
-            halationScale = 0.75f,
-            printContrast = 1.06f,
-            chromaDenoise = 0.88f
+            stock = FilmStocks.KODAK_PORTRA_160,
+            scanner = ScannerProfiles.NORITSU_HS1800,
+            exposureEv = 0.20f,
+            chemicalPushStops = 0.0f,
+            grainScale = 0.72f,
+            halationScale = 0.55f,
+            printContrast = 1.03f,
+            chromaDenoise = 0.86f,
+            scannerWb = 0.72f,
+            outputLutId = "olut_P06_sl",
+            ultraHdrEnabled = true,
+            vintageLensEnabled = false
         )
     )
 
     val GOLDEN_90S_SUMMER = LabRecipe(
         id = "golden_90s_summer",
-        name = "Golden 90s Point & Shoot",
-        tag = "WARM • NOSTALGIA",
-        tagRu = "ТЁПЛЫЙ • 90-Е",
-        description = "Kodak Gold 200 on Frontier SP-3000: warm golden highlights, punchy reds, deep cool shadows.",
-        descriptionRu = "Kodak Gold 200 на Frontier SP-3000: тёплые золотистые света, сочный красный и прохладные тени.",
+        name = "Golden 90s Compact",
+        tag = "WARM • VINTAGE 35MM",
+        tagRu = "90-Е • 35ММ ЛИНЗА",
+        description = "Kodak Gold 200 through sampled Portra Endura C1+C2 LUT + Vintage 35mm lens vignette & warm highlights.",
+        descriptionRu = "Kodak Gold 200 через бумажный LUT Portra Endura + винтажный 35-мм объектив и тёплые золотистые света.",
         settings = DevelopmentSettings(
             stock = FilmStocks.KODAK_GOLD_200,
-            scanner = ScannerProfiles.FRONTIER_SP3000,
+            scanner = ScannerProfiles.KODAK_PORTRA_ENDURA_LUT,
             exposureEv = 0.20f,
             chemicalPushStops = 0.0f,
-            grainScale = 0.85f,
-            halationScale = 0.85f,
-            printContrast = 1.06f,
-            chromaDenoise = 0.88f
+            grainScale = 0.88f,
+            halationScale = 0.88f,
+            printContrast = 1.05f,
+            chromaDenoise = 0.86f,
+            scannerWb = 0.58f,
+            outputLutId = null,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = true
         )
     )
 
     val TOKYO_EMERALD = LabRecipe(
         id = "tokyo_emerald",
         name = "Tokyo Emerald 400",
-        tag = "FUJI • GREENS",
-        tagRu = "FUJI • ЗЕЛЕНЬ",
-        description = "Fujifilm Superia 400 (4th cyan layer) on Frontier SP-3000: lush greens & cyan shadow split.",
-        descriptionRu = "Fujifilm Superia 400 (4-й циановый слой) на Frontier SP-3000: насыщенная зелень и циановые тени.",
+        tag = "FUJI • CRYSTAL DPII",
+        tagRu = "FUJI • CRYSTAL DPII",
+        description = "Superia X-TRA 400 on Frontier SP-3000 + Fuji Crystal Archive DPII 33³ LUT: emerald greens & cool shadows.",
+        descriptionRu = "Superia X-TRA 400 на Frontier SP-3000 + 33³ LUT бумаги Fuji Crystal Archive DPII: изумрудная зелень.",
         settings = DevelopmentSettings(
             stock = FilmStocks.FUJI_SUPERIA_400,
             scanner = ScannerProfiles.FRONTIER_SP3000,
@@ -128,46 +151,105 @@ object LabRecipes {
             chemicalPushStops = 0.0f,
             grainScale = 0.85f,
             halationScale = 0.75f,
+            printContrast = 1.04f,
+            chromaDenoise = 0.88f,
+            scannerWb = 0.65f,
+            outputLutId = "olut_D12_sl",
+            ultraHdrEnabled = true,
+            vintageLensEnabled = false
+        )
+    )
+
+    val STREET_GRIT_1600 = LabRecipe(
+        id = "street_grit_1600",
+        name = "Street Grit EI 1600",
+        tag = "B&W • +1.4 PUSH",
+        tagRu = "Ч/Б • ПУШ +1.4",
+        description = "Tri-X 400 pushed +1.4 in D-76 on Ilford Multigrade FB + Polymax Grade 2 LUT & Vintage 35mm optics.",
+        descriptionRu = "Tri-X 400 с пушем +1.4 в D-76 на Ilford Multigrade FB + LUT Polymax Grade 2 и 35-мм оптика.",
+        settings = DevelopmentSettings(
+            stock = FilmStocks.KODAK_TRIX_400,
+            scanner = ScannerProfiles.ILFORD_MULTIGRADE_FB,
+            exposureEv = 0.05f,
+            chemicalPushStops = 1.4f,
+            grainScale = 0.96f,
+            halationScale = 0.75f,
             printContrast = 1.06f,
-            chromaDenoise = 0.88f
+            chromaDenoise = 0.88f,
+            scannerWb = 0.65f,
+            outputLutId = "olut_B18_sl",
+            ultraHdrEnabled = false,
+            vintageLensEnabled = true
         )
     )
 
     val FINE_ART_SILVER = LabRecipe(
         id = "fine_art_silver",
-        name = "Fine-Art Studio B&W",
-        tag = "B&W • MICRO-FINE",
-        tagRu = "Ч/Б • МЕЛКОЕ ЗЕРНО",
-        description = "Fujifilm Acros 100 II on Ilford Multigrade FB Warmtone: silky tonal scale & ultra-fine T-grain.",
-        descriptionRu = "Fujifilm Acros 100 II на Ilford Multigrade FB: плавные полутона и сверхмелкое T-зерно.",
+        name = "Fine-Art Acros II",
+        tag = "B&W • SUPER-FINE",
+        tagRu = "Ч/Б • МИКРОЗЕРНО",
+        description = "Fujifilm Neopan Acros 100 II on Ilford Multigrade FB: 64-ray Sobol T-grain & DIR Eberhard acutance.",
+        descriptionRu = "Fujifilm Acros 100 II на бумаге Ilford Multigrade FB: сверхтонкое 64-лучевое зерно и резкость Эберхарда.",
         settings = DevelopmentSettings(
             stock = FilmStocks.FUJI_ACROS_100_II,
             scanner = ScannerProfiles.ILFORD_MULTIGRADE_FB,
             exposureEv = 0.10f,
             chemicalPushStops = 0.0f,
-            grainScale = 0.75f,
-            halationScale = 0.50f,
-            printContrast = 1.10f,
-            chromaDenoise = 0.85f
+            grainScale = 0.72f,
+            halationScale = 0.48f,
+            printContrast = 1.08f,
+            chromaDenoise = 0.85f,
+            scannerWb = 0.65f,
+            outputLutId = null,
+            ultraHdrEnabled = false,
+            vintageLensEnabled = false
         )
     )
 
     val NATGEO_SLIDE = LabRecipe(
         id = "natgeo_slide",
-        name = "E-6 Reversal Slide",
-        tag = "SLIDE • VIVID",
-        tagRu = "СЛАЙД • НАСЫЩЕННЫЙ",
-        description = "Kodak Ektachrome E100 scanned clean on Noritsu HS-1800: rich transparency saturation & pure blacks.",
-        descriptionRu = "Слайд Kodak Ektachrome E100 на Noritsu HS-1800: чистые цвета диапозитива и глубокий чёрный.",
+        name = "E-6 Projector Slide",
+        tag = "SLIDE • ULTRA HDR",
+        tagRu = "СЛАЙД • ULTRA HDR",
+        description = "Ektachrome E100 + Spectral 100D 33³ LUT & Ultra HDR Gainmap: slide-projector brilliance on OLED.",
+        descriptionRu = "Слайд Ektachrome E100 + спектральный 33³ LUT 100D и Ultra HDR: свечение диапроектора на OLED-экране.",
         settings = DevelopmentSettings(
             stock = FilmStocks.KODAK_EKTACHROME_E100,
             scanner = ScannerProfiles.NORITSU_HS1800,
             exposureEv = 0.0f,
             chemicalPushStops = 0.0f,
-            grainScale = 0.70f,
+            grainScale = 0.68f,
             halationScale = 0.45f,
-            printContrast = 1.12f,
-            chromaDenoise = 0.90f
+            printContrast = 1.10f,
+            chromaDenoise = 0.90f,
+            scannerWb = 0.75f,
+            outputLutId = "olut_S11_sl",
+            ultraHdrEnabled = true,
+            vintageLensEnabled = false
+        )
+    )
+
+    val KODACHROME_ARCHIVE = LabRecipe(
+        id = "kodachrome_archive",
+        name = "Kodachrome 64 Archive",
+        tag = "7-EV LATENT • K-14",
+        tagRu = "7-EV ТАБЛИЦА • K-14",
+        description = "E100 reversal base graded through 7-EV Kodachrome 64 latent dye table + Vintage 35mm optics.",
+        descriptionRu = "Позитивная база с 7-EV спектральной таблицей красителей Kodachrome 64 (K-14) и винтажной 35-мм линзой.",
+        settings = DevelopmentSettings(
+            stock = FilmStocks.KODAK_EKTACHROME_E100,
+            scanner = ScannerProfiles.NORITSU_HS1800,
+            exposureEv = 0.0f,
+            chemicalPushStops = 0.0f,
+            grainScale = 0.75f,
+            halationScale = 0.42f,
+            printContrast = 1.08f,
+            chromaDenoise = 0.88f,
+            scannerWb = 0.65f,
+            outputLutId = "latent:kodachrome64",
+            grainMode = GrainMode.TABLE,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = true
         )
     )
 
@@ -175,10 +257,12 @@ object LabRecipes {
         PORTRA_DAYLIGHT_GOLD,
         NIGHT_NEON_HALATION,
         HOLLYWOOD_ECN2_PRINT,
-        STREET_GRIT_1600,
+        STUDIO_PORTRA_160,
         GOLDEN_90S_SUMMER,
         TOKYO_EMERALD,
+        STREET_GRIT_1600,
         FINE_ART_SILVER,
-        NATGEO_SLIDE
+        NATGEO_SLIDE,
+        KODACHROME_ARCHIVE
     )
 }

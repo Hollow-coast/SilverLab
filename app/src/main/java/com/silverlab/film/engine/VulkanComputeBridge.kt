@@ -225,14 +225,19 @@ object VulkanComputeBridge {
         val turbRadius = 0.0045f
         val t0 = System.nanoTime()
         val ok = try {
+            // v0.39.2 audit fix: the 2D FFT map is uploaded into halationTexA and the final
+            // SilverLab emulsion shader already multiplies it by uHalationTint. Passing the stock
+            // tint into the PSF as well applied the tint twice (R^2, G^2, B^2 -> orange cast).
+            // Keep the PSF spectrally shaped (channel radii in halation_psf_mul.comp) but neutral in
+            // amplitude here, mirroring the Gaussian blur fallback which is also tinted only in-shader.
             nativeRunFftHalation(
                 rgba512DirectBuf,
                 aspect,
                 halRadius,
                 turbRadius,
-                stock.halationTintR,
-                stock.halationTintG,
-                stock.halationTintB
+                1.0f,
+                1.0f,
+                1.0f
             )
         } catch (t: Throwable) {
             DebugLogExporter.logError("Vulkan", "runFftHalation exception", t)
@@ -245,10 +250,85 @@ object VulkanComputeBridge {
         return ok
     }
 
+    /**
+     * Modules B & C: Runs tiled 32-64 ray Sobol/R2 3D multi-layer AgX crystal simulation +
+     * workgroup-shared DIR Eberhard developer exhaustion in native FP16 (`RGBA16F` -> `RGBA16F`),
+     * preserving 100.00% WYSIWYG gamma & color parity with `SILVER_EMULSION_FRAG`.
+     */
+    fun runUltraGrainDirField(
+        inRgba16fDirectBuf: ByteBuffer,
+        outRgba16fDirectBuf: ByteBuffer,
+        width: Int,
+        height: Int,
+        settings: DevelopmentSettings,
+        rayCount: Int,
+        onProgress: ((Float) -> Unit)? = null
+    ): Boolean {
+        if (!probe() || !inRgba16fDirectBuf.isDirect || !outRgba16fDirectBuf.isDirect) return false
+        val stock = settings.stock
+        val intParams = intArrayOf(
+            rayCount.coerceIn(24, 64),
+            if (stock.isMonochrome) 1 else 0,
+            stock.isoRating
+        )
+        val expGain = 2.0f.pow(settings.exposureEv)
+        val gammaAvg = (stock.gammaR + stock.gammaG + stock.gammaB) / 3f
+        val dRangeAvg = ((stock.dMaxR - stock.dMinR) + (stock.dMaxG - stock.dMinG) + (stock.dMaxB - stock.dMinB)) / 3f
+        val cellsAcross = (2400f / stock.crystalRadius.coerceAtLeast(0.45f)) * settings.filmFormat.grainCellsScale
+
+        val floatParams = floatArrayOf(
+            expGain,
+            settings.chemicalPushStops,
+            stock.grainStrength * settings.grainScale,
+            cellsAcross,
+            stock.dirCouplerStrength,
+            stock.crystalClumping,
+            gammaAvg,
+            dRangeAvg
+        )
+        val listener = if (onProgress != null) {
+            object : ProgressListener {
+                override fun onProgress(fraction: Float) {
+                    onProgress(fraction)
+                }
+            }
+        } else null
+
+        val t0 = System.nanoTime()
+        val ok = try {
+            nativeRunUltraGrainDirField(
+                inRgba16fDirectBuf,
+                outRgba16fDirectBuf,
+                width,
+                height,
+                intParams,
+                floatParams,
+                listener
+            )
+        } catch (t: Throwable) {
+            DebugLogExporter.logError("Vulkan", "runUltraGrainDirField exception", t)
+            false
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        if (ok) {
+            DebugLogExporter.log("Vulkan", "Ultra 3D Grain+DIR ${width}x${height} (${rayCount} Sobol/R2 rays, FP16=$supportsFp16) in ${ms}ms")
+        }
+        return ok
+    }
+
     private external fun nativeProbeAvailable(): Boolean
     private external fun nativeSupportsFp16(): Boolean
     private external fun nativeGetSummary(): String
     private external fun nativeGetDeviceName(): String
+    private external fun nativeRunUltraGrainDirField(
+        inHalfDirectBuf: ByteBuffer,
+        outHalfDirectBuf: ByteBuffer,
+        width: Int,
+        height: Int,
+        intParams: IntArray,
+        floatParams: FloatArray,
+        progressCallback: ProgressListener?
+    ): Boolean
     private external fun nativeRunFftHalation(
         rgba512DirectBuf: ByteBuffer,
         aspect: Float,

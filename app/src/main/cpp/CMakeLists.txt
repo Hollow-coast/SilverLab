@@ -41,10 +41,13 @@ function(compile_spv_header SHADER_SRC OUT_BASE VAR_NAME EXTRA_FLAGS)
 endfunction()
 
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
-compile_spv_header("${SHADER_DIR}/fft_radix2.comp"       "fft_radix2"          "kFftRadix2Spv"          "")
-compile_spv_header("${SHADER_DIR}/halation_psf_mul.comp" "halation_psf_mul"    "kHalationPsfMulSpv"     "")
-compile_spv_header("${SHADER_DIR}/ultra_emulsion.comp"   "ultra_emulsion_fp32" "kUltraEmulsionFp32Spv"  "")
-compile_spv_header("${SHADER_DIR}/ultra_emulsion.comp"   "ultra_emulsion_fp16" "kUltraEmulsionFp16Spv"  "-DUSE_FP16")
+compile_spv_header("${SHADER_DIR}/fft_radix2.comp"       "fft_radix2"             "kFftRadix2Spv"            "")
+compile_spv_header("${SHADER_DIR}/halation_psf_mul.comp" "halation_psf_mul_fp32"  "kHalationPsfMulFp32Spv"   "")
+compile_spv_header("${SHADER_DIR}/halation_psf_mul.comp" "halation_psf_mul_fp16"  "kHalationPsfMulFp16Spv"   "-DUSE_FP16")
+compile_spv_header("${SHADER_DIR}/ultra_emulsion.comp"   "ultra_emulsion_fp32"    "kUltraEmulsionFp32Spv"    "")
+compile_spv_header("${SHADER_DIR}/ultra_emulsion.comp"   "ultra_emulsion_fp16"    "kUltraEmulsionFp16Spv"    "-DUSE_FP16")
+compile_spv_header("${SHADER_DIR}/ultra_grain_dir.comp"  "ultra_grain_dir_fp32"   "kUltraGrainDirFp32Spv"    "")
+compile_spv_header("${SHADER_DIR}/ultra_grain_dir.comp"  "ultra_grain_dir_fp16"   "kUltraGrainDirFp16Spv"    "-DUSE_FP16")
 
 add_library(silverlab_vk SHARED
     vulkan_engine.cpp

@@ -459,7 +459,7 @@ uniform int uViewAsNegative;
 
 // v3.4 sampled film profile / sampled paper LUT stage
 uniform int uHasSampledProfile;
-uniform vec3 uDWhite;            // push-scaled sampled normalized density at H = 1.0
+uniform vec3 uDWhiteRaw;         // raw sampled normalized density at H = 1.0 (curve anchor)
 uniform float uPushScale;        // max(1 + 0.20 * push, 0.55)
 uniform int uHasPaperLut;
 uniform vec3 uC1InLo;
@@ -498,6 +498,8 @@ uniform vec3 uPaperWhite;
 uniform float uScannerSat;
 uniform float uScannerAcutance;
 uniform int uVintageLens; // v3.7: 1 = 35mm Summicron/Planar cos^4 vignette + corner softness + lateral CA
+uniform int uHasVkGrainDir; // v0.39.1: 1 = 32-64 ray Sobol/R2 3D AgX + shared-memory DIR Eberhard precomputed in Vulkan FP16
+uniform sampler2D uVkGrainDirTex;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -760,7 +762,7 @@ vec3 hdNormalizedDensity(vec3 H, vec3 effGamma) {
  * x = log10(H / 0.18) over [-4, +4]; texelFetch + manual linear interpolation (NEAREST filtering).
  * Push/pull scales the normalized sampled density exactly like the analytic path's gamma scale.
  */
-float sampledCurveDensity(float H, int row) {
+float sampledCurveRaw(float H, int row) {
     float x = (log2(max(H, 1e-9)) + 2.473931188332412) / 3.321928094887362;
     float u = clamp((x + 4.0) * 0.125, 0.0, 1.0) * 511.0;
     int i0 = int(floor(u));
@@ -768,7 +770,24 @@ float sampledCurveDensity(float H, int row) {
     float f = u - float(i0);
     float a = texelFetch(uCurveLut, ivec2(i0, row), 0).r;
     float b = texelFetch(uCurveLut, ivec2(i1, row), 0).r;
-    return clamp(mix(a, b, f) * uPushScale, 0.0, 1.0);
+    return mix(a, b, f);
+}
+
+float sampledCurveDensity(float H, int row) {
+    return clamp(sampledCurveRaw(H, row) * uPushScale, 0.0, 1.0);
+}
+
+/**
+ * v0.39.2: sampled Fotufilm profiles are normalised over the full 24-decade curve (dmin..dmax),
+ * so raw normalized density only spans ~0.07..0.65 in the useful exposure range. Anchoring the
+ * negative curve at its H=1 white point restores Dmin at H->0, a neutral white at H=1 and the
+ * calibrated slope; push is applied to the print slope (geScalar) instead of the raw density.
+ * Reversal stocks keep the un-anchored sampledCurveDensity because their (1 - dn) formula is
+ * already calibrated on the raw normalization.
+ */
+float sampledAnchoredDensity(float H, int row) {
+    float dw = (row == 0) ? uDWhiteRaw.r : ((row == 1) ? uDWhiteRaw.g : uDWhiteRaw.b);
+    return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
 }
 
 /** v3.4: sampled paper/output stage: C1 (film density above base -> paper log exposure) then
@@ -947,10 +966,13 @@ void main() {
         vec3 specWeights = vec3(uSpectralMatrix[0][0], uSpectralMatrix[1][0], uSpectralMatrix[2][0]);
         float H = max(dot(lin, specWeights), 0.0);
         float normD = (uHasSampledProfile == 1)
-            ? sampledCurveDensity(H, 0)
+            ? ((uIsReversal == 1) ? sampledCurveDensity(H, 0) : sampledAnchoredDensity(H, 0))
             : hdNormalizedDensity(vec3(H), effGamma).r;
 
-        if (grainScaleClamped <= 0.02) {
+        if (uHasVkGrainDir == 1) {
+            vec4 vkGd = texture(uVkGrainDirTex, filmUvBase);
+            developedD = vec3(clamp(normD + vkGd.r + vkGd.a, 0.0, 1.0));
+        } else if (grainScaleClamped <= 0.02) {
             developedD = vec3(normD);
         } else {
             float gain;
@@ -977,11 +999,13 @@ void main() {
         }
     } else {
         // v3.7: Blend 10-band physical spectral reconstruction (410..680nm) with per-stock matrix
-        vec3 specLin = mix(lin, spectralEmulsionExposure(lin), 0.60);
+        vec3 specLin = mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
         vec3 H = max(uSpectralMatrix * specLin, vec3(0.0));
         vec3 normD;
         if (uHasSampledProfile == 1) {
-            normD = vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2));
+            normD = (uIsReversal == 1)
+                ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
+                : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
         } else {
             normD = hdNormalizedDensity(H, effGamma);
         }
@@ -992,7 +1016,10 @@ void main() {
         float dirHighlightFade = 1.0 - smoothstep(0.75, 0.95, peakD);
         normD = clamp(normD + (normD - vec3(meanD)) * uDirStrength * dirHighlightFade, 0.0, 1.0);
 
-        if (grainScaleClamped <= 0.02) {
+        if (uHasVkGrainDir == 1) {
+            vec4 vkGd = texture(uVkGrainDirTex, filmUvBase);
+            developedD = clamp(normD + vkGd.rgb + vec3(vkGd.a), vec3(0.0), vec3(1.0));
+        } else if (grainScaleClamped <= 0.02) {
             developedD = normD;
         } else {
             vec3 gain;
@@ -1028,6 +1055,7 @@ void main() {
     // Stage 2: Light-table negative / slide inspection OR selected lab scanner / optical paper.
     vec3 outColor;
     float geScalar = ${Sensitometry.GAMMA_SCALE} * max(uPaperGamma * uPrintContrast, ${Sensitometry.PAPER_GAMMA_MIN});
+    if (uHasSampledProfile == 1 && uIsReversal == 0) geScalar *= uPushScale;
     float crush = clamp(uBlackCrush, 0.0, 0.6);
     float roll = clamp(uScannerShoulder, 0.0, 1.0);
     float lift = clamp(uShadowLift, 0.0, 0.25);
@@ -1053,7 +1081,7 @@ void main() {
     } else if (uIsMonochrome == 1) {
         float dMono = clamp(developedD.r, 0.0, 1.0);
         float dWhite = (uHasSampledProfile == 1)
-            ? clamp(uDWhite.r, 0.0, 1.0)
+            ? ((uIsReversal == 1) ? 0.0 : 1.0)
             : hdNormalizedDensity(vec3(1.0), effGamma).r;
         float p = densityToPrint(dMono, dWhite, effDMin.r, effDMax.r, geScalar, crush, roll, lift, uIsReversal);
 
@@ -1063,7 +1091,7 @@ void main() {
         outColor = linearToSrgb(paperRgb);
     } else {
         vec3 dWhite = (uHasSampledProfile == 1)
-            ? clamp(uDWhite, vec3(0.0), vec3(1.0))
+            ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
             : hdNormalizedDensity(vec3(1.0), effGamma);
         vec3 p = densityToPrint(clamp(developedD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
         p = max(uScannerMatrix * p, vec3(0.0));

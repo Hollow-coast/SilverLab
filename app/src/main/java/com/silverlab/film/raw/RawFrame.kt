@@ -70,7 +70,13 @@ data class RawFrame(
     val lsmWidth: Int = 0,
     val lsmHeight: Int = 0,
     /** Number of RAW frames merged (1 = single shot, 4..6 = Night Halide burst stack). */
-    val burstFrameCount: Int = 1
+    val burstFrameCount: Int = 1,
+    /**
+     * v0.39.2: hidden exposure offset (EV) matching the RAW to the live film preview median
+     * luminance (camera OES stream is brighter than RAW on some phone HALs). Applied by
+     * FilmGpuEngine.develop on top of the visible user exposureEv; 0 for manual/imported frames.
+     */
+    val autoExposureEv: Float = 0f
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null

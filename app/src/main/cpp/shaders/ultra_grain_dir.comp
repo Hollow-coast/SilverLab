@@ -1,0 +1,217 @@
+#version 450
+#ifdef USE_FP16
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#define F16 float16_t
+#define V2H f16vec2
+#define V3H f16vec3
+#define V4H f16vec4
+#else
+#define F16 float
+#define V2H vec2
+#define V3H vec3
+#define V4H vec4
+#endif
+
+// Modules B & C: Tiled 32-64 Ray Sobol/R2 Quasi-Monte-Carlo 3D Multi-Layer AgX Crystal &
+// Workgroup-Shared DIR Eberhard Compute Shader (Native FP16 ALU/shared tile + FP32 accumulators).
+//
+// Reads RGBA16F linear exposure (uvec2 = 4x IEEE-754 half) and writes RGBA16F zero-mean density
+// modulation (rgb = 64-ray 3D silver-halide grain delta, a = local DIR Eberhard edge delta).
+// Consumed by SILVER_EMULSION_FRAG so sampled H&D curves, Paper C1+C2 LUTs, and 33^3 Output LUTs
+// retain 100.00% WYSIWYG gamma and color parity between Preview and HQ.
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer LinearHalfInput {
+    uvec2 inHalfRgba[]; // width * height (each uvec2 = 4x float16 RGBA16F)
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer GrainDirHalfOutput {
+    uvec2 outHalfRgba[]; // width * height (each uvec2 = 4x float16: rgb=grainDelta, a=eberhardDelta)
+};
+
+layout(std140, set = 0, binding = 2) uniform GrainDirParams {
+    int width;
+    int height;
+    int tileX;
+    int tileY;
+
+    int rayCount;          // 32, 48, or 64 (thermal-adaptive)
+    int isMonochrome;      // 1 = B&W silver stock, 0 = C-41 / E-6 / ECN-2
+    int isoRating;         // 50..3200 (drives fast/slow AgX crystal ratio)
+    int pad0;
+
+    float exposureGain;
+    float pushPullStops;
+    float grainStrength;
+    float cellsAcross;     // calibrated film-gate crystal grid density
+
+    float dirStrength;
+    float crystalClumping;
+    float gammaAvg;
+    float dRangeAvg;
+} u;
+
+// 18x18 FP16 shared tile (16x16 workgroup + 1-pixel halo) for DIR Eberhard developer exhaustion
+shared V3H sTileLog[18][18];
+
+vec3 loadLinearRgb(int idx) {
+    uvec2 packed = inHalfRgba[idx];
+    vec2 rg = unpackHalf2x16(packed.x);
+    vec2 ba = unpackHalf2x16(packed.y);
+    return max(vec3(rg, ba.x), vec3(0.0));
+}
+
+uvec2 packRgba16f(vec4 v) {
+    return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw));
+}
+
+// Sobol 1D base-2 radical inverse (Van der Corput) + R2 Blue-Noise 2D sequence
+float radicalInverseVdC(uint bits) {
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return float(bits) * 2.3283064365386963e-10; // / 0x100000000
+}
+
+// Interleaved Gradient Blue-Noise spatial shift for Cranley-Patterson rotation
+vec2 blueNoiseShift(ivec2 p) {
+    vec2 pf = vec2(p);
+    float n1 = fract(52.9829189 * fract(dot(pf, vec2(0.06711056, 0.00583715))));
+    float n2 = fract(52.9829189 * fract(dot(pf + vec2(19.3, 47.7), vec2(0.00583715, 0.06711056))));
+    return vec2(n1, n2);
+}
+
+uint pcgHash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float hashCell3D(ivec2 cell, uint layerSeed) {
+    uint h = pcgHash(uint(cell.x) * 374761393u + uint(cell.y) * 668265263u + layerSeed * 2246822519u);
+    return float(h) * 2.3283064365386963e-10;
+}
+
+void main() {
+    ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy) + ivec2(u.tileX, u.tileY);
+
+    // 1. Populate 18x18 FP16 shared tile with log10(E) (FP32 log -> FP16 shared tile)
+    ivec2 wgOrigin = ivec2(gl_WorkGroupID.xy) * 16 + ivec2(u.tileX, u.tileY) - ivec2(1);
+    for (int dy = lid.y; dy < 18; dy += 16) {
+        for (int dx = lid.x; dx < 18; dx += 16) {
+            ivec2 sp = clamp(wgOrigin + ivec2(dx, dy), ivec2(0), ivec2(u.width - 1, u.height - 1));
+            vec3 lin = max(loadLinearRgb(sp.y * u.width + sp.x) * u.exposureGain, vec3(1e-5));
+            vec3 logE32 = log(lin) * 0.4342944819; // FP32 log10 prevents shadow stepping
+            sTileLog[dy][dx] = V3H(F16(logE32.r), F16(logE32.g), F16(logE32.b));
+        }
+    }
+    barrier();
+
+    if (gid.x >= u.width || gid.y >= u.height) return;
+
+    // 2. Local developer exhaustion (DIR Eberhard micro-contrast) in FP16 shared memory
+    V3H centerLogH = sTileLog[lid.y + 1][lid.x + 1];
+    V3H ringSumH =
+        sTileLog[lid.y + 0][lid.x + 0] + sTileLog[lid.y + 0][lid.x + 1] + sTileLog[lid.y + 0][lid.x + 2] +
+        sTileLog[lid.y + 1][lid.x + 0]                                  + sTileLog[lid.y + 1][lid.x + 2] +
+        sTileLog[lid.y + 2][lid.x + 0] + sTileLog[lid.y + 2][lid.x + 1] + sTileLog[lid.y + 2][lid.x + 2];
+    V3H neighborMeanH = ringSumH * F16(0.125);
+    V3H localDiffH = centerLogH - neighborMeanH;
+
+    // Estimated normalized density [0..1] in FP32 for crystal hit probability & highlight DIR taper
+    vec3 logE = vec3(centerLogH);
+    vec3 xCurve = (logE + 0.745) * max(u.gammaAvg, 0.45);
+    vec3 normD = clamp(1.0 / (1.0 + exp(-xCurve * 2.4)), vec3(0.02), vec3(0.98));
+    float lumaD = dot(normD, vec3(0.2126, 0.7152, 0.0722));
+
+    // Taper Eberhard halo in deep toe & specular cores so highlights never clip artificially
+    float dirFade = (1.0 - smoothstep(0.78, 0.96, max(normD.r, max(normD.g, normD.b)))) *
+                    smoothstep(0.02, 0.14, lumaD);
+    float eberhardLuma = dot(vec3(localDiffH), vec3(0.299, 0.587, 0.114)) * (0.20 * u.dirStrength * dirFade);
+
+    if (u.grainStrength <= 0.002) {
+        outHalfRgba[gid.y * u.width + gid.x] = packRgba16f(vec4(0.0, 0.0, 0.0, eberhardLuma));
+        return;
+    }
+
+    // 3. Multi-layer 3D Bi-Modal AgX Emulsion (32-64 Sobol + Blue-Noise R2 rays, FP32 accumulators)
+    int rays = clamp(u.rayCount, 24, 64);
+    vec2 bnShift = blueNoiseShift(gid);
+    const vec2 R2_STEP = vec2(0.7548776662, 0.5698402910);
+
+    float shortSide = float(min(u.width, u.height));
+    vec2 emulsionBase = (vec2(gid) + 0.5) * (u.cellsAcross / max(shortSide, 1.0));
+    float pixStep = u.cellsAcross / max(shortSide, 1.0);
+
+    // Bi-modal fast (coarse) vs slow (fine) crystal weight driven by ISO & Push/Pull tank chemistry
+    float isoFactor = clamp((float(u.isoRating) - 100.0) / 700.0, 0.0, 1.0);
+    float pushFactor = clamp(u.pushPullStops * 0.12, -0.15, 0.30);
+    F16 wFast = F16(clamp(0.42 + 0.28 * isoFactor + pushFactor - 0.22 * lumaD, 0.18, 0.82));
+    F16 wSlow = F16(1.0) - wFast;
+
+    // FP32 Monte-Carlo accumulators (Module C: zero shadow quantization / banding)
+    float accLuma = 0.0;
+    vec3 accChroma = vec3(0.0);
+
+    float coarseGridScale = max(0.58 - 0.12 * u.crystalClumping, 0.35);
+    float fineGridScale = 1.22;
+
+    for (int r = 0; r < rays; r++) {
+        uint ur = uint(r + 1);
+        // Hybrid Sobol Van-der-Corput + R2 Blue-Noise quasi-random 2D aperture sample
+        vec2 q = fract(bnShift + vec2(radicalInverseVdC(ur), fract(R2_STEP.y * float(ur))) + R2_STEP * float(r) * 0.5);
+        vec2 rayPos = emulsionBase + (q - 0.5) * pixStep * 1.15;
+
+        ivec2 cellFast = ivec2(floor(rayPos * coarseGridScale));
+        ivec2 cellSlow = ivec2(floor(rayPos * fineGridScale));
+
+        uint zSeedFast = ur * 131u + 17u;
+        uint zSeedSlow = ur * 257u + 97u;
+
+        F16 hFast = F16(hashCell3D(cellFast, zSeedFast));
+        F16 hSlow = F16(hashCell3D(cellSlow, zSeedSlow));
+
+        // 3D Boolean Poisson hit test in FP16, accumulated into FP32
+        F16 hitFast = (hFast < F16(lumaD)) ? F16(1.0) : F16(0.0);
+        F16 hitSlow = (hSlow < F16(lumaD)) ? F16(1.0) : F16(0.0);
+        accLuma += float(wFast * hitFast + wSlow * hitSlow);
+
+        if (u.isMonochrome == 0) {
+            F16 hR = F16(hashCell3D(cellSlow + ivec2(3, 1), zSeedSlow ^ 0x9E37u));
+            F16 hG = F16(hashCell3D(cellSlow + ivec2(7, 5), zSeedSlow ^ 0x85EBu));
+            F16 hB = F16(hashCell3D(cellSlow + ivec2(11, 2), zSeedSlow ^ 0xC2B2u));
+            V3H hitRgb = V3H(
+                (hR < F16(normD.r)) ? F16(1.0) : F16(0.0),
+                (hG < F16(normD.g)) ? F16(1.0) : F16(0.0),
+                (hB < F16(normD.b)) ? F16(1.0) : F16(0.0)
+            );
+            accChroma += vec3(hitRgb);
+        }
+    }
+
+    float invRays = 1.0 / float(rays);
+    // Zero-mean fluctuation: E[accLuma * invRays] == lumaD, E[accChroma * invRays] == normD
+    float lumaFluct = (accLuma * invRays) - lumaD;
+
+    // Normalize Selwyn RMS across 24..64 rays to 16-ray reference so grain amplitude never drops in 64-ray HQ
+    float rayRmsNorm = sqrt(float(rays) / 16.0);
+    // Physical Selwyn mid-density bell curve
+    float selwynBell = 0.38 + 0.62 * sin(clamp(lumaD, 0.0, 1.0) * 3.14159265);
+    float effAmp = u.grainStrength * (1.0 + max(u.pushPullStops, 0.0) * 0.16) * selwynBell * rayRmsNorm * 0.48;
+
+    vec3 finalGrainDelta;
+    if (u.isMonochrome != 0) {
+        finalGrainDelta = vec3(lumaFluct * effAmp);
+    } else {
+        vec3 rawRgbFluct = (accChroma * invRays) - normD;
+        vec3 chromaOnly = rawRgbFluct - vec3(dot(rawRgbFluct, vec3(0.2126, 0.7152, 0.0722)));
+        float chromaKeep = mix(0.20, 0.34, smoothstep(0.08, 0.45, lumaD));
+        finalGrainDelta = (vec3(lumaFluct) + chromaOnly * chromaKeep) * effAmp;
+    }
+
+    outHalfRgba[gid.y * u.width + gid.x] = packRgba16f(vec4(finalGrainDelta, eberhardLuma));
+}

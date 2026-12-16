@@ -54,7 +54,9 @@ object ScannerProfiles {
         paperGamma = 1.24f,
         shoulderRoll = 0.34f,
         blackPointCrush = 0.035f,
-        shadowLift = 0.005f,
+        // v0.39.2 audit: 0.005 added a visible grey veil on night scenes; 0.003 keeps the cool
+        // Frontier shadow toe without washing blacks.
+        shadowLift = 0.003f,
         // Frontier CCD color matrix: vibrant reds/yellows, rich emerald greens
         colorMatrix = floatArrayOf(
             1.08f, -0.05f, -0.03f,
@@ -91,7 +93,9 @@ object ScannerProfiles {
         paperGamma = 1.04f,
         shoulderRoll = 0.44f,
         blackPointCrush = 0.010f,
-        shadowLift = 0.018f,
+        // v0.39.2 audit: 0.018 linear lifted every black to ~sRGB 0.145 (milky/faded midnight
+        // scenes). 0.006 keeps the open Noritsu shadow floor at a realistic ~sRGB 0.08.
+        shadowLift = 0.006f,
         // Neutral high-fidelity Noritsu LED illumination matrix
         colorMatrix = floatArrayOf(
             1.02f, -0.01f, -0.01f,

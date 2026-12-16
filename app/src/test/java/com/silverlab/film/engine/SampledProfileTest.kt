@@ -262,7 +262,12 @@ class SampledProfileTest {
         assertNotNull(PaperLutRepository.pairFor(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
         assertNotNull(PaperLutRepository.pairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT))
         assertNull(PaperLutRepository.pairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
-        assertEquals("OUTPUT: LUT", PaperLutRepository.stageLabel(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
+        // v0.39.2 audit: pair decoding/pairing stays verified, but runtime rendering falls back
+        // to the calibrated analytic paper stage until the sampled C1/C2 stage is calibrated.
+        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
+        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
+        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT))
+        assertEquals("OUTPUT: ANALYTIC", PaperLutRepository.stageLabel(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
         assertEquals("OUTPUT: ANALYTIC", PaperLutRepository.stageLabel(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
         PaperLutRepository.resetForTests()
         assertNull(PaperLutRepository.pairFor(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
@@ -320,6 +325,93 @@ class SampledProfileTest {
         PaperLutRepository.resetForTests()
     }
 
+    @Test fun anchoredSampledNegativeProfilesRestoreToneAndAvoidWashout() {
+        val scanner = ScannerProfiles.FRONTIER_SP3000
+        val negatives = FilmStocks.ALL.filter { it.profileId != null && !it.isReversal }
+        assertEquals(8, negatives.size)
+        for (stock in negatives) {
+            val profile = decodeAsset(stock.profileId!!)
+            for (ch in 0..2) {
+                val base = floatArrayOf(0.002f, 0.18f, 1.0f).map { H ->
+                    Sensitometry.renderChannelSrgb(
+                        H, stock, scanner, ch, exposureEv = 0f, push = 0f, printContrast = 1f,
+                        sceneCct = stock.balanceCct, scannerWb = 0.65f, profile = profile
+                    )
+                }
+                val analyticMid = Sensitometry.renderChannelSrgb(
+                    0.18f, stock, scanner, ch, exposureEv = 0f, push = 0f, printContrast = 1f,
+                    sceneCct = stock.balanceCct, scannerWb = 0.65f, profile = null
+                )
+                assertTrue("${stock.id} ch$ch black=${base[0]} must not be milky", base[0] < 0.22f)
+                assertTrue("${stock.id} ch$ch mid=${base[1]}", base[1] in 0.20f..0.55f)
+                assertTrue("${stock.id} ch$ch white=${base[2]}", base[2] > 0.88f)
+                assertTrue(
+                    "${stock.id} ch$ch anchored=$base[1] analytic=$analyticMid must stay close",
+                    kotlin.math.abs(base[1] - analyticMid) < 0.16f
+                )
+            }
+            // Anchored sampled density at H=1.0 is the white point, at H->0 it reaches Dmin (0).
+            val atWhite = Sensitometry.developedDensity(
+                floatArrayOf(1f, 1f, 1f), stock, sceneCct = stock.balanceCct,
+                scannerWb = 0.65f, exposureEv = 0f, push = 0f, profile = profile
+            )
+            val atZero = Sensitometry.developedDensity(
+                floatArrayOf(1e-6f, 1e-6f, 1e-6f), stock, sceneCct = stock.balanceCct,
+                scannerWb = 0.65f, exposureEv = 0f, push = 0f, profile = profile
+            )
+            for (c in 0..2) {
+                assertTrue("${stock.id} c$c white point=${atWhite[c]}", atWhite[c] in 0.82f..1.0f)
+                assertTrue("${stock.id} c$c black floor=${atZero[c]}", atZero[c] < 0.10f)
+            }
+        }
+    }
+
+    @Test fun anchoredSampledProfileNeutralisesSuperiaShadowsAndRespectsPush() {
+        val profile = decodeAsset("superia400")
+        val stock = FilmStocks.FUJI_SUPERIA_400
+        val scanner = ScannerProfiles.FRONTIER_SP3000
+        val dark = Sensitometry.renderPixelSrgb(
+            floatArrayOf(0.002f, 0.002f, 0.002f), stock, scanner,
+            sceneCct = stock.balanceCct, scannerWb = 0.65f, exposureEv = 0f,
+            push = 0f, printContrast = 1f, profile = profile
+        )
+        assertTrue("Superia shadows must be neutral, got ${dark.toList()}", dark.max() - dark.min() < 0.06f)
+        assertTrue("Superia shadows must not be milky, got ${dark.toList()}", dark.max() < 0.16f)
+
+        val portraProfile = decodeAsset("portra400")
+        val portra = FilmStocks.KODAK_PORTRA_400
+        val midNoPush = Sensitometry.renderChannelSrgb(
+            0.18f, portra, scanner, 0, sceneCct = portra.balanceCct, scannerWb = 0.65f,
+            exposureEv = 0f, push = 0f, printContrast = 1f, profile = portraProfile
+        )
+        val midPush = Sensitometry.renderChannelSrgb(
+            0.18f, portra, scanner, 0, sceneCct = portra.balanceCct, scannerWb = 0.65f,
+            exposureEv = 0f, push = 1f, printContrast = 1f, profile = portraProfile
+        )
+        val whitePush = Sensitometry.renderChannelSrgb(
+            1.0f, portra, scanner, 0, sceneCct = portra.balanceCct, scannerWb = 0.65f,
+            exposureEv = 0f, push = 1f, printContrast = 1f, profile = portraProfile
+        )
+        assertTrue("push should deepen sampled midtones: $midPush vs $midNoPush", midPush < midNoPush - 0.03f)
+        assertTrue("sampled push must keep white: $whitePush", whitePush > 0.85f)
+    }
+
+    @Test fun sampledReversalCurveIsNotAnchored() {
+        val profile = decodeAsset("ektachromee100")
+        val stock = FilmStocks.KODAK_EKTACHROME_E100
+        val scanner = ScannerProfiles.FRONTIER_SP3000
+        val shadow = Sensitometry.renderChannelSrgb(
+            0.02f, stock, scanner, 1, sceneCct = stock.balanceCct, scannerWb = 0.65f,
+            exposureEv = 0f, push = 0f, printContrast = 1f, profile = profile
+        )
+        val white = Sensitometry.renderChannelSrgb(
+            1.0f, stock, scanner, 1, sceneCct = stock.balanceCct, scannerWb = 0.65f,
+            exposureEv = 0f, push = 0f, printContrast = 1f, profile = profile
+        )
+        assertTrue("E-6 sampled shadow=$shadow", shadow < 0.35f)
+        assertTrue("E-6 sampled white=$white", white > 0.85f)
+    }
+
     @Test fun attributionStringsLicencesAndVersionArePresent() {
         val credits = assetsDir("credits")
         assertTrue(File(credits, "CC-BY-SA-4.0.txt").length() > 10000)
@@ -335,8 +427,8 @@ class SampledProfileTest {
         assertTrue(spektra.contains("Modified by SilverLab"))
         assertTrue(Credits.FOTUFILM_ATTRIBUTION.contains("© MUAStudio Inc., CC BY-SA 4.0"))
         assertTrue(Credits.SPEKTRAFILM_ATTRIBUTION.contains("© MUAStudio") == false)
-        assertEquals("SILVERLAB 0.39", Credits.APP_VERSION_LABEL)
-        assertEquals("SilverLab 0.39", Credits.SOFTWARE_TAG)
+        assertEquals("SILVERLAB 0.39.2", Credits.APP_VERSION_LABEL)
+        assertEquals("SilverLab 0.39.2", Credits.SOFTWARE_TAG)
 
         // Attribution strings must not be mixed: each data set has its own credits file.
         assertFalse(spektra.contains("MUAStudio"))
@@ -346,8 +438,8 @@ class SampledProfileTest {
     @Test fun buildVersionIs34AndManifestsCarryAttribution() {
         val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("versionCode = 39"))
-        assertTrue(gradle.contains("versionName = \"0.39.0\""))
+        assertTrue(gradle.contains("versionCode = 41"))
+        assertTrue(gradle.contains("versionName = \"0.39.2\""))
         val filmManifest = File(assetsDir("filmprofiles"), "manifest.json").readText()
         assertTrue(filmManifest.contains("CC BY-SA 4.0"))
         assertTrue(filmManifest.contains("MUAStudio Inc."))
@@ -413,6 +505,56 @@ class SampledProfileTest {
         println("GOLDEN_WHITE rows=$whiteRows maxWhiteDiff=$maxWhiteDiff")
     }
 
+
+    @Test fun ultraLabVulkanIsOptInOnly() {
+        assertFalse("Vulkan Ultra Lab must default to off", DevelopmentSettings().ultraLabVulkan)
+        for (recipe in LabRecipes.ALL) {
+            assertFalse("${recipe.id} must not force experimental Vulkan Ultra Lab", recipe.settings.ultraLabVulkan)
+        }
+    }
+
+    @Test fun sampledNegativeBlackFloorIsDeepOnNoritsuAndFrontier() {
+        val scanners = listOf(ScannerProfiles.NORITSU_HS1800, ScannerProfiles.FRONTIER_SP3000)
+        val negatives = FilmStocks.ALL.filter { it.profileId != null && !it.isReversal }
+        for (stock in negatives) {
+            val profile = decodeAsset(stock.profileId!!)
+            for (scanner in scanners) {
+                for (ch in 0..2) {
+                    val black = Sensitometry.renderChannelSrgb(
+                        0f, stock, scanner, ch, sceneCct = stock.balanceCct, scannerWb = 0.65f,
+                        exposureEv = 0f, push = 0f, printContrast = 1f, profile = profile
+                    )
+                    assertTrue(
+                        "${stock.id}/${scanner.id} ch$ch black=$black must be deep, not milky",
+                        black < 0.12f
+                    )
+                    val mid = Sensitometry.renderChannelSrgb(
+                        0.18f, stock, scanner, ch, sceneCct = stock.balanceCct, scannerWb = 0.65f,
+                        exposureEv = 0f, push = 0f, printContrast = 1f, profile = profile
+                    )
+                    assertTrue("${stock.id}/${scanner.id} ch$ch mid=$mid", mid in 0.25f..0.58f)
+                }
+            }
+        }
+    }
+
+    @Test fun spectralMixIsSharedModerateAndNeutralPreserving() {
+        assertTrue("SPECTRAL_MIX=${Sensitometry.SPECTRAL_MIX}", Sensitometry.SPECTRAL_MIX in 0.20f..0.45f)
+        // The final Darkroom shader must interpolate the exact same blended constant, not a literal.
+        assertTrue(FilmShaders.SILVER_EMULSION_FRAG.contains("spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX}"))
+        // Neutral grey stays neutral under the 10-band reconstruction.
+        val grey = floatArrayOf(0.18f, 0.18f, 0.18f)
+        val mixed = Sensitometry.applySpectralMix(grey)
+        for (c in 0..2) {
+            assertEquals("neutral channel $c", 0.18f, mixed[c], 0.01f)
+        }
+        // Saturated red is no longer drained as heavily as the old 0.60 blend.
+        val red = floatArrayOf(0.6f, 0.05f, 0.03f)
+        val oldBlend = Sensitometry.spectralEmulsionExposure(red)
+        val mixedRed = Sensitometry.applySpectralMix(red)
+        assertTrue("red R should stay closer to source than spectral-only: ${mixedRed[0]} vs ${oldBlend[0]}", mixedRed[0] > 0.35f)
+    }
+
     private fun streamResource(path: String) =
         javaClass.classLoader!!.getResourceAsStream(path)
             ?: throw AssertionError("Missing test resource $path")
@@ -421,5 +563,6 @@ class SampledProfileTest {
 /** Small probe to reach the internal test helpers of PaperLutRepository via its public cube(). */
 private object LutCubeRepositoryProbe {
     fun cube(asset: String): LutCube? = PaperLutRepository.cube(asset)
+
 
 }

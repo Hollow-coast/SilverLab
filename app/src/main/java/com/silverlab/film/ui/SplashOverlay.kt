@@ -180,7 +180,7 @@ fun SilverLabSplashOverlay(onFinished: () -> Unit) {
 
         // Top 35mm rebate film-edge code
         Text(
-            text = "◀ 36A   SILVERLAB 0.39 SAFETY FILM   400TX • PORTRA • 500T   37 ▶",
+            text = "◀ 36A   SILVERLAB 0.39.2 SAFETY FILM   400TX • PORTRA • 500T   37 ▶",
             color = Color(0xFFE88D4F).copy(alpha = 0.45f * p),
             fontFamily = FontFamily.Monospace,
             fontSize = 8.5.sp,
@@ -220,7 +220,7 @@ fun SilverLabSplashOverlay(onFinished: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "v0.39 • RAW_SENSOR • VULKAN / GLES • ULTRA HDR",
+                text = "v0.39.2 • RAW_SENSOR • VULKAN FP16 / GLES • ULTRA HDR",
                 color = Color(0xFF26F7C7).copy(alpha = 0.80f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,

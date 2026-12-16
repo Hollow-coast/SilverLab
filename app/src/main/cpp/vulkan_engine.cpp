@@ -9,9 +9,12 @@
 #include <vector>
 
 #include "fft_radix2_spv.h"
-#include "halation_psf_mul_spv.h"
+#include "halation_psf_mul_fp16_spv.h"
+#include "halation_psf_mul_fp32_spv.h"
 #include "ultra_emulsion_fp16_spv.h"
 #include "ultra_emulsion_fp32_spv.h"
+#include "ultra_grain_dir_fp16_spv.h"
+#include "ultra_grain_dir_fp32_spv.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "SilverLabVK", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "SilverLabVK", __VA_ARGS__)
@@ -308,10 +311,15 @@ bool VulkanEngine::initLocked() {
     psfBindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo psfDslCi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 1, psfBindings};
     if (vkCreateDescriptorSetLayout_(device_, &psfDslCi, nullptr, &psfDsLayout_) != VK_SUCCESS) return false;
-    if (!createComputePipeline(kHalationPsfMulSpv, kHalationPsfMulSpv_SIZE, psfDsLayout_, sizeof(PsfPushConst),
+    const uint32_t* psfSpv = enableFp16 ? kHalationPsfMulFp16Spv : kHalationPsfMulFp32Spv;
+    const size_t psfSpvSize = enableFp16 ? kHalationPsfMulFp16Spv_SIZE : kHalationPsfMulFp32Spv_SIZE;
+    if (!createComputePipeline(psfSpv, psfSpvSize, psfDsLayout_, sizeof(PsfPushConst),
                                psfPipeLayout_, psfPipeline_)) {
-        caps_.summary = "PSF pipeline creation failed";
-        return false;
+        if (!createComputePipeline(kHalationPsfMulFp32Spv, kHalationPsfMulFp32Spv_SIZE,
+                                   psfDsLayout_, sizeof(PsfPushConst), psfPipeLayout_, psfPipeline_)) {
+            caps_.summary = "PSF pipeline creation failed";
+            return false;
+        }
     }
 
     // 3. Ultra Emulsion DescriptorSetLayout: 0=LinearIn, 1=HalationIn, 2=OutRgba8, 3=UBO
@@ -326,7 +334,6 @@ bool VulkanEngine::initLocked() {
     const uint32_t* emulSpv = enableFp16 ? kUltraEmulsionFp16Spv : kUltraEmulsionFp32Spv;
     const size_t emulSpvSize = enableFp16 ? kUltraEmulsionFp16Spv_SIZE : kUltraEmulsionFp32Spv_SIZE;
     if (!createComputePipeline(emulSpv, emulSpvSize, emulDsLayout_, 0, emulPipeLayout_, emulPipeline_)) {
-        // Fallback to FP32 SPIR-V if driver rejected FP16 shader
         if (enableFp16) {
             LOGI("FP16 pipeline rejected by driver, falling back to FP32 SPIR-V");
             caps_.supportsFp16 = false;
@@ -337,6 +344,25 @@ bool VulkanEngine::initLocked() {
             }
         } else {
             caps_.summary = "Emulsion pipeline creation failed";
+            return false;
+        }
+    }
+
+    // 4. Modules B & C: Ultra 32-64 Ray Sobol/R2 3D AgX Grain + DIR Eberhard Field (0=HalfIn, 1=HalfOut, 2=UBO)
+    VkDescriptorSetLayoutBinding gdBindings[3]{};
+    gdBindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    gdBindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    gdBindings[2] = {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo gdDslCi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 3, gdBindings};
+    if (vkCreateDescriptorSetLayout_(device_, &gdDslCi, nullptr, &grainDirDsLayout_) != VK_SUCCESS) return false;
+
+    const uint32_t* gdSpv = caps_.supportsFp16 ? kUltraGrainDirFp16Spv : kUltraGrainDirFp32Spv;
+    const size_t gdSpvSize = caps_.supportsFp16 ? kUltraGrainDirFp16Spv_SIZE : kUltraGrainDirFp32Spv_SIZE;
+    if (!createComputePipeline(gdSpv, gdSpvSize, grainDirDsLayout_, 0, grainDirPipeLayout_, grainDirPipeline_)) {
+        caps_.supportsFp16 = false;
+        if (!createComputePipeline(kUltraGrainDirFp32Spv, kUltraGrainDirFp32Spv_SIZE,
+                                   grainDirDsLayout_, 0, grainDirPipeLayout_, grainDirPipeline_)) {
+            caps_.summary = "GrainDir pipeline creation failed";
             return false;
         }
     }
@@ -894,9 +920,155 @@ bool VulkanEngine::runFftHalation(
     return true;
 }
 
+bool VulkanEngine::runUltraGrainDirField(
+    const void* inRgba16f,
+    int width,
+    int height,
+    const GrainDirUniforms& baseParams,
+    void* outRgba16f,
+    const std::function<void(float)>& progressCb
+) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!probed_) {
+        probed_ = true;
+        initLocked();
+    }
+    if (!caps_.available || !inRgba16f || !outRgba16f || width <= 0 || height <= 0) {
+        return false;
+    }
+
+    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    const VkDeviceSize halfBytes = pixelCount * 8ULL; // RGBA16F = 4 * 2 = 8 bytes/px
+    const VkDeviceSize uboBytes = sizeof(GrainDirUniforms);
+    const VkMemoryPropertyFlags hostFlags =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+    VkBuffer inBuf = VK_NULL_HANDLE, outBuf = VK_NULL_HANDLE, uboBuf = VK_NULL_HANDLE;
+    VkDeviceMemory inMem = VK_NULL_HANDLE, outMem = VK_NULL_HANDLE, uboMem = VK_NULL_HANDLE;
+    VkDescriptorSet ds = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+
+    auto cleanup = [&]() {
+        if (cmd != VK_NULL_HANDLE) vkFreeCommandBuffers_(device_, cmdPool_, 1, &cmd);
+        if (ds != VK_NULL_HANDLE) vkFreeDescriptorSets_(device_, descPool_, 1, &ds);
+        auto freeBuf = [&](VkBuffer& b, VkDeviceMemory& m) {
+            if (b != VK_NULL_HANDLE) vkDestroyBuffer_(device_, b, nullptr);
+            if (m != VK_NULL_HANDLE) vkFreeMemory_(device_, m, nullptr);
+            b = VK_NULL_HANDLE; m = VK_NULL_HANDLE;
+        };
+        freeBuf(inBuf, inMem);
+        freeBuf(outBuf, outMem);
+        freeBuf(uboBuf, uboMem);
+    };
+
+    if (!createBuffer(halfBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostFlags, inBuf, inMem) ||
+        !createBuffer(halfBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostFlags, outBuf, outMem) ||
+        !createBuffer(uboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, hostFlags, uboBuf, uboMem)) {
+        LOGE("Failed to allocate RGBA16F Vulkan buffers for %dx%d", width, height);
+        cleanup();
+        return false;
+    }
+
+    {
+        void* mapped = nullptr;
+        if (vkMapMemory_(device_, inMem, 0, halfBytes, 0, &mapped) != VK_SUCCESS) {
+            cleanup();
+            return false;
+        }
+        std::memcpy(mapped, inRgba16f, static_cast<size_t>(halfBytes));
+        vkUnmapMemory_(device_, inMem);
+    }
+
+    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, descPool_, 1, &grainDirDsLayout_};
+    if (vkAllocateDescriptorSets_(device_, &dsai, &ds) != VK_SUCCESS) {
+        cleanup();
+        return false;
+    }
+
+    VkDescriptorBufferInfo biIn{inBuf, 0, halfBytes};
+    VkDescriptorBufferInfo biOut{outBuf, 0, halfBytes};
+    VkDescriptorBufferInfo biUbo{uboBuf, 0, uboBytes};
+    VkWriteDescriptorSet writes[3]{};
+    writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biIn, nullptr};
+    writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &biOut, nullptr};
+    writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds, 2, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &biUbo, nullptr};
+    vkUpdateDescriptorSets_(device_, 3, writes, 0, nullptr);
+
+    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, cmdPool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    if (vkAllocateCommandBuffers_(device_, &cbai, &cmd) != VK_SUCCESS) {
+        cleanup();
+        return false;
+    }
+
+    void* uboMapped = nullptr;
+    if (vkMapMemory_(device_, uboMem, 0, uboBytes, 0, &uboMapped) != VK_SUCCESS) {
+        cleanup();
+        return false;
+    }
+
+    constexpr int TILE = 512;
+    const int tilesX = (width + TILE - 1) / TILE;
+    const int tilesY = (height + TILE - 1) / TILE;
+    const int totalTiles = tilesX * tilesY;
+    int doneTiles = 0;
+
+    VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+
+    for (int ty = 0; ty < tilesY; ++ty) {
+        for (int tx = 0; tx < tilesX; ++tx) {
+            const int originX = tx * TILE;
+            const int originY = ty * TILE;
+            const int tileW = std::min(TILE, width - originX);
+            const int tileH = std::min(TILE, height - originY);
+
+            GrainDirUniforms tileParams = baseParams;
+            tileParams.width = width;
+            tileParams.height = height;
+            tileParams.tileX = originX;
+            tileParams.tileY = originY;
+            std::memcpy(uboMapped, &tileParams, sizeof(tileParams));
+
+            vkResetCommandBuffer_(cmd, 0);
+            vkBeginCommandBuffer_(cmd, &cbbi);
+            vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeline_);
+            vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeLayout_, 0, 1, &ds, 0, nullptr);
+            vkCmdDispatch_(cmd, (tileW + 15) / 16, (tileH + 15) / 16, 1);
+            vkEndCommandBuffer_(cmd);
+
+            if (!submitAndWait(cmd)) {
+                vkUnmapMemory_(device_, uboMem);
+                LOGE("GrainDir tile (%d,%d) failed", tx, ty);
+                cleanup();
+                return false;
+            }
+            ++doneTiles;
+            if (progressCb) {
+                progressCb(static_cast<float>(doneTiles) / static_cast<float>(totalTiles));
+            }
+        }
+    }
+    vkUnmapMemory_(device_, uboMem);
+
+    {
+        void* mapped = nullptr;
+        if (vkMapMemory_(device_, outMem, 0, halfBytes, 0, &mapped) != VK_SUCCESS) {
+            cleanup();
+            return false;
+        }
+        std::memcpy(outRgba16f, mapped, static_cast<size_t>(halfBytes));
+        vkUnmapMemory_(device_, outMem);
+    }
+
+    cleanup();
+    return true;
+}
+
 void VulkanEngine::shutdown() {
     std::lock_guard<std::mutex> lock(mu_);
     if (device_ != VK_NULL_HANDLE) {
+        if (grainDirPipeline_) vkDestroyPipeline_(device_, grainDirPipeline_, nullptr);
+        if (grainDirPipeLayout_) vkDestroyPipelineLayout_(device_, grainDirPipeLayout_, nullptr);
+        if (grainDirDsLayout_) vkDestroyDescriptorSetLayout_(device_, grainDirDsLayout_, nullptr);
         if (emulPipeline_) vkDestroyPipeline_(device_, emulPipeline_, nullptr);
         if (emulPipeLayout_) vkDestroyPipelineLayout_(device_, emulPipeLayout_, nullptr);
         if (emulDsLayout_) vkDestroyDescriptorSetLayout_(device_, emulDsLayout_, nullptr);

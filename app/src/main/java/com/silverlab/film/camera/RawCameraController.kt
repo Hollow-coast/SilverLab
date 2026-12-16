@@ -19,6 +19,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -258,6 +259,27 @@ class RawCameraController(private val context: Context) {
     @Volatile
     var currentSceneCct: Int = 5500
 
+    // v0.39.2: latest converged preview AE state. Still RAW captures reuse these exact
+    // exposure/ISO values so the Darkroom result is not darker than the live view (the HAL's
+    // still-capture AE can pick a different shutter from the preview, especially under 50 Hz
+    // anti-flicker where exposure locks to 10 ms and only ISO moves).
+    @Volatile private var previewExposureNs: Long = 0L
+    @Volatile private var previewIso: Int = 0
+    @Volatile private var previewAeState: Int = -1
+    @Volatile private var previewAeTimestampMs: Long = 0L
+
+    // v0.39.2: median luminance (sRGB 0..1) of the GL live film preview, updated by CameraScreen.
+    // Read at capture time so the Darkroom exposure can be matched to the preview the user saw.
+    @Volatile var previewMedianSrgb: Float = -1f
+    @Volatile var previewMedianTimestampMs: Long = 0L
+
+    // v0.39.2: snapshot taken when the capture request is built. Some HALs flash the OES preview
+    // stream black around a still capture, which made the callback-time preview median read the
+    // black floor (0.078) and pushed the Darkroom -2.5 EV into pure black. The snapshot is only
+    // valid when the live film preview was fresh and not at the black floor.
+    @Volatile var capturedPreviewMedianSrgb: Float = -1f
+    @Volatile var capturedPreviewAgeMs: Long = -1L
+
     // Synchronization for pairing RAW Image + TotalCaptureResult (single & multi-frame Night Halide burst)
     private val captureLock = Any()
     private var pendingRawImage: Image? = null
@@ -493,6 +515,16 @@ class RawCameraController(private val context: Context) {
                     request: CaptureRequest,
                     result: TotalCaptureResult
                 ) {
+                    result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { exp ->
+                        result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { iso ->
+                            if (exp > 0L && iso > 0) {
+                                previewExposureNs = exp
+                                previewIso = iso
+                                previewAeState = result.get(CaptureResult.CONTROL_AE_STATE) ?: -1
+                                previewAeTimestampMs = SystemClock.elapsedRealtime()
+                            }
+                        }
+                    }
                     val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS) ?: return
                     val g = (gains.greenEven + gains.greenOdd) * 0.5f
                     currentSceneCct = ColorScience.sceneCctFromAwbGains(gains.red, g, gains.blue)
@@ -572,6 +604,46 @@ class RawCameraController(private val context: Context) {
         }
     }
 
+    /**
+     * v0.39.2: still RAW capture exposure. In auto mode, lock the capture to the last preview AE
+     * exposure/ISO so the developed RAW matches what the user saw in the viewfinder. Falls back
+     * to normal camera AE if no fresh preview result is available (first frame after open).
+     */
+    private fun applyCaptureExposureSettings(builder: CaptureRequest.Builder) {
+        val snapAge = SystemClock.elapsedRealtime() - previewMedianTimestampMs
+        capturedPreviewMedianSrgb = if (snapAge in 0..2000 && previewMedianSrgb in 0.15f..0.95f) previewMedianSrgb else -1f
+        capturedPreviewAgeMs = if (capturedPreviewMedianSrgb > 0f) snapAge else -1L
+        if (isManualExposure) {
+            applyExposureSettings(builder)
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            return
+        }
+        val ageMs = SystemClock.elapsedRealtime() - previewAeTimestampMs
+        if (previewExposureNs > 0L && previewIso > 0 && ageMs in 0..3000) {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            builder.set(
+                CaptureRequest.SENSOR_EXPOSURE_TIME,
+                previewExposureNs.coerceIn(shutterRangeNs.lower, shutterRangeNs.upper)
+            )
+            builder.set(
+                CaptureRequest.SENSOR_SENSITIVITY,
+                previewIso.coerceIn(isoRange.lower, isoRange.upper)
+            )
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            com.silverlab.film.debug.DebugLogExporter.log(
+                "Capture",
+                "Locked RAW exposure to preview AE: ${previewExposureNs / 1000} us, ISO $previewIso, AE state $previewAeState (age ${ageMs} ms)"
+            )
+        } else {
+            applyExposureSettings(builder)
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            com.silverlab.film.debug.DebugLogExporter.log(
+                "Capture",
+                "No fresh preview AE (age ${ageMs} ms) — using camera AE for still capture"
+            )
+        }
+    }
+
     fun captureRawPhoto(onResult: (Result<RawFrame>) -> Unit) {
         val device = cameraDevice
         val session = captureSession
@@ -591,7 +663,7 @@ class RawCameraController(private val context: Context) {
         try {
             val req = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(rSurface)
-                applyExposureSettings(this)
+                applyCaptureExposureSettings(this)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 // Disable digital noise reduction & sharpening to preserve pure sensor photon response
                 set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
@@ -686,7 +758,7 @@ class RawCameraController(private val context: Context) {
             val requests = List(count) {
                 device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(rSurface)
-                    applyExposureSettings(this)
+                    applyCaptureExposureSettings(this)
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                     set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
                     set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)

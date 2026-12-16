@@ -276,10 +276,16 @@ class SensitometryTest {
         val neg = Sensitometry.renderPixelSrgb(px, stock, scanner, sceneCct = 5500, scannerWb = 0.65f, grainScale = 0.5f, viewAsNegative = true)
         assertTrue(print.all { it.isFinite() && it in 0f..1f })
         assertTrue(neg.all { it.isFinite() && it in 0f..1f })
-        assertTrue("negative and print views must differ", print.zip(neg).any { (a, b) -> kotlin.math.abs(a - b) > 0.05f })
+        // v0.39.2: lowering the scanner shadow-lift veil brought print and inspection views closer
+        // at mid-grey (~0.03 sRGB apart for E-6), but the paths still diverge visibly.
+        assertTrue("negative and print views must differ", print.zip(neg).any { (a, b) -> kotlin.math.abs(a - b) > 0.02f })
         // E-6 clear-base path keeps shadow detail: reversal floor is brighter than negative floor.
         val slideShadow = Sensitometry.stage2ToLinear(floatArrayOf(0f, 0f, 0f), stock, scanner)
         assertTrue(slideShadow[1] >= 0.009f) // ~10^-1.9 after REVERSAL_BASE_LIFT
+        // Shadow inspection and print still differ strongly in the blacks.
+        val printBlack = Sensitometry.renderPixelSrgb(floatArrayOf(0f, 0f, 0f), stock, scanner, sceneCct = 5500, scannerWb = 0.65f)
+        val negBlack = Sensitometry.renderPixelSrgb(floatArrayOf(0f, 0f, 0f), stock, scanner, sceneCct = 5500, scannerWb = 0.65f, viewAsNegative = true)
+        assertTrue("black views must differ", printBlack.zip(negBlack).any { (a, b) -> kotlin.math.abs(a - b) > 0.05f })
     }
 
     @Test

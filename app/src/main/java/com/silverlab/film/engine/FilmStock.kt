@@ -85,8 +85,10 @@ data class DevelopmentSettings(
     val ultraHdrEnabled: Boolean = true,
     // v3.7: Vintage 35mm lens optical simulation (cos^4 vignetting, edge softness, lateral CA)
     val vintageLensEnabled: Boolean = false,
-    // v0.39: Vulkan 1.1 Compute "Ultra Lab" HQ backend (2D FFT PSF halation + 32-64 ray R2 QMC + FP16)
-    val ultraLabVulkan: Boolean = true
+    // v0.39: opt-in Vulkan 1.1 Compute "Ultra Lab" HQ backend (2D FFT PSF halation + 32-64 ray QMC + FP16).
+    // v0.39.2 audit fix: off by default and no longer forced by recipes, so preview, HQ 3D
+    // toggle and export all use the standard GLES path unless the user opts in explicitly.
+    val ultraLabVulkan: Boolean = false
 )
 
 object FilmStocks {

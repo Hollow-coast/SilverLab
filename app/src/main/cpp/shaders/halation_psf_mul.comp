@@ -1,8 +1,19 @@
 #version 450
+#ifdef USE_FP16
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#define F16 float16_t
+#define V3H f16vec3
+#else
+#define F16 float
+#define V3H vec3
+#endif
 
-// Frequency-domain multiplication by the physical film substrate Optical Transfer Function (OTF).
-// Combines narrow emulsion turbidity (Gaussian OTF) + long-tail substrate halation
-// (2D Lorentzian PSF <-> exp(-r / f_c) OTF), spectrally weighted R > G > B.
+// Module A: Multi-Scale Frequency-Domain Physical Film Substrate PSF (OTF).
+// Combines three physical scattering regimes:
+//  1) Narrow emulsion turbidity core (Mie scattering inside AgX gelatin, Gaussian OTF)
+//  2) Medium film-base internal bounce (triacetate / Estar base thickness)
+//  3) Wide exponential-Lorentzian anti-halation / remjet-free long tail (strongest at 630nm Red)
+// FFT frequencies & exponential arguments stay in FP32; spectral transfer weights use FP16 when available.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -11,9 +22,9 @@ layout(std430, set = 0, binding = 0) buffer SpectrumBuf {
 };
 
 layout(push_constant) uniform PsfParams {
-    float halationRadius;   // normalized substrate scatter radius (e.g. 0.015..0.06)
-    float turbidityRadius;  // narrow emulsion scattering radius (e.g. 0.002..0.008)
-    float redWeight;        // spectral halation weight R (strongest on remjet-removed CineStill)
+    float halationRadius;   // normalized substrate scatter radius (e.g. 0.018..0.048)
+    float turbidityRadius;  // narrow emulsion scattering radius (e.g. 0.003..0.006)
+    float redWeight;        // spectral halation weight R (dominant on remjet-removed CineStill 800T)
     float greenWeight;      // spectral halation weight G
     float blueWeight;       // spectral halation weight B
     float aspect;           // width / height to keep spatial PSF circular
@@ -24,33 +35,44 @@ void main() {
     uint y = gl_GlobalInvocationID.y;
     if (x >= 512u || y >= 512u) return;
 
-    // Signed FFT frequency coordinates in [-256, 255]
+    // Signed FFT frequency coordinates in [-256, 255] (FP32 phase precision)
     float fx = (x < 256u) ? float(x) : float(int(x) - 512);
     float fy = (y < 256u) ? float(y) : float(int(y) - 512);
 
-    // Aspect-corrected normalized spatial frequency
     float u = fx / 512.0;
     float v = (fy / 512.0) * pc.aspect;
     float f = sqrt(u * u + v * v);
 
-    // 2D Lorentzian halation OTF: exp(-2*pi * r_hal * f)
-    // Plus narrow emulsion turbidity Gaussian OTF: exp(-2 * (pi * r_turb * f)^2)
-    float twoPiF = 6.2831853 * f;
-    float rHal = max(pc.halationRadius, 0.004);
-    float rTurb = max(pc.turbidityRadius, 0.001);
+    float twoPiF = 6.283185307 * f;
+    // v0.39.2 audit fix: radii are normalized fractions of frame width, while f is in cycles
+    // per sample of the 512x512 FFT grid. Scaling by 512 converts them to FFT-grid pixels;
+    // without it (twoPiF * 0.018 << 1) every OTF was ~1.0, the PSF collapsed to a delta and
+    // the Vulkan HQ path lost halation entirely.
+    float rHal = max(pc.halationRadius, 0.004) * 512.0;
+    float rTurb = max(pc.turbidityRadius, 0.001) * 512.0;
 
-    float otfHalR = exp(-twoPiF * rHal * 1.15);
-    float otfHalG = exp(-twoPiF * rHal * 0.72);
-    float otfHalB = exp(-twoPiF * rHal * 0.40);
-
+    // 1. Narrow emulsion Mie turbidity (Gaussian OTF)
     float otfTurb = exp(-0.5 * (twoPiF * rTurb) * (twoPiF * rTurb));
 
-    float hR = (0.35 * otfTurb + 0.65 * otfHalR) * pc.redWeight;
-    float hG = (0.45 * otfTurb + 0.55 * otfHalG) * pc.greenWeight;
-    float hB = (0.55 * otfTurb + 0.45 * otfHalB) * pc.blueWeight;
+    // 2. Medium base bounce + 3. Long exponential-Lorentzian substrate tail (R > G > B)
+    float otfMedR = exp(-twoPiF * rHal * 0.55);
+    float otfTailR = 1.0 / pow(1.0 + (twoPiF * rHal * 1.45) * (twoPiF * rHal * 1.45), 0.75);
+
+    float otfMedG = exp(-twoPiF * rHal * 0.36);
+    float otfTailG = 1.0 / pow(1.0 + (twoPiF * rHal * 0.90) * (twoPiF * rHal * 0.90), 0.85);
+
+    float otfMedB = exp(-twoPiF * rHal * 0.20);
+    float otfTailB = 1.0 / (1.0 + (twoPiF * rHal * 0.48) * (twoPiF * rHal * 0.48));
+
+    V3H weights = V3H(F16(pc.redWeight), F16(pc.greenWeight), F16(pc.blueWeight));
+    V3H oTurb = V3H(F16(otfTurb));
+    V3H oMed = V3H(F16(otfMedR), F16(otfMedG), F16(otfMedB));
+    V3H oTail = V3H(F16(otfTailR), F16(otfTailG), F16(otfTailB));
+
+    V3H h = (F16(0.28) * oTurb + F16(0.42) * oMed + F16(0.30) * oTail) * weights;
 
     uint base = (y * 512u + x) * 3u;
-    spec[base + 0u] *= hR;
-    spec[base + 1u] *= hG;
-    spec[base + 2u] *= hB;
+    spec[base + 0u] *= float(h.r);
+    spec[base + 1u] *= float(h.g);
+    spec[base + 2u] *= float(h.b);
 }

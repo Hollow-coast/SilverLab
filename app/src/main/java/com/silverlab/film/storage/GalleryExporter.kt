@@ -20,7 +20,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 object GalleryExporter {
-    private const val SOFTWARE_TAG = "SilverLab 0.39"
+    private const val SOFTWARE_TAG = "SilverLab 0.39.2"
 
     /**
      * Writes a JPEG (or ISO 21496-1 Ultra HDR Gain Map JPEG on Android 14+ when [ultraHdr] is true)

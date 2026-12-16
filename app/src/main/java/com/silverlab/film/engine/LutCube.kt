@@ -231,9 +231,23 @@ object PaperLutRepository {
         return PaperLutPair(stock.id, c1, c2)
     }
 
-    /** UI label: explicit LUT stage or analytic fallback. */
+    /**
+     * v0.39.2 audit (report section 14): the bundled C1/C2 cubes decode correctly, but
+     * SilverLab has no printer-balance / exposure calibration for the source print pipeline.
+     * Feeding developed densities directly into C1->C2 produces a cyan/warm cast and compressed
+     * tone (neutral input maps to cyan shadows and pale highlights). Runtime rendering therefore
+     * uses the calibrated analytic paper stage until the LUT stage is calibrated against a
+     * reference print; [pairFor] remains available for asset integrity tests and offline work.
+     */
+    const val RUNTIME_PAPER_LUT_CALIBRATED = false
+
+    /** Pair used by the renderer: null while the sampled paper stage is uncalibrated. */
+    fun renderPairFor(stock: FilmStock, scanner: ScannerProfile): PaperLutPair? =
+        if (RUNTIME_PAPER_LUT_CALIBRATED) pairFor(stock, scanner) else null
+
+    /** UI label reflecting the stage that actually renders. */
     fun stageLabel(stock: FilmStock, scanner: ScannerProfile): String =
-        if (pairFor(stock, scanner) != null) "OUTPUT: LUT" else "OUTPUT: ANALYTIC"
+        if (renderPairFor(stock, scanner) != null) "OUTPUT: LUT" else "OUTPUT: ANALYTIC"
 
     internal fun resetForTests() {
         rawBytes.clear()

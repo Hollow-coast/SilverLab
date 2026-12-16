@@ -35,6 +35,28 @@ struct alignas(16) UltraLabUniforms {
     float scannerShadowRGB[4]; // xyz = shadow tint; w = saturation
 };
 
+struct alignas(16) GrainDirUniforms {
+    int32_t width;
+    int32_t height;
+    int32_t tileX;
+    int32_t tileY;
+
+    int32_t rayCount;
+    int32_t isMonochrome;
+    int32_t isoRating;
+    int32_t pad0;
+
+    float exposureGain;
+    float pushPullStops;
+    float grainStrength;
+    float cellsAcross;
+
+    float dirStrength;
+    float crystalClumping;
+    float gammaAvg;
+    float dRangeAvg;
+};
+
 struct HalationPsfConfig {
     float halationRadius;
     float turbidityRadius;
@@ -77,6 +99,16 @@ public:
         const HalationPsfConfig& psfCfg
     );
 
+    // Modules B & C: Tiled 32-64 ray Sobol/R2 3D AgX crystal + shared-memory DIR Eberhard field in RGBA16F.
+    bool runUltraGrainDirField(
+        const void* inRgba16f,
+        int width,
+        int height,
+        const GrainDirUniforms& baseParams,
+        void* outRgba16f,
+        const std::function<void(float)>& progressCb
+    );
+
     void shutdown();
 
 private:
@@ -117,6 +149,10 @@ private:
     VkDescriptorSetLayout emulDsLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout emulPipeLayout_ = VK_NULL_HANDLE;
     VkPipeline emulPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout grainDirDsLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout grainDirPipeLayout_ = VK_NULL_HANDLE;
+    VkPipeline grainDirPipeline_ = VK_NULL_HANDLE;
 
     // Dynamically loaded Vulkan entry points
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr_ = nullptr;

@@ -47,7 +47,10 @@ class GlViewfinderView(
     context: Context,
     private val onSurfaceReady: (SurfaceTexture) -> Unit,
     private val onHistogramUpdate: (FloatArray) -> Unit,
-    private val onShaderError: (String?) -> Unit = {}
+    private val onShaderError: (String?) -> Unit = {},
+    /** v0.39.2: median output luminance (sRGB 0..1) of the film live preview, used to match the
+     * Darkroom render of the captured RAW to what the user saw before pressing the shutter. */
+    private val onPreviewLumaUpdate: (Float) -> Unit = {}
 ) : GLSurfaceView(context), GLSurfaceView.Renderer {
 
     @Volatile var liveFilmEnabled: Boolean = true
@@ -161,7 +164,7 @@ class GlViewfinderView(
         drawViewfinderPass(ds, vpWidth, vpHeight, allowPeaking = focusPeakingEnabled)
 
         frameCounter++
-        if (histogramEnabled && frameCounter % 8 == 0) {
+        if (frameCounter % 6 == 0) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, histFbo)
             GLES30.glViewport(0, 0, 64, 64)
             drawViewfinderPass(ds, 64, 64, allowPeaking = false)
@@ -180,9 +183,20 @@ class GlViewfinderView(
                 val bin = (lum * 31) / 255
                 bins[bin] += 1f
             }
+            val total = bins.sum().coerceAtLeast(1f)
+            var acc = 0f
+            var medianBin = 0
+            for (i in bins.indices) {
+                acc += bins[i]
+                if (acc >= total * 0.5f) { medianBin = i; break }
+            }
+            val medianSrgb = (medianBin + 0.5f) / bins.size
             val maxVal = (bins.maxOrNull() ?: 1f).coerceAtLeast(1f)
             for (b in bins.indices) bins[b] /= maxVal
-            post { onHistogramUpdate(bins) }
+            post {
+                onHistogramUpdate(bins)
+                onPreviewLumaUpdate(medianSrgb)
+            }
         }
     }
 
@@ -364,16 +378,11 @@ class GlViewfinderView(
         GLES30.glUniform1f(loc("uPushScale"), pushScale)
         if (hasSampled && profile != null) {
             val wv = profile.whiteNormalizedDensity()
-            GLES30.glUniform3f(
-                loc("uDWhite"),
-                (wv[0] * pushScale).coerceIn(0f, 1f),
-                (wv[1] * pushScale).coerceIn(0f, 1f),
-                (wv[2] * pushScale).coerceIn(0f, 1f)
-            )
+            GLES30.glUniform3f(loc("uDWhiteRaw"), wv[0], wv[1], wv[2])
         } else {
-            GLES30.glUniform3f(loc("uDWhite"), 0f, 0f, 0f)
+            GLES30.glUniform3f(loc("uDWhiteRaw"), 0f, 0f, 0f)
         }
-        val pair = if (ds.viewAsNegative) null else PaperLutRepository.pairFor(s, sc)
+        val pair = if (ds.viewAsNegative) null else PaperLutRepository.renderPairFor(s, sc)
         val hasPaperLut = ensurePaperLut(pair)
         GLES30.glUniform1i(loc("uHasPaperLut"), if (hasPaperLut) 1 else 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
@@ -519,7 +528,7 @@ class GlViewfinderView(
             uniform vec3 uHalationTint;
 
             uniform int uHasSampledProfile;
-            uniform vec3 uDWhite;
+            uniform vec3 uDWhiteRaw;
             uniform float uPushScale;
             uniform int uHasPaperLut;
             uniform vec3 uC1InLo;
@@ -548,7 +557,7 @@ class GlViewfinderView(
 
             const float SHOULDER_KNEE = ${Sensitometry.SHOULDER_KNEE};
 
-            float sampledCurveDensity(float H, int row) {
+            float sampledCurveRaw(float H, int row) {
                 float x = (log2(max(H, 1e-9)) + 2.473931188332412) / 3.321928094887362;
                 float u = clamp((x + 4.0) * 0.125, 0.0, 1.0) * 511.0;
                 int i0 = int(floor(u));
@@ -556,7 +565,16 @@ class GlViewfinderView(
                 float f = u - float(i0);
                 float a = texelFetch(uCurveLut, ivec2(i0, row), 0).r;
                 float b = texelFetch(uCurveLut, ivec2(i1, row), 0).r;
-                return clamp(mix(a, b, f) * uPushScale, 0.0, 1.0);
+                return mix(a, b, f);
+            }
+
+            float sampledCurveDensity(float H, int row) {
+                return clamp(sampledCurveRaw(H, row) * uPushScale, 0.0, 1.0);
+            }
+
+            float sampledAnchoredDensity(float H, int row) {
+                float dw = (row == 0) ? uDWhiteRaw.r : ((row == 1) ? uDWhiteRaw.g : uDWhiteRaw.b);
+                return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
             }
 
             vec3 lookupPaperLut(vec3 aboveBase) {
@@ -624,6 +642,25 @@ class GlViewfinderView(
                 vec3 compressed = vec3(SHOULDER_KNEE) + (1.0 - SHOULDER_KNEE) * (1.0 - exp(-over / (1.0 - SHOULDER_KNEE) * k));
                 p = mix(p, compressed, step(vec3(SHOULDER_KNEE), p));
                 return p + lift * (vec3(1.0) - p) * (vec3(1.0) - p);
+            }
+
+            vec3 spectralEmulsionExposure(vec3 linRgb) {
+                const float br[10] = float[10](0.01, 0.02, 0.03, 0.05, 0.09, 0.19, 0.48, 0.82, 0.94, 0.98);
+                const float bg[10] = float[10](0.04, 0.09, 0.22, 0.56, 0.80, 0.74, 0.48, 0.16, 0.05, 0.01);
+                const float bb[10] = float[10](0.95, 0.89, 0.75, 0.39, 0.11, 0.07, 0.04, 0.02, 0.01, 0.01);
+
+                const float sB[10] = float[10](0.26, 0.34, 0.24, 0.11, 0.04, 0.01, 0.00, 0.00, 0.00, 0.00);
+                const float sG[10] = float[10](0.01, 0.03, 0.09, 0.18, 0.28, 0.24, 0.12, 0.04, 0.01, 0.00);
+                const float sR[10] = float[10](0.00, 0.00, 0.01, 0.02, 0.05, 0.12, 0.26, 0.28, 0.17, 0.09);
+
+                vec3 acc = vec3(0.0);
+                for (int i = 0; i < 10; i++) {
+                    float spd = linRgb.r * br[i] + linRgb.g * bg[i] + linRgb.b * bb[i];
+                    acc.r += spd * sR[i];
+                    acc.g += spd * sG[i];
+                    acc.b += spd * sB[i];
+                }
+                return max(acc, vec3(0.0));
             }
 
             float hash12(vec2 p) {
@@ -727,6 +764,7 @@ class GlViewfinderView(
                     vec3 effDMin = uDMin + vec3(${Sensitometry.PUSH_DMIN_PER_STOP} * max(uChemicalPush, 0.0));
                     vec3 effDMax = uDMax + vec3(${Sensitometry.PUSH_DMAX_PER_STOP} * uChemicalPush);
                     float geScalar = ${Sensitometry.GAMMA_SCALE} * max(uPaperGamma * uPrintContrast, ${Sensitometry.PAPER_GAMMA_MIN});
+                    if (uHasSampledProfile == 1 && uIsReversal == 0) geScalar *= uPushScale;
                     float crush = clamp(uBlackCrush, 0.0, 0.6);
                     float roll = clamp(uScannerShoulder, 0.0, 1.0);
                     float lift = clamp(uShadowLift, 0.0, 0.25);
@@ -742,12 +780,17 @@ class GlViewfinderView(
                         vec3 specW = vec3(uSpectralMat[0][0], uSpectralMat[1][0], uSpectralMat[2][0]);
                         float H = max(dot(lin, specW), 0.0);
                         monoD = (uHasSampledProfile == 1)
-                            ? sampledCurveDensity(H, 0)
+                            ? ((uIsReversal == 1) ? sampledCurveDensity(H, 0) : sampledAnchoredDensity(H, 0))
                             : hdNormalizedDensity(vec3(H), effGamma).r;
                     } else {
-                        vec3 H = max(uSpectralMat * lin, vec3(0.0));
+                        // v0.39.2: same 10-band spectral blend constant as the Darkroom/export shader
+                        // so preview and final colour agree (and saturated hues are not over-washed).
+                        vec3 specLin = mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
+                        vec3 H = max(uSpectralMat * specLin, vec3(0.0));
                         if (uHasSampledProfile == 1) {
-                            colorD = vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2));
+                            colorD = (uIsReversal == 1)
+                                ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
+                                : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
                         } else {
                             colorD = hdNormalizedDensity(H, effGamma);
                         }
@@ -777,7 +820,7 @@ class GlViewfinderView(
                     } else if (uIsMono == 1) {
                         float dMono = clamp(monoD, 0.0, 1.0);
                         float dWhite = (uHasSampledProfile == 1)
-                            ? clamp(uDWhite.r, 0.0, 1.0)
+                            ? ((uIsReversal == 1) ? 0.0 : 1.0)
                             : hdNormalizedDensity(vec3(1.0), effGamma).r;
                         float p = densityToPrint(dMono, dWhite, effDMin.r, effDMax.r, geScalar, crush, roll, lift, uIsReversal);
 
@@ -787,7 +830,7 @@ class GlViewfinderView(
                         outCol = linearToSrgb(paperRgb);
                     } else {
                         vec3 dWhite = (uHasSampledProfile == 1)
-                            ? clamp(uDWhite, vec3(0.0), vec3(1.0))
+                            ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
                             : hdNormalizedDensity(vec3(1.0), effGamma);
                         vec3 p = densityToPrint(clamp(colorD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
                         p = max(uScannerMat * p, vec3(0.0));

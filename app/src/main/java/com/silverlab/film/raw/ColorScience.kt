@@ -27,6 +27,13 @@ object ColorScience {
         0.0719453f, -0.2289914f, 1.4052427f
     )
 
+    // Linear sRGB (D65) -> Bradford-adapted CIE XYZ (D50), exact inverse of XYZ_D50_TO_LINEAR_SRGB
+    val LINEAR_SRGB_TO_XYZ_D50 = floatArrayOf(
+        0.4360747f, 0.3850649f, 0.1430804f,
+        0.2225045f, 0.7168786f, 0.0606169f,
+        0.0139322f, 0.0971045f, 0.7141733f
+    )
+
     // CIE XYZ (D65 white) -> Linear sRGB (IEC 61966-2-1). Used for radiometric quantities
     // (Planckian scene/film illuminant RGB, AWB gain inversion) that are already D65-referenced.
     private val XYZ_D65_TO_LINEAR_SRGB = floatArrayOf(
@@ -84,7 +91,17 @@ object ColorScience {
                 0f, asShotNeutral[1], 0f,
                 0f, 0f, asShotNeutral[2]
             )
+            // Adobe DNG 1.4 Section 6.2.2: adapt from the actual scene white point
+            // XYZ_scene = inv(ColorMatrix) * asShotNeutral to D50 so white-balanced neutrals
+            // always map cleanly to neutral linear sRGB under any illuminant.
+            val sceneXyz = multiplyMatVec(camToXyz, asShotNeutral)
             camToXyz = multiply3x3(camToXyz, diag)
+            if (sceneXyz[1] > 1e-4f && sceneXyz.all { it.isFinite() && it > 0f }) {
+                val sceneWhite = floatArrayOf(sceneXyz[0] / sceneXyz[1], 1f, sceneXyz[2] / sceneXyz[1])
+                val adapted = adaptXyzWhiteToD50(camToXyz, sceneWhite)
+                val out = multiply3x3(XYZ_D50_TO_LINEAR_SRGB, adapted)
+                if (out.none { it.isNaN() || it.isInfinite() }) return out
+            }
         }
         return cameraToLinearSrgbFromCamToXyz(camToXyz, illuminant)
     }
@@ -118,6 +135,10 @@ object ColorScience {
      */
     internal fun adaptXyzToD50(xyzToXyz: FloatArray, illuminant: Int): FloatArray {
         val white = illuminantWhite(illuminant) ?: return xyzToXyz.copyOf()
+        return adaptXyzWhiteToD50(xyzToXyz, white)
+    }
+
+    private fun adaptXyzWhiteToD50(xyzToXyz: FloatArray, white: FloatArray): FloatArray {
         if (abs(white[0] - D50_WHITE[0]) < 1e-4f && abs(white[2] - D50_WHITE[2]) < 1e-4f) {
             return xyzToXyz.copyOf()
         }

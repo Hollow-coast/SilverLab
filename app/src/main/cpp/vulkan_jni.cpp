@@ -169,6 +169,76 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunFftHalation(
     return silverlab::VulkanEngine::instance().runFftHalation(ptr, aspect, cfg) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraGrainDirField(
+    JNIEnv* env,
+    jobject,
+    jobject inHalfDirectBuf,
+    jobject outHalfDirectBuf,
+    jint width,
+    jint height,
+    jintArray intParams,     // [rayCount, isMonochrome, isoRating]
+    jfloatArray floatParams, // [expGain, pushPull, grainStr, cellsAcross, dirStr, clumping, gammaAvg, dRangeAvg]
+    jobject progressCallback
+) {
+    if (!inHalfDirectBuf || !outHalfDirectBuf || !intParams || !floatParams) return JNI_FALSE;
+    const void* inPtr = env->GetDirectBufferAddress(inHalfDirectBuf);
+    void* outPtr = env->GetDirectBufferAddress(outHalfDirectBuf);
+    const jlong inCap = env->GetDirectBufferCapacity(inHalfDirectBuf);
+    const jlong outCap = env->GetDirectBufferCapacity(outHalfDirectBuf);
+    const jlong need = static_cast<jlong>(width) * static_cast<jlong>(height) * 8LL;
+    if (!inPtr || !outPtr || inCap < need || outCap < need) return JNI_FALSE;
+    if (env->GetArrayLength(intParams) < 3 || env->GetArrayLength(floatParams) < 8) return JNI_FALSE;
+
+    jint ip[3];
+    jfloat fp[8];
+    env->GetIntArrayRegion(intParams, 0, 3, ip);
+    env->GetFloatArrayRegion(floatParams, 0, 8, fp);
+
+    silverlab::GrainDirUniforms u{};
+    u.width = width;
+    u.height = height;
+    u.tileX = 0;
+    u.tileY = 0;
+    u.rayCount = ip[0];
+    u.isMonochrome = ip[1];
+    u.isoRating = ip[2];
+    u.pad0 = 0;
+
+    u.exposureGain = fp[0];
+    u.pushPullStops = fp[1];
+    u.grainStrength = fp[2];
+    u.cellsAcross = fp[3];
+    u.dirStrength = fp[4];
+    u.crystalClumping = fp[5];
+    u.gammaAvg = fp[6];
+    u.dRangeAvg = fp[7];
+
+    jmethodID onProgMethod = nullptr;
+    if (progressCallback) {
+        jclass cls = env->GetObjectClass(progressCallback);
+        if (cls) {
+            onProgMethod = env->GetMethodID(cls, "onProgress", "(F)V");
+            env->DeleteLocalRef(cls);
+        }
+    }
+
+    const bool ok = silverlab::VulkanEngine::instance().runUltraGrainDirField(
+        inPtr,
+        width,
+        height,
+        u,
+        outPtr,
+        [&](float frac) {
+            if (progressCallback && onProgMethod) {
+                env->CallVoidMethod(progressCallback, onProgMethod, static_cast<jfloat>(frac));
+                if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+        }
+    );
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_silverlab_film_engine_VulkanComputeBridge_nativeShutdown(JNIEnv*, jobject) {
     silverlab::VulkanEngine::instance().shutdown();
