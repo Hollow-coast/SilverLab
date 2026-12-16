@@ -14,7 +14,7 @@
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
-  <a href="https://github.com/Hollow-coast/SilverLab/releases/latest">
+  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.2">
     <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20SILVERLAB%20(APK%20%2F%20IPA)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Download SilverLab APK / IPA" />
   </a>
 </p>
