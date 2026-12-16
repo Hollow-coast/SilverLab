@@ -186,6 +186,23 @@ void main() {
     // Base H&D optical density (FP32)
     vec3 baseD = hdCurve(logE, effDmin, effDmax, effGamma, u.dminRGB.w);
 
+    // v0.41: exposure-domain interlayer interimage (DIR) inhibition, mirroring
+    // Sensitometry.interlayerInhibition(): inhibitor source = developed density (1 - density
+    // for reversal), adjacent layers strongly coupled, centred so neutral greys stay neutral.
+    vec3 preNorm = clamp((baseD - effDmin) / max(effDmax - effDmin, 0.1), vec3(0.0), vec3(1.0));
+    vec3 dirSrc = (u.isSlide != 0) ? (vec3(1.0) - preNorm) : preNorm;
+    float dirK = u.dirStrength * 6.0;
+    vec3 dirInh = dirK * vec3(
+        0.69 * dirSrc.g + 0.31 * dirSrc.b,
+        0.69 * dirSrc.r + 0.31 * dirSrc.b,
+        0.31 * dirSrc.r + 0.69 * dirSrc.g
+    );
+    dirInh -= vec3((dirInh.r + dirInh.g + dirInh.b) * 0.333333);
+    float dirSign = (u.isSlide != 0) ? 1.0 : -1.0;
+    // Multiplicative exposure change exp(±inh) is additive in log10 exposure: ±inh * log10(e).
+    logE += dirSign * dirInh * 0.4342944819;
+    baseD = hdCurve(logE, effDmin, effDmax, effGamma, u.dminRGB.w);
+
     // 32-64 Ray Quasi-Monte-Carlo 3D Silver-Halide Crystal Simulation (R2 low-discrepancy sequence)
     int rays = clamp(u.rayCount, 16, 64);
     float ign = interleavedGradientNoise(vec2(gid));
@@ -255,6 +272,15 @@ void main() {
     } else {
         // Print / Lab Scanner optical S-curve directly in display sRGB space (no double-gamma!)
         vec3 normPrint = clamp((finalD - effDmin) / max(effDmax - effDmin, 0.1), vec3(0.0), vec3(1.0));
+        // v0.41: density-domain dye unmix (Beer-Lambert), mirrors Sensitometry.dyeUnmixDensity()
+        const mat3 DYE_UNMIX = mat3(
+            1.19866, -0.11224, -0.00290,
+            -0.19760, 1.23953, -0.10866,
+            -0.00106, -0.12729, 1.11155
+        );
+        if (u.isMonochrome == 0) {
+            normPrint = clamp(mix(normPrint, DYE_UNMIX * normPrint, 0.60), vec3(0.0), vec3(1.0));
+        }
         vec3 t = clamp((normPrint - 0.035) / 0.93, vec3(0.0), vec3(1.0));
         float c = clamp(u.scannerGainRGB.w * 1.12, 0.75, 2.0);
         vec3 tPow = pow(max(t, vec3(1e-5)), vec3(c));

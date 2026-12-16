@@ -674,6 +674,39 @@ class GlViewfinderView(
                 return max(acc, vec3(0.0));
             }
 
+            // v0.41: mirrors Sensitometry.interlayerInhibition / inhibitedExposure / dyeUnmixDensity.
+            vec3 viewfinderLayerDensity(vec3 H, vec3 effGamma) {
+                if (uHasSampledProfile == 1) {
+                    return (uIsReversal == 1)
+                        ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
+                        : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
+                }
+                return hdNormalizedDensity(H, effGamma);
+            }
+
+            vec3 interlayerInhibitedExposure(vec3 H, vec3 normD, float dirStrength) {
+                vec3 src = (uIsReversal == 1) ? (vec3(1.0) - normD) : normD;
+                float k = dirStrength * ${Sensitometry.DIR_INHIBITION_GAIN};
+                vec3 inh = k * vec3(
+                    dot(vec3(${Sensitometry.DIR_COUPLING[0]}, ${Sensitometry.DIR_COUPLING[1]}, ${Sensitometry.DIR_COUPLING[2]}), src),
+                    dot(vec3(${Sensitometry.DIR_COUPLING[3]}, ${Sensitometry.DIR_COUPLING[4]}, ${Sensitometry.DIR_COUPLING[5]}), src),
+                    dot(vec3(${Sensitometry.DIR_COUPLING[6]}, ${Sensitometry.DIR_COUPLING[7]}, ${Sensitometry.DIR_COUPLING[8]}), src)
+                );
+                inh -= vec3((inh.r + inh.g + inh.b) * 0.333333);
+                float dirSign = (uIsReversal == 1) ? 1.0 : -1.0;
+                return H * exp(dirSign * inh);
+            }
+
+            vec3 dyeUnmixDensity(vec3 d) {
+                const mat3 DYE_UNMIX = mat3(
+                    ${Sensitometry.C41_COUPLER_UNMIX[0]}, ${Sensitometry.C41_COUPLER_UNMIX[3]}, ${Sensitometry.C41_COUPLER_UNMIX[6]},
+                    ${Sensitometry.C41_COUPLER_UNMIX[1]}, ${Sensitometry.C41_COUPLER_UNMIX[4]}, ${Sensitometry.C41_COUPLER_UNMIX[7]},
+                    ${Sensitometry.C41_COUPLER_UNMIX[2]}, ${Sensitometry.C41_COUPLER_UNMIX[5]}, ${Sensitometry.C41_COUPLER_UNMIX[8]}
+                );
+                vec3 u = DYE_UNMIX * d;
+                return clamp(mix(d, u, ${Sensitometry.DYE_UNMIX_STRENGTH}), vec3(0.0), vec3(1.0));
+            }
+
             float hash12(vec2 p) {
                 vec3 p3 = fract(vec3(p.xyx) * 0.1031);
                 p3 += dot(p3, p3.yzx + 33.33);
@@ -807,17 +840,8 @@ class GlViewfinderView(
                         // so preview and final colour agree (and saturated hues are not over-washed).
                         vec3 specLin = mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
                         vec3 H = max(uSpectralMat * specLin, vec3(0.0));
-                        if (uHasSampledProfile == 1) {
-                            colorD = (uIsReversal == 1)
-                                ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
-                                : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
-                        } else {
-                            colorD = hdNormalizedDensity(H, effGamma);
-                        }
-                        float meanD = (colorD.r + colorD.g + colorD.b) * 0.333333;
-                        float peakD = max(colorD.r, max(colorD.g, colorD.b));
-                        float dirFade = 1.0 - smoothstep(${Sensitometry.DIR_FADE_LOW}, ${Sensitometry.DIR_FADE_HIGH}, peakD);
-                        colorD = clamp(colorD + (colorD - vec3(meanD)) * uDirStrength * dirFade, 0.0, 1.0);
+                        colorD = viewfinderLayerDensity(H, effGamma);
+                        colorD = viewfinderLayerDensity(interlayerInhibitedExposure(H, colorD, uDirStrength), effGamma);
                     }
 
                     if (uViewAsNegative == 1) {
@@ -851,14 +875,8 @@ class GlViewfinderView(
                         vec3 dWhite = (uHasSampledProfile == 1)
                             ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
                             : hdNormalizedDensity(vec3(1.0), effGamma);
-                        vec3 p = densityToPrint(clamp(colorD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
-                        const mat3 C41_UNMIX = mat3(
-                            1.19866, -0.11224, -0.00290,
-                            -0.19760, 1.23953, -0.10866,
-                            -0.00106, -0.12729, 1.11155
-                        );
-                        float unmixFade = 1.0 - smoothstep(0.82, 1.0, max(p.r, max(p.g, p.b)));
-                        p = mix(p, max(C41_UNMIX * p, vec3(0.0)), unmixFade);
+                        vec3 dUnmixed = dyeUnmixDensity(clamp(colorD, vec3(0.0), vec3(1.0)));
+                        vec3 p = densityToPrint(dUnmixed, dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
                         p = max(uScannerMat * p, vec3(0.0));
 
                         float luma = dot(p, vec3(0.2126, 0.7152, 0.0722));

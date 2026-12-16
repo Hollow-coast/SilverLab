@@ -51,8 +51,6 @@ object Sensitometry {
     const val MONO_DEVELOPED_D_SCALE = 0.52f
     const val NEGATIVE_DEVELOPED_D_SCALE = 0.44f
     const val REVERSAL_DEVELOPED_D_SCALE = 0.46f
-    const val DIR_FADE_LOW = 0.75f
-    const val DIR_FADE_HIGH = 0.95f
     const val HALATION_WEIGHT_SOFTNESS = 0.45f
     const val HALATION_GAIN = 0.90f
     /**
@@ -60,6 +58,10 @@ object Sensitometry {
      * coupler unmixing (`C41_COUPLER_UNMIX`) in print space. Pre-H&D 50% spectral overlap gives
      * authentic LED/neon highlight roll-off while post-H&D coupler unmixing (row-sum = 1.000)
      * restores 96% midtone color separation (vivid reds/greens/blues, zero grey shift).
+     *
+     * v0.41: the coupler unmix moved into the optical-density domain (Beer-Lambert additivity)
+     * and the DIR-coupler interlayer inhibition moved into the exposure domain — see
+     * [interlayerInhibition], [inhibitedExposure], [dyeUnmixDensity].
      */
     const val SPECTRAL_MIX = 0.50f
     val C41_COUPLER_UNMIX = floatArrayOf(
@@ -67,6 +69,24 @@ object Sensitometry {
         -0.11224f, 1.23953f, -0.12729f,
         -0.00290f, -0.10866f, 1.11155f
     )
+
+    // ---- v0.41: full spectral dye unmix + interlayer interimage (DIR) model ----
+    /**
+     * Physical interlayer interimage coupling matrix K (row-major, row = inhibited layer,
+     * column = inhibitor source layer; layers ordered R=0, G=1, B=2). DIR couplers released while
+     * a layer develops diffuse into neighbouring layers: adjacent layers (R–G, G–B) inhibit each
+     * other strongly, the far pair (R–B) weakly. Every row sums to 1.0, so a neutral grey (equal
+     * layer densities) is inhibited equally in all layers and stays neutral.
+     */
+    val DIR_COUPLING = floatArrayOf(
+        0f, 0.69f, 0.31f,
+        0.69f, 0f, 0.31f,
+        0.31f, 0.69f, 0f
+    )
+    /** Calibrated so midtone colour separation matches the v0.40.1 look (see UnmixTune calibration). */
+    const val DIR_INHIBITION_GAIN = 6.0f
+    /** Density-domain dye unmix blend: 0 = off, 1 = full [C41_COUPLER_UNMIX] matrix. */
+    const val DYE_UNMIX_STRENGTH = 0.60f
     const val LUMA_R = 0.2126f
     const val LUMA_G = 0.7152f
     const val LUMA_B = 0.0722f
@@ -220,6 +240,56 @@ object Sensitometry {
         )
     }
 
+    // ---- v0.41: interlayer interimage (DIR) + spectral dye unmix ----
+
+    /**
+     * Exposure-domain interlayer interimage (DIR) inhibition.
+     * [normD] is the first-pass developed density of each layer. Inhibitor release is proportional
+     * to the developed dye amount: [normD] for negative stocks and (1 - [normD]) for reversal
+     * stocks, where a high normalized density means clear (undeveloped) film. The inhibition
+     * vector is centred on its mean so the common-mode density shift cancels — a neutral grey
+     * (equal layer densities) is an exact fixed point and midtone brightness is preserved.
+     * Negative stocks attenuate the exposure of inhibited layers (H * exp(-inhib)); reversal
+     * stocks raise it (H * exp(+inhib)) because inhibition suppresses dye formation.
+     */
+    fun interlayerInhibition(normD: FloatArray, dirStrength: Float, reversal: Boolean = false): FloatArray {
+        val s0 = if (reversal) 1f - normD[0] else normD[0]
+        val s1 = if (reversal) 1f - normD[1] else normD[1]
+        val s2 = if (reversal) 1f - normD[2] else normD[2]
+        val k = dirStrength * DIR_INHIBITION_GAIN
+        val i0 = k * (DIR_COUPLING[1] * s1 + DIR_COUPLING[2] * s2)
+        val i1 = k * (DIR_COUPLING[3] * s0 + DIR_COUPLING[5] * s2)
+        val i2 = k * (DIR_COUPLING[6] * s0 + DIR_COUPLING[7] * s1)
+        val mean = (i0 + i1 + i2) * 0.333333f
+        return floatArrayOf(i0 - mean, i1 - mean, i2 - mean)
+    }
+
+    /** Applies [interlayerInhibition] to layer exposures H (linear exposure units). */
+    fun inhibitedExposure(H: FloatArray, inhibition: FloatArray, reversal: Boolean): FloatArray {
+        val sign = if (reversal) 1f else -1f
+        return floatArrayOf(
+            H[0] * exp(sign * inhibition[0]),
+            H[1] * exp(sign * inhibition[1]),
+            H[2] * exp(sign * inhibition[2])
+        )
+    }
+
+    /**
+     * Spectral dye unmix in optical-density domain (Beer-Lambert: densities of overlapping dyes
+     * add linearly). Maps apparent channel densities to dye-layer densities; every row of
+     * [C41_COUPLER_UNMIX] sums to 1.0, so neutral grey is an exact fixed point. The matrix is
+     * applied before the scanner/paper tone curve (no print-light fade needed: saturated
+     * highlights converge to paper white naturally through [densityToPrint]).
+     */
+    fun dyeUnmixDensity(d: FloatArray): FloatArray {
+        val u = mat3MulVec(C41_COUPLER_UNMIX, d)
+        return floatArrayOf(
+            (d[0] + (u[0] - d[0]) * DYE_UNMIX_STRENGTH).coerceIn(0f, 1f),
+            (d[1] + (u[1] - d[1]) * DYE_UNMIX_STRENGTH).coerceIn(0f, 1f),
+            (d[2] + (u[2] - d[2]) * DYE_UNMIX_STRENGTH).coerceIn(0f, 1f)
+        )
+    }
+
     /**
      * Film exposure -> developed normalized density (R, G, B), mirroring the shader from scene
      * linear sRGB through film balance, spectral matrix, H&D curve, DIR coupler and grain amplitude.
@@ -293,23 +363,27 @@ object Sensitometry {
 
         val rawH = mat3MulVec(stock.spectralMatrix, applySpectralMix(lin))
         val H = floatArrayOf(maxOf(rawH[0], 0f), maxOf(rawH[1], 0f), maxOf(rawH[2], 0f))
-        val normD = FloatArray(3) { c ->
+        fun curveDensity(exposure: FloatArray): FloatArray = FloatArray(3) { c ->
             if (profile != null) {
                 if (stock.isReversal) {
-                    (profile.normalizedDensity(c, H[c]) * samplePushScale).coerceIn(0f, 1f)
+                    (profile.normalizedDensity(c, exposure[c]) * samplePushScale).coerceIn(0f, 1f)
                 } else {
-                    sampledAnchored(profile, c, H[c])
+                    sampledAnchored(profile, c, exposure[c])
                 }
             } else {
-                hdNormalizedDensity(H[c], effGamma[c], stock.toeSoftness, stock.shoulderSoftness)
+                hdNormalizedDensity(exposure[c], effGamma[c], stock.toeSoftness, stock.shoulderSoftness)
             }
         }
-        // DIR-coupler interlayer inhibition (fades near Dmax so cores stay neutral)
-        val meanD = (normD[0] + normD[1] + normD[2]) * 0.333333f
-        val peakD = maxOf(normD[0], maxOf(normD[1], normD[2]))
-        val dirFade = 1f - smoothstep(DIR_FADE_LOW, DIR_FADE_HIGH, peakD)
+        val firstPass = curveDensity(H)
+        // v0.41: exposure-domain interlayer interimage (DIR) inhibition — the inhibitor released
+        // by each layer's developed silver attenuates (negative) or raises (reversal) neighbouring
+        // layer exposures, then the H&D curve is re-evaluated at the inhibited exposure.
+        val inhibitedH = inhibitedExposure(
+            H, interlayerInhibition(firstPass, stock.dirCouplerStrength, stock.isReversal), stock.isReversal
+        )
+        val normD = curveDensity(inhibitedH)
         for (c in 0..2) {
-            var d = (normD[c] + (normD[c] - meanD) * stock.dirCouplerStrength * dirFade).coerceIn(0f, 1f)
+            var d = normD[c]
             if (amp > 0f && grainFluctuation != null) {
                 d = (d + amp * grainGain * grainFluctuation[c]).coerceIn(0f, 1f)
             }
@@ -420,18 +494,13 @@ object Sensitometry {
                 hdNormalizedDensity(1f, effGamma[c], stock.toeSoftness, stock.shoulderSoftness)
             }
         }
+        // v0.41: spectral dye unmix in optical-density domain (Beer-Lambert), applied before the
+        // scanner/paper tone curve; replaces the v0.40 print-light matrix + highlight fade.
+        val unmixedD = dyeUnmixDensity(d)
         val p = FloatArray(3) { c ->
-            densityToPrint(d[c], dWhite[c], effDMin[c], effDMax[c], geScalar, crush, roll, lift, stock.isReversal)
+            densityToPrint(unmixedD[c], dWhite[c], effDMin[c], effDMax[c], geScalar, crush, roll, lift, stock.isReversal)
         }
-        // v0.40.0: C-41 integral colored coupler unmixing (compensates 10-band pre-H&D spectral
-        // overlap in midtones while tapering smoothly near specular white).
-        val peakP = maxOf(p[0], maxOf(p[1], p[2]))
-        val unmixFade = 1f - smoothstep(0.82f, 1.0f, peakP)
-        val unmixed = mat3MulVec(C41_COUPLER_UNMIX, p)
-        val pUnmixed = FloatArray(3) { c ->
-            maxOf(p[c] + (maxOf(unmixed[c], 0f) - p[c]) * unmixFade, 0f)
-        }
-        var cp = mat3MulVec(scanner.colorMatrix, pUnmixed)
+        var cp = mat3MulVec(scanner.colorMatrix, p)
         for (c in 0..2) cp[c] = maxOf(cp[c], 0f)
         val luma = LUMA_R * cp[0] + LUMA_G * cp[1] + LUMA_B * cp[2]
         cp[0] *= scanner.paperWhiteR

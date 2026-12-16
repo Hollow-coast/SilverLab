@@ -434,7 +434,7 @@ void main() {
      *  - Film-balance gains from the RAW scene illuminant vs the stock's datasheet balance CCT are
      *    applied before the spectral matrix and H&D curve, attenuated by scanner auto-white-balance.
      */
-    const val SILVER_EMULSION_FRAG = """#version 300 es
+    val SILVER_EMULSION_FRAG = """#version 300 es
 precision highp float;
 precision highp int;
 
@@ -883,6 +883,46 @@ vec3 spectralEmulsionExposure(vec3 linRgb) {
     return max(acc, vec3(0.0));
 }
 
+/** v0.41: per-layer H&D lookup shared by the first pass and the post-DIR inhibited pass. */
+vec3 emulsionLayerDensity(vec3 H, vec3 effGamma) {
+    if (uHasSampledProfile == 1) {
+        return (uIsReversal == 1)
+            ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
+            : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
+    }
+    return hdNormalizedDensity(H, effGamma);
+}
+
+/**
+ * v0.41: exposure-domain interlayer interimage (DIR) inhibition, mirroring
+ * the Kotlin interlayerInhibition(): inhibitor release is proportional to developed dye
+ * (normD, or 1 - normD for reversal), coupled to neighbouring layers through DIR_COUPLING and
+ * centred on its mean so neutral greys stay neutral and midtone brightness is preserved.
+ */
+vec3 interlayerInhibitedExposure(vec3 H, vec3 normD, float dirStrength) {
+    vec3 src = (uIsReversal == 1) ? (vec3(1.0) - normD) : normD;
+    float k = dirStrength * ${Sensitometry.DIR_INHIBITION_GAIN};
+    vec3 inh = k * vec3(
+        dot(vec3(${Sensitometry.DIR_COUPLING[0]}, ${Sensitometry.DIR_COUPLING[1]}, ${Sensitometry.DIR_COUPLING[2]}), src),
+        dot(vec3(${Sensitometry.DIR_COUPLING[3]}, ${Sensitometry.DIR_COUPLING[4]}, ${Sensitometry.DIR_COUPLING[5]}), src),
+        dot(vec3(${Sensitometry.DIR_COUPLING[6]}, ${Sensitometry.DIR_COUPLING[7]}, ${Sensitometry.DIR_COUPLING[8]}), src)
+    );
+    inh -= vec3((inh.r + inh.g + inh.b) * 0.333333);
+    float dirSign = (uIsReversal == 1) ? 1.0 : -1.0;
+    return H * exp(dirSign * inh);
+}
+
+/** v0.41: spectral dye unmix in optical-density domain (Beer-Lambert), row sums = 1.0. */
+vec3 dyeUnmixDensity(vec3 d) {
+    const mat3 DYE_UNMIX = mat3(
+        ${Sensitometry.C41_COUPLER_UNMIX[0]}, ${Sensitometry.C41_COUPLER_UNMIX[3]}, ${Sensitometry.C41_COUPLER_UNMIX[6]},
+        ${Sensitometry.C41_COUPLER_UNMIX[1]}, ${Sensitometry.C41_COUPLER_UNMIX[4]}, ${Sensitometry.C41_COUPLER_UNMIX[7]},
+        ${Sensitometry.C41_COUPLER_UNMIX[2]}, ${Sensitometry.C41_COUPLER_UNMIX[5]}, ${Sensitometry.C41_COUPLER_UNMIX[8]}
+    );
+    vec3 u = DYE_UNMIX * d;
+    return clamp(mix(d, u, ${Sensitometry.DYE_UNMIX_STRENGTH}), vec3(0.0), vec3(1.0));
+}
+
 void main() {
     vec2 filmUvBase = clamp(uCropRect.xy + vUv * uCropRect.zw, vec2(0.0), vec2(1.0));
     vec2 pixelUvStep = uCropRect.zw / max(uViewportSize, vec2(1.0));
@@ -1009,20 +1049,9 @@ void main() {
         // v3.7: Blend 10-band physical spectral reconstruction (410..680nm) with per-stock matrix
         vec3 specLin = mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
         vec3 H = max(uSpectralMatrix * specLin, vec3(0.0));
-        vec3 normD;
-        if (uHasSampledProfile == 1) {
-            normD = (uIsReversal == 1)
-                ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
-                : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
-        } else {
-            normD = hdNormalizedDensity(H, effGamma);
-        }
-
-        // Interlayer DIR-coupler chemical inhibition (tapers to 0 near Dmax so cores stay neutral)
-        float meanD = (normD.r + normD.g + normD.b) * 0.333333;
-        float peakD = max(normD.r, max(normD.g, normD.b));
-        float dirHighlightFade = 1.0 - smoothstep(0.75, 0.95, peakD);
-        normD = clamp(normD + (normD - vec3(meanD)) * uDirStrength * dirHighlightFade, 0.0, 1.0);
+        vec3 normD = emulsionLayerDensity(H, effGamma);
+        // v0.41: exposure-domain interlayer interimage (DIR) inhibition, then re-evaluate H&D.
+        normD = emulsionLayerDensity(interlayerInhibitedExposure(H, normD, uDirStrength), effGamma);
 
         if (uHasVkGrainDir == 1) {
             vec4 vkGd = texture(uVkGrainDirTex, filmUvBase);
@@ -1100,16 +1129,10 @@ void main() {
         vec3 dWhite = (uHasSampledProfile == 1)
             ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
             : hdNormalizedDensity(vec3(1.0), effGamma);
-        vec3 p = densityToPrint(clamp(developedD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
-        // v0.40.0: C-41 integral colored coupler unmixing (row-sum = 1.000; compensates pre-H&D
-        // 10-band spectral overlap in midtones while tapering smoothly near specular white).
-        const mat3 C41_UNMIX = mat3(
-            1.19866, -0.11224, -0.00290,
-            -0.19760, 1.23953, -0.10866,
-            -0.00106, -0.12729, 1.11155
-        );
-        float unmixFade = 1.0 - smoothstep(0.82, 1.0, max(p.r, max(p.g, p.b)));
-        p = mix(p, max(C41_UNMIX * p, vec3(0.0)), unmixFade);
+        // v0.41: spectral dye unmix in optical-density domain (replaces the v0.40 print-light
+        // matrix + highlight fade); saturated highlights converge to paper white naturally.
+        vec3 dUnmixed = dyeUnmixDensity(clamp(developedD, vec3(0.0), vec3(1.0)));
+        vec3 p = densityToPrint(dUnmixed, dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
         p = max(uScannerMatrix * p, vec3(0.0));
 
         float luma = dot(p, vec3(0.2126, 0.7152, 0.0722));

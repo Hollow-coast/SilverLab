@@ -98,6 +98,31 @@ static inline float3 hdNormalizedDensity(float3 H, float3 effGamma, float toeSof
     return clamp((sig - sigZero) / max(float3(1.0f) - sigZero, float3(1e-4f)), float3(0.0f), float3(1.0f));
 }
 
+// v0.41: exposure-domain interlayer interimage (DIR) inhibition, mirroring Sensitometry.interlayerInhibition().
+static inline float3 interlayerInhibitedExposure(float3 H, float3 normD, float dirStrength, int reversal) {
+    float3 src = (reversal == 1) ? (float3(1.0f) - normD) : normD;
+    float k = dirStrength * 6.0f;
+    float3 inh = k * float3(
+        0.69f * src.g + 0.31f * src.b,
+        0.69f * src.r + 0.31f * src.b,
+        0.31f * src.r + 0.69f * src.g
+    );
+    inh -= float3((inh.r + inh.g + inh.b) * 0.333333f);
+    float dirSign = (reversal == 1) ? 1.0f : -1.0f;
+    return H * exp(dirSign * inh);
+}
+
+// v0.41: spectral dye unmix in optical-density domain (Beer-Lambert), row sums = 1.0.
+static inline float3 dyeUnmixDensity(float3 d) {
+    const float3x3 DYE_UNMIX = float3x3(
+        float3( 1.19866f, -0.11224f, -0.00290f),
+        float3(-0.19760f,  1.23953f, -0.10866f),
+        float3(-0.00106f, -0.12729f,  1.11155f)
+    );
+    float3 u = DYE_UNMIX * d;
+    return clamp(mix(d, u, 0.60f), float3(0.0f), float3(1.0f));
+}
+
 static inline float3 densityToPrint(float3 dn, float3 dWhite, float3 dMin, float3 dMax, float ge, float crush, float roll, float lift, int reversal) {
     float3 p;
     if (reversal == 1) {
@@ -229,10 +254,8 @@ kernel void emulsionKernel(
         normD = float3(hdNormalizedDensity(float3(lumH), effGamma, P.toeSoftness, P.shoulderSoftness).r);
     } else {
         normD = hdNormalizedDensity(H, effGamma, P.toeSoftness, P.shoulderSoftness);
-        float meanD = (normD.r + normD.g + normD.b) * 0.333333f;
-        float peakD = max(normD.r, max(normD.g, normD.b));
-        float dirFade = 1.0f - smoothstep(0.75f, 0.95f, peakD);
-        normD = clamp(normD + (normD - float3(meanD)) * P.dirStrength * dirFade, float3(0.0f), float3(1.0f));
+        // v0.41: exposure-domain interlayer interimage (DIR) inhibition, then re-evaluate H&D.
+        normD = hdNormalizedDensity(interlayerInhibitedExposure(H, normD, P.dirStrength, P.isReversal), effGamma, P.toeSoftness, P.shoulderSoftness);
     }
 
     // 3D Boolean Poisson grain with realistic luma/chroma correlation (no digital RGB confetti)
@@ -278,17 +301,8 @@ kernel void emulsionKernel(
     } else {
         float3 dWhite = hdNormalizedDensity(float3(1.0f), effGamma, P.toeSoftness, P.shoulderSoftness);
         float ge = 0.62f * max(P.paperGamma * P.printContrast, 0.35f);
-        float3 p = densityToPrint(developedD, dWhite, effDMin, effDMax, ge, P.blackCrush, P.shoulderRoll, P.shadowLift, P.isReversal);
-        if (P.isMono == 0) {
-            // v0.40.1: C-41 integral colored coupler unmixing (row-sum = 1.000, damped near specular white)
-            const float3x3 C41_UNMIX = float3x3(
-                float3( 1.19866f, -0.11224f, -0.00290f),
-                float3(-0.19760f,  1.23953f, -0.10866f),
-                float3(-0.00106f, -0.12729f,  1.11155f)
-            );
-            float unmixFade = 1.0f - smoothstep(0.82f, 1.0f, max(p.r, max(p.g, p.b)));
-            p = mix(p, max(C41_UNMIX * p, float3(0.0f)), unmixFade);
-        }
+        float3 printD = (P.isMono == 1) ? developedD : dyeUnmixDensity(clamp(developedD, float3(0.0f), float3(1.0f)));
+        float3 p = densityToPrint(printD, dWhite, effDMin, effDMax, ge, P.blackCrush, P.shoulderRoll, P.shadowLift, P.isReversal);
         float luma = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
         p *= P.paperWhite;
         float shadowMask = (1.0f - luma) * (1.0f - luma) * smoothstep(0.0f, 0.12f, luma);

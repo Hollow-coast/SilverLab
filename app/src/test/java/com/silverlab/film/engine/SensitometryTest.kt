@@ -289,6 +289,69 @@ class SensitometryTest {
     }
 
     @Test
+    fun interlayerInhibitionPreservesNeutralGreyAndCouplesAdjacentLayers() {
+        // Neutral grey: every layer develops equally -> inhibition vector is zero for both polarities.
+        val grey = floatArrayOf(0.5f, 0.5f, 0.5f)
+        for (rev in listOf(false, true)) {
+            val inh = Sensitometry.interlayerInhibition(grey, 1f, rev)
+            for (c in 0..2) assertEquals(0f, inh[c], 1e-4f)
+        }
+        // Coupling matrix rows sum to 1.0; R-G couples strongly both ways, R-B weakly.
+        for (row in 0..2) {
+            val sum = (0..2).sumOf { Sensitometry.DIR_COUPLING[row * 3 + it].toDouble() }.toFloat()
+            assertEquals(1f, sum, 1e-5f)
+        }
+        assertEquals(Sensitometry.DIR_COUPLING[1], Sensitometry.DIR_COUPLING[3], 0f)
+        assertEquals(Sensitometry.DIR_COUPLING[2], Sensitometry.DIR_COUPLING[6], 0f)
+        assertTrue(Sensitometry.DIR_COUPLING[1] > Sensitometry.DIR_COUPLING[2])
+        // Red-heavy density: inhibitor released by red reaches green strongly (0.69) and blue weakly (0.31).
+        val redHeavy = floatArrayOf(0.8f, 0.2f, 0.2f)
+        val inh = Sensitometry.interlayerInhibition(redHeavy, 1f, false)
+        assertEquals(0f, inh.sum(), 1e-4f)
+        assertTrue("green layer must be inhibited most: ${inh[1]}", inh[1] > 0f)
+        assertTrue("red layer must be inhibited least: ${inh[0]} vs ${inh[2]}", inh[0] < inh[2] && inh[2] < inh[1])
+        val h = floatArrayOf(0.18f, 0.18f, 0.18f)
+        val neg = Sensitometry.inhibitedExposure(h, inh, false)
+        assertTrue("negative: inhibited layers lose exposure", neg[1] < h[1] && neg[0] > h[0] && neg[0] > neg[2])
+        val rev = Sensitometry.inhibitedExposure(h, inh, true)
+        assertTrue("reversal: inhibited layers gain exposure", rev[1] > h[1] && rev[0] < h[0] && rev[0] < rev[2])
+        // DIR strength 0 disables inhibition entirely.
+        val off = Sensitometry.interlayerInhibition(redHeavy, 0f, false)
+        for (c in 0..2) assertEquals(0f, off[c], 1e-6f)
+    }
+
+    @Test
+    fun dyeUnmixDensityKeepsNeutralGreyAndSeparatesOverlappingDyes() {
+        // Every row of the coupler unmix matrix sums to 1 -> neutral density is an exact fixed point.
+        for (row in 0..2) {
+            val sum = (0..2).sumOf { Sensitometry.C41_COUPLER_UNMIX[row * 3 + it].toDouble() }.toFloat()
+            assertEquals(1f, sum, 1e-4f)
+        }
+        val neutral = floatArrayOf(0.4f, 0.4f, 0.4f)
+        val fixed = Sensitometry.dyeUnmixDensity(neutral)
+        for (c in 0..2) assertEquals(neutral[c], fixed[c], 1e-5f)
+        // Overlapping dyes: unmix widens apparent density separation while staying inside [0, 1].
+        val mixed = floatArrayOf(0.9f, 0.1f, 0.1f)
+        val unmixed = Sensitometry.dyeUnmixDensity(mixed)
+        assertTrue(unmixed.all { it in 0f..1f })
+        assertTrue("spread should increase: $unmixed", unmixed.max() - unmixed.min() > mixed.max() - mixed.min() + 0.1f)
+        assertTrue(unmixed[0] > mixed[0] && unmixed[1] < mixed[1] && unmixed[2] < mixed[2])
+        assertTrue(Sensitometry.DYE_UNMIX_STRENGTH in 0.01f..1f)
+    }
+
+    @Test
+    fun shaderInterpolatesDirAndDyeUnmixConstants() {
+        val src = FilmShaders.SILVER_EMULSION_FRAG
+        assertTrue(src.contains("float k = dirStrength * ${Sensitometry.DIR_INHIBITION_GAIN};"))
+        assertTrue(src.contains("mix(d, u, ${Sensitometry.DYE_UNMIX_STRENGTH})"))
+        assertTrue(src.contains("interlayerInhibitedExposure(H, normD, uDirStrength)"))
+        assertTrue(src.contains("dyeUnmixDensity(clamp(developedD, vec3(0.0), vec3(1.0)))"))
+        for (i in Sensitometry.DIR_COUPLING.indices) {
+            assertTrue("coupling[$i] missing from shader", src.contains(Sensitometry.DIR_COUPLING[i].toString()))
+        }
+    }
+
+    @Test
     fun everyLabRecipeKeepsMidtonesInRange() {
         for (recipe in LabRecipes.ALL) {
             val s = recipe.settings
