@@ -269,4 +269,34 @@ class ColorScienceTest {
         val unscaled = apply(ColorScience.computeCameraToLinearSrgb(identity, ColorScience.ILLUMINANT_D65), floatArrayOf(1f, 1f, 1f))
         assertTrue(abs(unscaled[0] - 1f) > 0.15f)
     }
+
+    @Test
+    fun dualIlluminantInterpolatesByInverseCctBetweenStdAAndD65() {
+        val mD65 = floatArrayOf(
+            0.8633f, -0.3014f, -0.1058f,
+            -0.5088f, 1.3245f, 0.1460f,
+            -0.1426f, 0.2556f, 0.5118f
+        )
+        val mStdA = floatArrayOf(
+            1.4337f, -0.7623f, -0.2787f,
+            -0.6880f, 1.7464f, 0.0267f,
+            -0.1006f, 0.2025f, 0.7660f
+        )
+        val atD65 = ColorScience.interpolateMatrixByCct(mD65, ColorScience.ILLUMINANT_D65, mStdA, ColorScience.ILLUMINANT_STD_A, 6504)
+        val atStdA = ColorScience.interpolateMatrixByCct(mD65, ColorScience.ILLUMINANT_D65, mStdA, ColorScience.ILLUMINANT_STD_A, 2856)
+        val atMid = ColorScience.interpolateMatrixByCct(mD65, ColorScience.ILLUMINANT_D65, mStdA, ColorScience.ILLUMINANT_STD_A, 4000)
+        assertArrayEquals(mD65, atD65, 1e-4f)
+        assertArrayEquals(mStdA, atStdA, 1e-4f)
+        assertTrue("mid-CCT matrix must lie strictly between D65 and StdA", atMid[0] > mD65[0] + 0.1f && atMid[0] < mStdA[0] - 0.1f)
+
+        val (mat, cct) = ColorScience.computeDualIlluminantCameraToLinearSrgb(
+            cm1 = mD65, ill1 = ColorScience.ILLUMINANT_D65,
+            cm2 = mStdA, ill2 = ColorScience.ILLUMINANT_STD_A,
+            asShotNeutral = deviceAsShotNeutral
+        )
+        assertTrue("estimated CCT=$cct", cct in 2500..9000)
+        val neutral = apply(mat, floatArrayOf(1f, 1f, 1f))
+        assertEquals(neutral[1], neutral[0], 0.015f)
+        assertEquals(neutral[1], neutral[2], 0.015f)
+    }
 }

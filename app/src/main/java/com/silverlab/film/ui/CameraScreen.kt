@@ -19,8 +19,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -77,7 +84,9 @@ fun CameraScreen(
     onSelectRecipe: (LabRecipe) -> Unit,
     onSelectStock: (FilmStock) -> Unit,
     onSelectScanner: (ScannerProfile) -> Unit,
+    onUpdateDevSettings: (DevelopmentSettings) -> Unit = {},
     onOpenRolls: () -> Unit,
+    onOpenDarkroom: () -> Unit = {},
     onCaptureRaw: () -> Unit,
     onImportDng: () -> Unit
 ) {
@@ -107,6 +116,7 @@ fun CameraScreen(
     var selfTestResult by remember { mutableStateOf<String?>(null) }
     var logExportStatus by remember { mutableStateOf<String?>(null) }
 
+    var showAppSettings by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showCredits by remember { mutableStateOf(false) }
     var showExposurePanel by remember { mutableStateOf(false) }
@@ -158,13 +168,18 @@ fun CameraScreen(
     var isResumed by remember { mutableStateOf(true) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // F-03: live scene CCT from the camera AWB gains, polled while the preview is visible.
+    // Live scene CCT and estimated Film ISO Priority shutter/ISO polled while preview is visible.
     var liveSceneCct by remember { mutableIntStateOf(5500) }
-    LaunchedEffect(activeLens, isResumed) {
+    var liveEstShutterNs by remember { mutableLongStateOf(16_666_667L) }
+    var liveEstIso by remember { mutableIntStateOf(selectedStock.isoRating) }
+    LaunchedEffect(activeLens, isResumed, selectedStock.id) {
         if (!isResumed || activeLens == null) return@LaunchedEffect
         while (true) {
             liveSceneCct = cameraController.currentSceneCct
-            delay(400)
+            val (estS, estI) = cameraController.currentEstimatedFilmExposure()
+            liveEstShutterNs = estS
+            liveEstIso = estI
+            delay(250)
         }
     }
 
@@ -271,6 +286,36 @@ fun CameraScreen(
 
                 Spacer(Modifier.width(6.dp))
 
+                // Center top handle: opens compact shooting quick-menu (exposure, icons, film-locked params)
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (showExposurePanel || isManual || evSteps != 0) Color(0xFF261C15) else PanelBg)
+                        .border(
+                            1.dp,
+                            if (showExposurePanel || isManual || evSteps != 0) SafelightAmber else Color(0xFF323240),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            showExposurePanel = !showExposurePanel
+                            if (showExposurePanel) {
+                                showFilmDrawer = false
+                                showLensDetails = false
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (showExposurePanel) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Shooting Menu",
+                        tint = if (showExposurePanel || isManual || evSteps != 0) SafelightAmber else Color(0xFFD0D0DC),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     HudTogglePill(
                         label = if (burstMode) AppStrings.burst6 else AppStrings.singleRaw,
@@ -279,51 +324,29 @@ fun CameraScreen(
                         onClick = onToggleBurst
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(PanelBg)
-                            .border(1.dp, Color(0xFF2C2C36), RoundedCornerShape(14.dp))
-                            .clickable { onOpenRolls() }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Icon(Icons.Default.Album, contentDescription = "Film Rolls", tint = SafelightAmber, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        val count = activeRoll?.exposures?.size ?: 0
-                        val max = activeRoll?.maxExposures ?: 36
-                        Text(
-                            text = String.format(Locale.US, "%02d/%02d", count, max),
-                            color = Color.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
-                        )
-                    }
-
+                    // Deep App Settings button (language, guide, diagnostics, credits, engine defaults)
                     Box(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(if (showExposurePanel || isManual) Color(0xFF261C15) else PanelBg)
+                            .background(if (showAppSettings) Color(0xFF261C15) else PanelBg)
                             .border(
                                 1.dp,
-                                if (showExposurePanel || isManual) SafelightAmber else Color(0xFF2C2C36),
+                                if (showAppSettings) SafelightAmber else Color(0xFF2C2C36),
                                 CircleShape
                             )
                             .clickable {
-                                showExposurePanel = !showExposurePanel
-                                if (showExposurePanel) {
-                                    showFilmDrawer = false
-                                    showLensDetails = false
-                                }
+                                showExposurePanel = false
+                                showFilmDrawer = false
+                                showLensDetails = false
+                                showAppSettings = true
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.Tune,
-                            contentDescription = "Tools & Exposure",
-                            tint = if (showExposurePanel || isManual) SafelightAmber else Color.White,
+                            Icons.Default.Settings,
+                            contentDescription = "App Settings",
+                            tint = if (showAppSettings) SafelightAmber else Color(0xFFD0D0DC),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -662,7 +685,7 @@ fun CameraScreen(
                 )
             }
 
-            // Bottom Controls: Import DNG | Shutter | Rolls Archive
+            // Bottom Controls: Darkroom (with DNG import inside) | Shutter | Rolls Archive (with frame counter)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -674,12 +697,18 @@ fun CameraScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isCapturing) { onImportDng() }
-                        .padding(8.dp)
+                        .clickable(enabled = !isCapturing) { onOpenDarkroom() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Import DNG", tint = Color.White, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Default.Tune, contentDescription = "Darkroom", tint = Color.White, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.height(3.dp))
-                    Text(AppStrings.importDng, color = Color(0xFFB0B0BC), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                    Text(
+                        text = AppStrings.tr("DARKROOM", "ДАРКРУМ"),
+                        color = Color(0xFFB8B8C8),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 9.sp
+                    )
                 }
 
                 Box(
@@ -693,21 +722,33 @@ fun CameraScreen(
                         .clickable(enabled = activeLens != null && !isCapturing) { onCaptureRaw() }
                 )
 
+                val rollCount = activeRoll?.exposures?.size ?: 0
+                val rollMax = activeRoll?.maxExposures ?: 36
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = !isCapturing) { onOpenRolls() }
-                        .padding(8.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Default.Album, contentDescription = "Film Rolls", tint = SafelightAmber, modifier = Modifier.size(24.dp))
+                    Icon(
+                        Icons.Default.Album,
+                        contentDescription = "Film Rolls",
+                        tint = SafelightAmber,
+                        modifier = Modifier.size(24.dp)
+                    )
                     Spacer(Modifier.height(3.dp))
-                    Text(AppStrings.rolls35mm, color = SafelightAmber, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                    Text(
+                        text = "${AppStrings.rolls35mm} ${String.format(Locale.US, "%02d/%02d", rollCount, rollMax)}",
+                        color = SafelightAmber,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 8.5.sp
+                    )
                 }
             }
         } // End Static Base Column
 
-        // FLOATING OVERLAY 1: Top Quick Tools & Exposure Sheet (floats over top of viewfinder without shifting it!)
+        // FLOATING OVERLAY 1: Top Quick Shooting Menu (icons + film-locked params + shutter EV slider)
         androidx.compose.animation.AnimatedVisibility(
             visible = showExposurePanel,
             enter = expandVertically() + fadeIn(),
@@ -723,122 +764,169 @@ fun CameraScreen(
                     .background(Color(0xEE13131A))
                     .border(1.dp, Color(0xAA3A3A4A), RoundedCornerShape(16.dp))
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        AppStrings.tr(
-                            "SILVERLAB 0.39.2 • %s • FILM %dK / SCENE %dK • %s",
-                            "SILVERLAB 0.39.2 • %s • ПЛЁНКА %dK / СЦЕНА %dK • %s"
-                        ),
-                        selectedScanner.name.substringBefore(" ("),
-                        selectedStock.balanceCct,
-                        liveSceneCct,
-                        devSettings.filmFormat.label
-                    ),
-                    color = PeakingCyan,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 8.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
+                // Row 1: Compact Icon Toggles (Live Film | Focus Peaking | Histogram | Mode Av/M)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HudTogglePill(
-                        label = if (liveFilmPreview) AppStrings.filmVf else AppStrings.rawVf,
+                    ShootingIconToggle(
+                        icon = Icons.Default.MovieFilter,
+                        label = AppStrings.tr("FILM", "ПЛЁНКА"),
                         active = liveFilmPreview,
                         activeColor = SafelightAmber,
                         onClick = { liveFilmPreview = !liveFilmPreview }
                     )
-                    HudTogglePill(
-                        label = AppStrings.peak,
+                    ShootingIconToggle(
+                        icon = Icons.Default.CenterFocusStrong,
+                        label = AppStrings.tr("FOCUS", "ФОКУС"),
                         active = focusPeaking,
                         activeColor = PeakingCyan,
                         onClick = { focusPeaking = !focusPeaking }
                     )
-                    HudTogglePill(
-                        label = AppStrings.hist,
+                    ShootingIconToggle(
+                        icon = Icons.Default.Equalizer,
+                        label = AppStrings.tr("HIST", "ГИСТ"),
                         active = showHistogram,
                         activeColor = SafelightAmber,
                         onClick = { showHistogram = !showHistogram }
                     )
-                    HudTogglePill(
-                        label = if (isRussian) "RU" else "EN",
-                        active = true,
-                        activeColor = Color(0xFFB8B8C8),
-                        onClick = onToggleLanguage
-                    )
-                    HudTogglePill(
-                        label = AppStrings.tr("GUIDE", "ГИД"),
-                        active = false,
-                        activeColor = SafelightAmber,
-                        onClick = {
-                            showExposurePanel = false
-                            onboardingStep = 0
-                            showOnboarding = true
-                        }
-                    )
-                    HudTogglePill(
-                        label = AppStrings.tr("DIAG / INFO", "ДИАГНОСТИКА"),
-                        active = false,
-                        activeColor = PeakingCyan,
-                        onClick = {
-                            showExposurePanel = false
-                            showDiagnostics = true
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isManual) {
-                            AppStrings.tr("MANUAL SHUTTER & ISO", "РУЧНАЯ ВЫДЕРЖКА И ISO")
-                        } else {
-                            AppStrings.tr(
-                                "AUTO AE (EV ${if (evSteps >= 0) "+$evSteps" else "$evSteps"})",
-                                "АВТО ЭКСПОЗИЦИЯ (EV ${if (evSteps >= 0) "+$evSteps" else "$evSteps"})"
+                    // Av (Film ISO Priority) vs Manual M toggle
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isManual) SafelightAmber else Color(0xFF1C1C24))
+                            .border(
+                                1.dp,
+                                if (isManual) SafelightAmber else Color(0xFF343442),
+                                RoundedCornerShape(12.dp)
                             )
-                        },
-                        color = SafelightAmber,
+                            .clickable {
+                                isManual = !isManual
+                                cameraController.isManualExposure = isManual
+                                cameraController.updatePreview()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (isManual) "M" else "Av",
+                            color = if (isManual) Color.Black else SafelightAmber,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = if (isManual) AppStrings.tr("MANUAL", "РУЧНОЙ") else AppStrings.tr("ISO PRIO", "АВТО"),
+                            color = if (isManual) Color.Black else Color(0xFF9A9AA8),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.5.sp
+                        )
+                    }
+                }
+
+                // Row 2: Fixed Film-Dictated Parameters Badge (shows what is locked by the loaded film stock)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF191922))
+                        .border(1.dp, stockPalette.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = "Film Locked",
+                            tint = stockPalette.accent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = AppStrings.tr("FILM LOCKED", "ЗАДАНО ПЛЁНКОЙ"),
+                            color = Color(0xFF9E9EAC),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.5.sp
+                        )
+                    }
+                    Text(
+                        text = "ISO ${selectedStock.isoRating} · ${selectedStock.balanceCct}K · ${selectedStock.process} · ${devSettings.filmFormat.label}",
+                        color = PeakingCyan,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Switch(
-                        checked = isManual,
-                        onCheckedChange = { m ->
-                            isManual = m
-                            cameraController.isManualExposure = m
-                            cameraController.updatePreview()
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = SafelightAmber)
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                // Row 3: Exposure Slider with Live Shutter Speed Readout
                 if (!isManual) {
+                    val evReal = evSteps * cameraController.evStepSize
+                    val shutterLabel = cameraController.formatShutterSpeed(liveEstShutterNs)
+                    val isoLifted = liveEstIso > selectedStock.isoRating + 25
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = AppStrings.tr("SHUTTER", "ВЫДЕРЖКА"),
+                                color = Color(0xFF9E9EAC),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp
+                            )
+                            Text(
+                                text = shutterLabel,
+                                color = SafelightAmber,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                            if (isoLifted) {
+                                Text(
+                                    text = "ISO $liveEstIso↑",
+                                    color = Color(0xFFFFD166),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = String.format(Locale.US, "EV %+.1f", evReal),
+                            color = if (evSteps == 0) Color(0xFF9E9EAC) else Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
                     Slider(
                         value = evSteps.toFloat(),
                         onValueChange = {
                             evSteps = it.roundToInt()
                             cameraController.evCompensationSteps = evSteps
                             cameraController.updatePreview()
+                            val (estS, estI) = cameraController.currentEstimatedFilmExposure()
+                            liveEstShutterNs = estS
+                            liveEstIso = estI
                         },
                         valueRange = cameraController.evRange.lower.toFloat()..cameraController.evRange.upper.toFloat(),
                         colors = SliderDefaults.colors(thumbColor = SafelightAmber, activeTrackColor = SafelightAmber)
                     )
                 } else {
-                    Text("ISO $manualIso", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Text(
+                        text = AppStrings.tr("MANUAL ISO $manualIso", "РУЧНОЙ ISO $manualIso"),
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
                     Slider(
                         value = manualIso.toFloat(),
                         onValueChange = {
@@ -851,8 +939,8 @@ fun CameraScreen(
                     )
                     Text(
                         AppStrings.tr(
-                            "SHUTTER ${shutterPresetsNs[shutterIndex].second}",
-                            "ВЫДЕРЖКА ${shutterPresetsNs[shutterIndex].second}"
+                            "MANUAL SHUTTER ${shutterPresetsNs[shutterIndex].second}",
+                            "РУЧНАЯ ВЫДЕРЖКА ${shutterPresetsNs[shutterIndex].second}"
                         ),
                         color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp
                     )
@@ -945,6 +1033,165 @@ fun CameraScreen(
         }
     } // End Outer Box
 
+    // Deep App Settings Dialog (separates app preferences from the live shooting HUD)
+    if (showAppSettings) {
+        AlertDialog(
+            onDismissRequest = { showAppSettings = false },
+            containerColor = PanelBg,
+            titleContentColor = SafelightAmber,
+            textContentColor = Color.White,
+            title = {
+                Text(
+                    AppStrings.tr("SilverLab — App Settings", "SilverLab — Настройки приложения"),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = AppStrings.tr("INTERFACE & TOOLS", "ИНТЕРФЕЙС И ИНСТРУМЕНТЫ"),
+                        color = Color(0xFF8E8E9C),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp
+                    )
+                    // Language toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1C1C24))
+                            .border(1.dp, Color(0xFF2E2E3A), RoundedCornerShape(10.dp))
+                            .clickable { onToggleLanguage() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = AppStrings.tr("Language / Язык", "Язык интерфейса"),
+                            color = Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = if (isRussian) "РУССКИЙ" else "ENGLISH",
+                            color = SafelightAmber,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showAppSettings = false
+                                onboardingStep = 0
+                                showOnboarding = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                AppStrings.tr("GUIDE", "ГИД"),
+                                color = SafelightAmber,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showAppSettings = false
+                                showDiagnostics = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                AppStrings.tr("DIAGNOSTICS", "ДИАГНОСТИКА"),
+                                color = PeakingCyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showAppSettings = false
+                            showCredits = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            AppStrings.tr("ABOUT & LICENCES", "О ПРИЛОЖЕНИИ И ЛИЦЕНЗИИ"),
+                            color = Color(0xFFD0D0DC),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp
+                        )
+                    }
+
+                    HorizontalDivider(color = Color(0xFF282832))
+
+                    Text(
+                        text = AppStrings.tr("ENGINE & EXPORT DEFAULTS", "ДВИЖОК И ЭКСПОРТ ПО УМОЛЧАНИЮ"),
+                        color = Color(0xFF8E8E9C),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp
+                    )
+
+                    AppSettingSwitchRow(
+                        title = AppStrings.tr("Vulkan Ultra Lab (FP16)", "Vulkan Ultra Lab (FP16)"),
+                        subtitle = AppStrings.tr("2D FFT halation + 64-ray 3D AgX grain", "2D FFT галяция + 64-луч 3D зерно"),
+                        checked = devSettings.ultraLabVulkan,
+                        onCheckedChange = { onUpdateDevSettings(devSettings.copy(ultraLabVulkan = it)) }
+                    )
+                    AppSettingSwitchRow(
+                        title = AppStrings.tr("Vintage 35mm Lens", "Винтажный объектив 35 мм"),
+                        subtitle = AppStrings.tr("cos⁴ vignette, corner softness, lateral CA", "cos⁴ виньетка, мягкие края, хроматика"),
+                        checked = devSettings.vintageLensEnabled,
+                        onCheckedChange = { onUpdateDevSettings(devSettings.copy(vintageLensEnabled = it)) }
+                    )
+                    AppSettingSwitchRow(
+                        title = AppStrings.tr("Ultra HDR (Gainmap)", "Ultra HDR (OLED Gainmap)"),
+                        subtitle = AppStrings.tr("10-bit OLED highlight luminance map", "HDR-карта яркости для OLED-экранов"),
+                        checked = devSettings.ultraHdrEnabled,
+                        onCheckedChange = { onUpdateDevSettings(devSettings.copy(ultraHdrEnabled = it)) }
+                    )
+                    AppSettingSwitchRow(
+                        title = AppStrings.tr("Darkroom Watermark", "Водяной знак внизу кадра"),
+                        subtitle = AppStrings.tr("Stock, scanner & EXIF strip on export", "Плёнка, сканер и параметры на экспорте"),
+                        checked = devSettings.watermarkEnabled,
+                        onCheckedChange = { onUpdateDevSettings(devSettings.copy(watermarkEnabled = it)) }
+                    )
+                    AppSettingSwitchRow(
+                        title = AppStrings.tr("35mm Quartz Date Stamp", "35-мм дата-штамп ('26)"),
+                        subtitle = AppStrings.tr("Classic 1990s glowing orange LED date", "Классический оранжевый штамп даты"),
+                        checked = devSettings.dateStampEnabled,
+                        onCheckedChange = { onUpdateDevSettings(devSettings.copy(dateStampEnabled = it)) }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAppSettings = false }) {
+                    Text(AppStrings.tr("CLOSE", "ЗАКРЫТЬ"), color = SafelightAmber, fontFamily = FontFamily.Monospace)
+                }
+            }
+        )
+    }
+
     if (showDiagnostics) {
         AlertDialog(
             onDismissRequest = { showDiagnostics = false },
@@ -953,7 +1200,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.39.2 — Diagnostics & Tools", "SilverLab 0.39.2 — Диагностика и тесты"),
+                    AppStrings.tr("SilverLab 0.40.1 — Diagnostics & Tools", "SilverLab 0.40.1 — Диагностика и тесты"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp
                 )
@@ -1138,7 +1385,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.39.2 — About & Credits", "SilverLab 0.39.2 — О приложении и лицензии"),
+                    AppStrings.tr("SilverLab 0.40.1 — About & Credits", "SilverLab 0.40.1 — О приложении и лицензии"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp
                 )
@@ -1265,6 +1512,80 @@ private fun TabChip(
             fontSize = 10.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ShootingIconToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) activeColor.copy(alpha = 0.16f) else Color(0xFF1C1C24))
+            .border(
+                1.dp,
+                if (active) activeColor else Color(0xFF343442),
+                RoundedCornerShape(12.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeColor else Color(0xFF9A9AA8),
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = if (active) activeColor else Color(0xFF9A9AA8),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 7.5.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun AppSettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp
+            )
+            Text(
+                text = subtitle,
+                color = Color(0xFF8E8E9C),
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = SafelightAmber)
         )
     }
 }

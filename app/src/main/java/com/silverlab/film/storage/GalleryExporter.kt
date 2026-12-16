@@ -3,12 +3,18 @@ package com.silverlab.film.storage
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Gainmap
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -19,12 +25,76 @@ import java.util.UUID
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+/**
+ * Full processing & troubleshooting telemetry embedded into EXIF UserComment (even on Ultra HDR
+ * JPEGs via safe APP1 splicing) and optionally rendered onto the native-style darkroom watermark.
+ */
+data class ExportMetadata(
+    val stockId: String,
+    val stockName: String,
+    val process: String,
+    val profileMode: String,
+    val scannerId: String,
+    val scannerName: String,
+    val paperLutMode: String,
+    val outputLutId: String?,
+    val recipeId: String?,
+    val userEv: Float,
+    val autoEv: Float,
+    val chemicalPushStops: Float,
+    val printContrast: Float,
+    val grainScale: Float,
+    val grainMode: String,
+    val halationScale: Float,
+    val scannerWb: Float,
+    val chromaDenoise: Float,
+    val filmFormat: String,
+    val vintageLens: Boolean,
+    val ultraHdr: Boolean,
+    val watermark: Boolean,
+    val dateStamp: Boolean = false,
+    val burstFrameCount: Int,
+    val sceneCct: Int,
+    val deviceTier: String,
+    val gpuBackend: String,
+    val monteCarloRays: Int,
+    val developMs: Long,
+    val vkFftMs: Long = 0L,
+    val vkGrainMs: Long = 0L,
+    val isCrop: Boolean = false,
+    val cropZoom: Int = 1,
+    val sourceDngName: String? = null
+) {
+    /** Compact, greppable key=value string written into EXIF UserComment for bug reports & repro. */
+    fun toExifUserComment(softwareTag: String): String = buildString {
+        append(softwareTag)
+        append(" | stock=").append(stockId).append("(").append(profileMode).append(")")
+        append(" | scanner=").append(scannerId).append("(").append(paperLutMode).append(")")
+        if (!outputLutId.isNullOrBlank()) append(" | lut=").append(outputLutId)
+        if (!recipeId.isNullOrBlank()) append(" | recipe=").append(recipeId)
+        append(String.format(Locale.US, " | ev=%+.2f(u%+.2f,a%+.2f)", userEv + autoEv, userEv, autoEv))
+        append(String.format(Locale.US, " | push=%+.1f | contrast=%.2f | wb=%.2f", chemicalPushStops, printContrast, scannerWb))
+        append(String.format(Locale.US, " | grain=%.2f(%s,%s) | hal=%.2f | denoise=%.2f", grainScale, grainMode, filmFormat, halationScale, chromaDenoise))
+        append(" | cct=").append(sceneCct).append("K | burst=").append(burstFrameCount).append("x")
+        append(" | gpu=").append(gpuBackend).append(" | rays=").append(monteCarloRays).append(" | ms=").append(developMs)
+        if (vkFftMs > 0L || vkGrainMs > 0L) append(" | vkMs=").append(vkFftMs).append("+").append(vkGrainMs)
+        append(" | tier=").append(deviceTier)
+        append(" | uhdr=").append(if (ultraHdr) 1 else 0)
+        append(" | vintage=").append(if (vintageLens) 1 else 0)
+        append(" | wm=").append(if (watermark) 1 else 0)
+        append(" | ds=").append(if (dateStamp) 1 else 0)
+        if (isCrop) append(" | crop=").append(cropZoom).append("x")
+        if (!sourceDngName.isNullOrBlank()) append(" | src=").append(sourceDngName)
+    }
+}
+
 object GalleryExporter {
-    private const val SOFTWARE_TAG = "SilverLab 0.39.2"
+    const val SOFTWARE_TAG = "SilverLab 0.40.1"
 
     /**
      * Writes a JPEG (or ISO 21496-1 Ultra HDR Gain Map JPEG on Android 14+ when [ultraHdr] is true)
-     * into Pictures/SilverLab via MediaStore.
+     * into Pictures/SilverLab via MediaStore, embedding full diagnostic EXIF into BOTH standard
+     * and Ultra HDR JPEGs without corrupting the trailing MPF Gainmap stream.
      */
     fun saveToGallery(
         context: Context,
@@ -38,10 +108,13 @@ object GalleryExporter {
         focalLengthMm: Float? = null,
         capturedAtMs: Long? = null,
         ultraHdr: Boolean = false,
-        isSlideOrHalationStock: Boolean = false
+        isSlideOrHalationStock: Boolean = false,
+        watermark: Boolean = false,
+        dateStamp: Boolean = false,
+        metadata: ExportMetadata? = null
     ): String {
-        val now = Date()
-        val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
+        val now = if (capturedAtMs != null && capturedAtMs > 0L) Date(capturedAtMs) else Date()
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val unique = UUID.randomUUID().toString().replace("-", "").take(6)
         val useUltraHdr = ultraHdr && !isNegative && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val suffix = when {
@@ -63,10 +136,31 @@ object GalleryExporter {
             ?: throw IllegalStateException("Failed to create MediaStore entry")
 
         val tmpFile = File(context.cacheDir, "sl_export_${ts}_${unique}.jpg")
+        val exifSeedFile = File(context.cacheDir, "sl_exif_${ts}_${unique}.jpg")
+        var stampedBmp: Bitmap? = null
+        var watermarkedBmp: Bitmap? = null
         try {
-            var exportBmp = bitmap
+            val frameBmp = if (dateStamp && !isNegative) {
+                applyQuartzDateStamp(bitmap, now).also { stampedBmp = it }
+            } else {
+                bitmap
+            }
+            val baseBmp = if (watermark && !isNegative) {
+                applyDarkroomWatermark(
+                    src = frameBmp,
+                    metadata = metadata,
+                    iso = iso,
+                    exposureTimeNs = exposureTimeNs,
+                    fNumber = fNumber,
+                    focalLengthMm = focalLengthMm
+                ).also { watermarkedBmp = it }
+            } else {
+                frameBmp
+            }
+
+            var exportBmp = baseBmp
             if (useUltraHdr && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                exportBmp = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                exportBmp = baseBmp.copy(Bitmap.Config.ARGB_8888, true)
                 exportBmp.gainmap = buildFilmGainmap(exportBmp, isSlideOrHalationStock)
             }
             FileOutputStream(tmpFile).use { out ->
@@ -74,16 +168,36 @@ object GalleryExporter {
                     throw IllegalStateException("JPEG compression failed")
                 }
             }
-            if (exportBmp !== bitmap) {
+            if (exportBmp !== baseBmp) {
                 exportBmp.recycle()
             }
-            // Note: ExifInterface 1.3.7 rewrites the primary JPEG and strips trailing MPF gainmap
-            // images after EOI, so for Ultra HDR we preserve the intact ISO 21496-1 MPF stream.
+
+            val finalDesc = description.ifBlank { "SilverLab $stockId" }
+            val userComment = metadata?.toExifUserComment(SOFTWARE_TAG)
+                ?: "$SOFTWARE_TAG | stock=$stockId | desc=$finalDesc"
+
             if (!useUltraHdr) {
                 writeExif(
                     file = tmpFile,
                     date = now,
-                    description = description.ifBlank { "SilverLab $stockId" },
+                    description = finalDesc,
+                    userComment = userComment,
+                    iso = iso,
+                    exposureTimeNs = exposureTimeNs,
+                    fNumber = fNumber,
+                    focalLengthMm = focalLengthMm
+                )
+            } else {
+                // ExifInterface rewrites the primary image and drops trailing MPF gainmap images after EOI.
+                // Instead, generate a valid APP1 Exif segment on a 1x1 seed JPEG and splice it right after
+                // SOI (0xFF 0xD8): MPF offsets are relative to the APP2 MPF header itself, so both Ultra HDR
+                // Gainmap AND full diagnostic EXIF remain 100% intact.
+                injectExifIntoUltraHdrFile(
+                    uhdrFile = tmpFile,
+                    seedFile = exifSeedFile,
+                    date = now,
+                    description = finalDesc,
+                    userComment = userComment,
                     iso = iso,
                     exposureTimeNs = exposureTimeNs,
                     fNumber = fNumber,
@@ -106,8 +220,196 @@ object GalleryExporter {
             }
             throw e
         } finally {
+            stampedBmp?.recycle()
+            watermarkedBmp?.recycle()
             tmpFile.delete()
+            exifSeedFile.delete()
         }
+    }
+
+    /**
+     * Imprints an authentic 1990s 35mm point-and-shoot quartz LED date stamp (`'26 12 16`)
+     * in the bottom-right corner with warm red-orange emulsion halation glow.
+     */
+    fun applyQuartzDateStamp(src: Bitmap, date: Date): Bitmap {
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val w = out.width.toFloat()
+        val h = out.height.toFloat()
+        val shortSide = minOf(w, h)
+        val stampText = SimpleDateFormat("''yy MM dd", Locale.US).format(date)
+        val textSize = (shortSide * 0.036f).coerceIn(22f, 118f)
+        val marginX = w * 0.055f
+        val marginY = h * 0.048f
+
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.textSize = textSize
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+            letterSpacing = 0.14f
+        }
+        val x = w - marginX
+        val y = h - marginY
+
+        // 3-layer optical emulsion bloom (deep red outer halo -> orange core -> warm amber center)
+        val glowOuter = Paint(basePaint).apply {
+            color = Color.argb(120, 255, 52, 12)
+            setShadowLayer(textSize * 0.42f, 0f, 0f, Color.argb(185, 255, 42, 0))
+        }
+        val glowMid = Paint(basePaint).apply {
+            color = Color.argb(215, 255, 118, 34)
+            setShadowLayer(textSize * 0.16f, 0f, 0f, Color.argb(220, 255, 92, 18))
+        }
+        val coreHot = Paint(basePaint).apply {
+            color = Color.argb(235, 255, 214, 148)
+        }
+        canvas.drawText(stampText, x, y, glowOuter)
+        canvas.drawText(stampText, x, y, glowMid)
+        canvas.drawText(stampText, x, y, coreHot)
+        return out
+    }
+
+    /**
+     * Renders a native-camera-style darkroom footer strip below [src] without cropping the frame.
+     * Left: SilverLab film-canister emblem + Stock / Scanner.
+     * Right: Shooting & processing telemetry (lens, aperture, shutter, ISO, burst, push, GPU).
+     */
+    fun applyDarkroomWatermark(
+        src: Bitmap,
+        metadata: ExportMetadata?,
+        iso: Int?,
+        exposureTimeNs: Long?,
+        fNumber: Float?,
+        focalLengthMm: Float?
+    ): Bitmap {
+        val w = src.width
+        val h = src.height
+        val barH = (minOf(w, h) * 0.082f).roundToInt().coerceIn(96, 260)
+        val out = Bitmap.createBitmap(w, h + barH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.rgb(14, 14, 18))
+        canvas.drawBitmap(src, 0f, 0f, null)
+
+        val padX = (w * 0.036f).coerceAtLeast(24f)
+        val barTop = h.toFloat()
+
+        // Subtle darkroom divider hairline
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(42, 42, 52)
+            strokeWidth = (barH * 0.012f).coerceAtLeast(1.5f)
+        }
+        canvas.drawLine(0f, barTop, w.toFloat(), barTop, linePaint)
+
+        // Left: Minimalist 35mm film-canister emblem
+        val iconH = barH * 0.48f
+        val iconW = iconH * 0.72f
+        val iconX = padX
+        val iconY = barTop + (barH - iconH) * 0.5f
+        val amber = Color.rgb(232, 141, 79)
+        val canisterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(34, 34, 42) }
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = amber }
+        val spoolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(180, 180, 192) }
+        // Spool top cap
+        canvas.drawRoundRect(
+            RectF(iconX + iconW * 0.28f, iconY - iconH * 0.12f, iconX + iconW * 0.72f, iconY + iconH * 0.08f),
+            iconW * 0.12f, iconW * 0.12f, spoolPaint
+        )
+        // Canister body
+        canvas.drawRoundRect(
+            RectF(iconX, iconY, iconX + iconW, iconY + iconH),
+            iconW * 0.18f, iconW * 0.18f, canisterPaint
+        )
+        // Amber film band
+        canvas.drawRect(
+            iconX + iconW * 0.08f,
+            iconY + iconH * 0.24f,
+            iconX + iconW * 0.92f,
+            iconY + iconH * 0.74f,
+            accentPaint
+        )
+
+        val textX = iconX + iconW + padX * 0.55f
+        val titleSize = (barH * 0.24f).coerceIn(18f, 58f)
+        val subSize = (barH * 0.165f).coerceIn(13f, 40f)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = titleSize
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            letterSpacing = 0.04f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(166, 166, 178)
+            textSize = subSize
+            typeface = Typeface.MONOSPACE
+        }
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = amber
+            textSize = subSize
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+
+        val stockTitle = (metadata?.stockName ?: "SILVERLAB FILM").uppercase(Locale.US)
+        val scannerSub = buildString {
+            append("SILVERLAB")
+            if (metadata != null) {
+                append(" • ").append(metadata.scannerName)
+                append(" • ").append(metadata.filmFormat)
+                if (!metadata.outputLutId.isNullOrBlank()) {
+                    append(" • LUT")
+                }
+            }
+        }
+        val yLine1 = barTop + barH * 0.44f
+        val yLine2 = barTop + barH * 0.75f
+        canvas.drawText(stockTitle, textX, yLine1, titlePaint)
+        canvas.drawText(scannerSub, textX, yLine2, subPaint)
+
+        // Right: Camera optical & lab telemetry
+        val rightTitlePaint = Paint(titlePaint).apply {
+            textAlign = Paint.Align.RIGHT
+            textSize = (barH * 0.20f).coerceIn(15f, 48f)
+            color = Color.rgb(230, 230, 238)
+        }
+        val rightSubPaint = Paint(brandPaint).apply {
+            textAlign = Paint.Align.RIGHT
+            textSize = (barH * 0.155f).coerceIn(12f, 36f)
+        }
+
+        val camParts = mutableListOf<String>()
+        if (focalLengthMm != null && focalLengthMm > 0f) {
+            camParts += String.format(Locale.US, "%.1fmm", focalLengthMm)
+        }
+        if (fNumber != null && fNumber > 0f) {
+            camParts += String.format(Locale.US, "f/%.1f", fNumber)
+        }
+        if (exposureTimeNs != null && exposureTimeNs > 0L) {
+            camParts += formatShutterReadable(exposureTimeNs)
+        }
+        if (iso != null && iso > 0) {
+            camParts += "ISO $iso"
+        }
+        val rightLine1 = if (camParts.isNotEmpty()) camParts.joinToString("  ") else "RAW_SENSOR"
+
+        val labParts = mutableListOf<String>()
+        if (metadata != null) {
+            labParts += if (metadata.burstFrameCount > 1) "${metadata.burstFrameCount}× RAW" else "1× RAW"
+            if (kotlin.math.abs(metadata.chemicalPushStops) >= 0.05f) {
+                labParts += String.format(Locale.US, "PUSH %+.1f", metadata.chemicalPushStops)
+            }
+            labParts += String.format(Locale.US, "EV %+.2f", metadata.userEv + metadata.autoEv)
+            labParts += metadata.gpuBackend
+        } else {
+            labParts += SOFTWARE_TAG
+        }
+        val rightLine2 = labParts.joinToString(" • ")
+
+        val rightX = w - padX
+        canvas.drawText(rightLine1, rightX, yLine1, rightTitlePaint)
+        canvas.drawText(rightLine2, rightX, yLine2, rightSubPaint)
+
+        return out
     }
 
     /**
@@ -162,11 +464,122 @@ object GalleryExporter {
         }
     }
 
+    /**
+     * Generates a standards-compliant APP1 (Exif\0\0) segment via ExifInterface on a tiny 1x1 JPEG
+     * and splices it right after SOI in [uhdrFile], preserving APP1 XMP, APP2 MPF and trailing
+     * ISO 21496-1 Gainmap bytes untouched.
+     */
+    private fun injectExifIntoUltraHdrFile(
+        uhdrFile: File,
+        seedFile: File,
+        date: Date,
+        description: String,
+        userComment: String,
+        iso: Int?,
+        exposureTimeNs: Long?,
+        fNumber: Float?,
+        focalLengthMm: Float?
+    ) {
+        try {
+            val tiny = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            FileOutputStream(seedFile).use { out ->
+                tiny.compress(Bitmap.CompressFormat.JPEG, 50, out)
+            }
+            tiny.recycle()
+            writeExif(
+                file = seedFile,
+                date = date,
+                description = description,
+                userComment = userComment,
+                iso = iso,
+                exposureTimeNs = exposureTimeNs,
+                fNumber = fNumber,
+                focalLengthMm = focalLengthMm
+            )
+            val app1Exif = extractApp1ExifSegment(seedFile.readBytes()) ?: return
+            val uhdrBytes = uhdrFile.readBytes()
+            val merged = spliceApp1ExifIntoJpeg(uhdrBytes, app1Exif) ?: return
+            uhdrFile.writeBytes(merged)
+        } catch (_: Exception) {
+            // Best-effort: never fail an Ultra HDR save if EXIF splicing encounters an unexpected layout
+        }
+    }
+
+    /** Extracts the raw `FF E1 [lenHi lenLo] Exif\0\0 ...` APP1 segment from a JPEG byte array. */
+    internal fun extractApp1ExifSegment(jpeg: ByteArray): ByteArray? {
+        if (jpeg.size < 4 || (jpeg[0].toInt() and 0xFF) != 0xFF || (jpeg[1].toInt() and 0xFF) != 0xD8) return null
+        var pos = 2
+        while (pos + 4 <= jpeg.size) {
+            if ((jpeg[pos].toInt() and 0xFF) != 0xFF) break
+            val marker = jpeg[pos + 1].toInt() and 0xFF
+            if (marker == 0xDA || marker == 0xD9) break // SOS or EOI
+            val segLen = ((jpeg[pos + 2].toInt() and 0xFF) shl 8) or (jpeg[pos + 3].toInt() and 0xFF)
+            if (segLen < 2 || pos + 2 + segLen > jpeg.size) break
+            if (marker == 0xE1 && segLen >= 8 &&
+                jpeg[pos + 4] == 'E'.code.toByte() &&
+                jpeg[pos + 5] == 'x'.code.toByte() &&
+                jpeg[pos + 6] == 'i'.code.toByte() &&
+                jpeg[pos + 7] == 'f'.code.toByte() &&
+                jpeg[pos + 8] == 0.toByte() &&
+                jpeg[pos + 9] == 0.toByte()
+            ) {
+                return jpeg.copyOfRange(pos, pos + 2 + segLen)
+            }
+            pos += 2 + segLen
+        }
+        return null
+    }
+
+    /**
+     * Inserts [app1ExifSegment] right after SOI (`FF D8`) of [jpeg], replacing any pre-existing
+     * `Exif\0\0` APP1 segment while keeping XMP APP1, MPF APP2, image scan, and trailing Gainmap JPEG
+     * byte-for-byte intact.
+     */
+    internal fun spliceApp1ExifIntoJpeg(jpeg: ByteArray, app1ExifSegment: ByteArray): ByteArray? {
+        if (jpeg.size < 4 || (jpeg[0].toInt() and 0xFF) != 0xFF || (jpeg[1].toInt() and 0xFF) != 0xD8) return null
+        var existingStart = -1
+        var existingEnd = -1
+        var pos = 2
+        while (pos + 4 <= jpeg.size) {
+            if ((jpeg[pos].toInt() and 0xFF) != 0xFF) break
+            val marker = jpeg[pos + 1].toInt() and 0xFF
+            if (marker == 0xDA || marker == 0xD9) break
+            val segLen = ((jpeg[pos + 2].toInt() and 0xFF) shl 8) or (jpeg[pos + 3].toInt() and 0xFF)
+            if (segLen < 2 || pos + 2 + segLen > jpeg.size) break
+            if (marker == 0xE1 && segLen >= 8 &&
+                jpeg[pos + 4] == 'E'.code.toByte() &&
+                jpeg[pos + 5] == 'x'.code.toByte() &&
+                jpeg[pos + 6] == 'i'.code.toByte() &&
+                jpeg[pos + 7] == 'f'.code.toByte() &&
+                jpeg[pos + 8] == 0.toByte() &&
+                jpeg[pos + 9] == 0.toByte()
+            ) {
+                existingStart = pos
+                existingEnd = pos + 2 + segLen
+                break
+            }
+            pos += 2 + segLen
+        }
+
+        val out = ByteArrayOutputStream(jpeg.size + app1ExifSegment.size)
+        if (existingStart >= 2 && existingEnd > existingStart) {
+            out.write(jpeg, 0, existingStart)
+            out.write(app1ExifSegment)
+            out.write(jpeg, existingEnd, jpeg.size - existingEnd)
+        } else {
+            out.write(jpeg, 0, 2) // SOI
+            out.write(app1ExifSegment)
+            out.write(jpeg, 2, jpeg.size - 2)
+        }
+        return out.toByteArray()
+    }
+
     /** EXIF is best-effort metadata: an embedding failure must not lose the exported photo. */
     private fun writeExif(
         file: File,
         date: Date,
         description: String,
+        userComment: String,
         iso: Int?,
         exposureTimeNs: Long?,
         fNumber: Float?,
@@ -175,9 +588,10 @@ object GalleryExporter {
         try {
             val exif = ExifInterface(file.absolutePath)
             exif.setAttribute(ExifInterface.TAG_MAKE, "SilverLab")
-            exif.setAttribute(ExifInterface.TAG_MODEL, "SilverLab Film Emulsion Engine")
+            exif.setAttribute(ExifInterface.TAG_MODEL, "SilverLab Film Emulsion Engine (${Build.MODEL})")
             exif.setAttribute(ExifInterface.TAG_SOFTWARE, SOFTWARE_TAG)
             exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, description)
+            exif.setAttribute(ExifInterface.TAG_USER_COMMENT, userComment)
             val dateTime = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(date)
             exif.setAttribute(ExifInterface.TAG_DATETIME, dateTime)
             exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, dateTime)
@@ -215,6 +629,15 @@ object GalleryExporter {
         } else {
             val num = (sec * 1000.0).roundToInt().coerceAtLeast(1)
             "$num/1000"
+        }
+    }
+
+    private fun formatShutterReadable(ns: Long): String {
+        val sec = ns / 1_000_000_000.0
+        return if (sec > 0.0 && sec < 0.5) {
+            "1/${(1.0 / sec).roundToInt().coerceAtLeast(1)}s"
+        } else {
+            String.format(Locale.US, "%.1fs", sec)
         }
     }
 

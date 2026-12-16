@@ -56,6 +56,9 @@ object AppStrings {
     }
     val slUltraHdr get() = tr("ULTRA HDR EXPORT (OLED GAIN MAP)", "ЭКСПОРТ ULTRA HDR (OLED GAIN MAP)")
     val slVintageLens get() = tr("VINTAGE 35MM LENS (COS⁴ + CA)", "ВИНТАЖНЫЙ 35ММ ОБЪЕКТИВ (COS⁴ + ХА)")
+    val slWatermark get() = tr("FILM WATERMARK STRIP (LOGO + EXIF)", "ВОДЯНОЙ ЗНАК (ЛОГО + ПАРАМЕТРЫ)")
+    val slDateStamp get() = tr("35MM QUARTZ DATE STAMP ('26 12 16)", "35ММ ДАТА-ШТАМП ('26 12 16)")
+    val compare get() = tr("COMPARE", "СРАВНИТЬ")
     val slHalation get() = tr("ANTI-HALATION BASE BOUNCE", "ОРЕОЛ ГАЛЯЦИИ ПОДЛОЖКИ")
     val slPrintContrast get() = tr("SCANNER / PAPER GRADE CONTRAST", "КОНТРАСТ СКАНЕРА / БУМАГИ")
     val slChromaDenoise get() = tr("CMOS SENSOR CHROMA NOISE CLEAN", "ОЧИСТКА ЦВЕТНОГО ШУМА МАТРИЦЫ")

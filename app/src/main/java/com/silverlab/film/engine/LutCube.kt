@@ -48,6 +48,22 @@ data class LutCube(
         val u = normalized(x, 0)
         val v = normalized(y, 1)
         val w = normalized(z, 2)
+        return sampleNormalized(u, v, w)
+    }
+
+    /**
+     * SLL1 3D cubes store Blue on the fastest axis (u) and Red on the slowest axis (w)
+     * (`index = iB + n*iG + n^2*iR`), while [inLo]/[inHi] are ordered (R, G, B).
+     * Use this helper for physical RGB lookups so R/G/B axes map to the correct cube dimensions.
+     */
+    fun sampleRgb(r: Float, g: Float, b: Float): FloatArray {
+        val u = normalized(b, 2)
+        val v = normalized(g, 1)
+        val w = normalized(r, 0)
+        return sampleNormalized(u, v, w)
+    }
+
+    private fun sampleNormalized(u: Float, v: Float, w: Float): FloatArray {
         val fx = u * (n - 1)
         val fy = v * (n - 1)
         val fz = w * (n - 1)
@@ -89,12 +105,81 @@ data class LutCube(
     }
 }
 
+/** Virtual darkroom enlarger calibration (CMY printer lights + paper black-floor compensation). */
+data class EnlargerCalibration(
+    val densityScale: FloatArray,
+    val printerBias: FloatArray,
+    val paperFloor: FloatArray
+)
+
 /** A stock-matched paper stage: C1 (density above base -> paper log exposure) + C2 (log exposure -> linear paper RGB). */
 data class PaperLutPair(
     val stockId: String,
     val c1: LutCube,
     val c2: LutCube
-)
+) {
+    @Volatile
+    private var cachedProfileKey: String? = null
+    @Volatile
+    private var cachedCalibration: EnlargerCalibration? = null
+
+    /**
+     * Computes exact virtual-enlarger CMY printer-light offsets so that neutral 18% scene grey
+     * (H = 0.18) maps through C1(physical_density_above_base) + printerBias -> C2(...) to
+     * exact neutral 18% linear print reflectance, and subtracts 78% of paper base flare [c2.outLo].
+     */
+    fun computeEnlargerCalibration(profile: FilmProfileData?): EnlargerCalibration {
+        val key = profile?.id ?: "__analytic__"
+        val hit = cachedCalibration
+        if (hit != null && cachedProfileKey == key) return hit
+
+        val densityScale = FloatArray(3) { c ->
+            if (profile != null) {
+                val curve = profile.curveForChannel(c)
+                val whiteNorm = profile.whiteNormalizedDensity()[c].coerceAtLeast(1e-4f)
+                (whiteNorm * (curve.densityMax - curve.densityMin)).coerceIn(0.4f, c1.inHi[c])
+            } else {
+                (c1.inHi[c] * 0.55f).coerceAtLeast(0.5f)
+            }
+        }
+
+        val midAboveBase = FloatArray(3) { c ->
+            if (profile != null) {
+                val curve = profile.curveForChannel(c)
+                (curve.densityAt(0f) - curve.densityMin).coerceIn(0f, c1.inHi[c])
+            } else {
+                densityScale[c] * 0.58f
+            }
+        }
+        val rawLogE = c1.sampleRgb(midAboveBase[0], midAboveBase[1], midAboveBase[2])
+
+        val paperFloor = FloatArray(3) { c -> (c2.outLo[c] * 0.78f).coerceIn(0f, 0.08f) }
+        val targetPrint = FloatArray(3) { c -> 0.18f * (1f - paperFloor[c]) + paperFloor[c] }
+
+        // Coordinate bisection on C2 (monotonically decreasing with paper log exposure)
+        val targetLogE = FloatArray(3) { 0f }
+        repeat(5) {
+            for (c in 0..2) {
+                var lo = c2.inLo[c]
+                var hi = c2.inHi[c]
+                repeat(24) {
+                    val mid = 0.5f * (lo + hi)
+                    val p = targetLogE.copyOf()
+                    p[c] = mid
+                    val v = c2.sampleRgb(p[0], p[1], p[2])[c]
+                    if (v > targetPrint[c]) lo = mid else hi = mid
+                }
+                targetLogE[c] = 0.5f * (lo + hi)
+            }
+        }
+
+        val printerBias = FloatArray(3) { c -> targetLogE[c] - rawLogE[c] }
+        val cal = EnlargerCalibration(densityScale, printerBias, paperFloor)
+        cachedProfileKey = key
+        cachedCalibration = cal
+        return cal
+    }
+}
 
 /** Decoder for the little-endian "SLL1" v1 LUT container written by tools/sflut_probe.py. */
 object LutCubeCodec {
@@ -232,14 +317,11 @@ object PaperLutRepository {
     }
 
     /**
-     * v0.39.2 audit (report section 14): the bundled C1/C2 cubes decode correctly, but
-     * SilverLab has no printer-balance / exposure calibration for the source print pipeline.
-     * Feeding developed densities directly into C1->C2 produces a cyan/warm cast and compressed
-     * tone (neutral input maps to cyan shadows and pale highlights). Runtime rendering therefore
-     * uses the calibrated analytic paper stage until the LUT stage is calibrated against a
-     * reference print; [pairFor] remains available for asset integrity tests and offline work.
+     * v0.40.0: SLL1 B-fastest axis order fixed (`sampleRgb` / `.bgr` in GLSL) and virtual enlarger
+     * CMY printer-light calibration (`computeEnlargerCalibration`) balances 18% grey and black floor
+     * for Kodak Endura Premier, Kodak Portra Endura, and Kodak 2383 print stock.
      */
-    const val RUNTIME_PAPER_LUT_CALIBRATED = false
+    const val RUNTIME_PAPER_LUT_CALIBRATED = true
 
     /** Pair used by the renderer: null while the sampled paper stage is uncalibrated. */
     fun renderPairFor(stock: FilmStock, scanner: ScannerProfile): PaperLutPair? =

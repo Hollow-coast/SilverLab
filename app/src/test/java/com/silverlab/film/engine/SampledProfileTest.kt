@@ -262,13 +262,37 @@ class SampledProfileTest {
         assertNotNull(PaperLutRepository.pairFor(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
         assertNotNull(PaperLutRepository.pairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT))
         assertNull(PaperLutRepository.pairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
-        // v0.39.2 audit: pair decoding/pairing stays verified, but runtime rendering falls back
-        // to the calibrated analytic paper stage until the sampled C1/C2 stage is calibrated.
-        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
-        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
-        assertNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT))
-        assertEquals("OUTPUT: ANALYTIC", PaperLutRepository.stageLabel(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
+        // v0.40.0: SLL1 B-fastest axis fixed and enlarger CMY printer-light calibration enabled!
+        assertNotNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
+        assertNotNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT))
+        assertNotNull(PaperLutRepository.renderPairFor(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT))
+        assertEquals("OUTPUT: LUT", PaperLutRepository.stageLabel(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
         assertEquals("OUTPUT: ANALYTIC", PaperLutRepository.stageLabel(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
+
+        // Verify all 3 calibrated paper LUT pairs map 18% grey -> neutral ~0.46 sRGB (no cyan cast!)
+        val calibratedChecks = listOf(
+            Triple(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT, "portra400"),
+            Triple(FilmStocks.KODAK_GOLD_200, ScannerProfiles.KODAK_PORTRA_ENDURA_LUT, "gold200"),
+            Triple(FilmStocks.KODAK_VISION3_500T, ScannerProfiles.KODAK_2383_LUT, "vision500t")
+        )
+        for ((stock, scanner, profId) in calibratedChecks) {
+            val prof = decodeAsset(profId)
+            val pair = PaperLutRepository.renderPairFor(stock, scanner)!!
+            val midSrgb = Sensitometry.renderPixelSrgb(
+                floatArrayOf(0.18f, 0.18f, 0.18f), stock, scanner,
+                sceneCct = stock.balanceCct, scannerWb = 1.0f,
+                profile = prof, paperLut = pair
+            )
+            val spread = midSrgb.max() - midSrgb.min()
+            assertTrue("${stock.id}/${scanner.id} mid-grey must be balanced (spread=$spread, rgb=${midSrgb.toList()})", spread < 0.09f)
+            assertTrue("${stock.id}/${scanner.id} mid-grey must be in midtones (${midSrgb[1]})", midSrgb[1] in 0.40f..0.52f)
+            val darkSrgb = Sensitometry.renderPixelSrgb(
+                floatArrayOf(0.01f, 0.01f, 0.01f), stock, scanner,
+                sceneCct = stock.balanceCct, scannerWb = 1.0f,
+                profile = prof, paperLut = pair
+            )
+            assertTrue("${stock.id}/${scanner.id} deep shadow must stay dark (${darkSrgb[1]})", darkSrgb[1] < 0.22f)
+        }
         PaperLutRepository.resetForTests()
         assertNull(PaperLutRepository.pairFor(FilmStocks.KODAK_PORTRA_400, ScannerProfiles.KODAK_ENDURA_PREMIER_LUT))
     }
@@ -427,8 +451,8 @@ class SampledProfileTest {
         assertTrue(spektra.contains("Modified by SilverLab"))
         assertTrue(Credits.FOTUFILM_ATTRIBUTION.contains("© MUAStudio Inc., CC BY-SA 4.0"))
         assertTrue(Credits.SPEKTRAFILM_ATTRIBUTION.contains("© MUAStudio") == false)
-        assertEquals("SILVERLAB 0.39.2", Credits.APP_VERSION_LABEL)
-        assertEquals("SilverLab 0.39.2", Credits.SOFTWARE_TAG)
+        assertEquals("SILVERLAB 0.40.1", Credits.APP_VERSION_LABEL)
+        assertEquals("SilverLab 0.40.1", Credits.SOFTWARE_TAG)
 
         // Attribution strings must not be mixed: each data set has its own credits file.
         assertFalse(spektra.contains("MUAStudio"))
@@ -438,8 +462,8 @@ class SampledProfileTest {
     @Test fun buildVersionIs34AndManifestsCarryAttribution() {
         val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("versionCode = 41"))
-        assertTrue(gradle.contains("versionName = \"0.39.2\""))
+        assertTrue(gradle.contains("versionCode = 44"))
+        assertTrue(gradle.contains("versionName = \"0.40.1\""))
         val filmManifest = File(assetsDir("filmprofiles"), "manifest.json").readText()
         assertTrue(filmManifest.contains("CC BY-SA 4.0"))
         assertTrue(filmManifest.contains("MUAStudio Inc."))
@@ -506,11 +530,11 @@ class SampledProfileTest {
     }
 
 
-    @Test fun ultraLabVulkanIsOptInOnly() {
-        assertFalse("Vulkan Ultra Lab must default to off", DevelopmentSettings().ultraLabVulkan)
-        for (recipe in LabRecipes.ALL) {
-            assertFalse("${recipe.id} must not force experimental Vulkan Ultra Lab", recipe.settings.ultraLabVulkan)
-        }
+    @Test fun defaultSettingsEnableVulkanAndVintageLens() {
+        val defaults = DevelopmentSettings()
+        assertTrue("Vulkan Ultra Lab should default to on (runtime-gated by VulkanComputeBridge.isAvailable)", defaults.ultraLabVulkan)
+        assertTrue("Vintage 35mm lens should default to on", defaults.vintageLensEnabled)
+        assertFalse("Watermark strip should default to off (opt-in)", defaults.watermarkEnabled)
     }
 
     @Test fun sampledNegativeBlackFloorIsDeepOnNoritsuAndFrontier() {
@@ -539,16 +563,21 @@ class SampledProfileTest {
     }
 
     @Test fun spectralMixIsSharedModerateAndNeutralPreserving() {
-        assertTrue("SPECTRAL_MIX=${Sensitometry.SPECTRAL_MIX}", Sensitometry.SPECTRAL_MIX in 0.20f..0.45f)
+        assertTrue("SPECTRAL_MIX=${Sensitometry.SPECTRAL_MIX}", Sensitometry.SPECTRAL_MIX in 0.20f..0.55f)
         // The final Darkroom shader must interpolate the exact same blended constant, not a literal.
         assertTrue(FilmShaders.SILVER_EMULSION_FRAG.contains("spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX}"))
+        // C-41 integral colored coupler unmix matrix must have exact 1.000 row sums (neutral white preservation).
+        val u = Sensitometry.C41_COUPLER_UNMIX
+        for (r in 0..2) {
+            assertEquals("C41_COUPLER_UNMIX row $r sum", 1.0f, u[r * 3] + u[r * 3 + 1] + u[r * 3 + 2], 1e-4f)
+        }
         // Neutral grey stays neutral under the 10-band reconstruction.
         val grey = floatArrayOf(0.18f, 0.18f, 0.18f)
         val mixed = Sensitometry.applySpectralMix(grey)
         for (c in 0..2) {
             assertEquals("neutral channel $c", 0.18f, mixed[c], 0.01f)
         }
-        // Saturated red is no longer drained as heavily as the old 0.60 blend.
+        // Saturated red is no longer drained as heavily as spectral-only.
         val red = floatArrayOf(0.6f, 0.05f, 0.03f)
         val oldBlend = Sensitometry.spectralEmulsionExposure(red)
         val mixedRed = Sensitometry.applySpectralMix(red)

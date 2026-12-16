@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,9 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -76,8 +79,10 @@ fun DarkroomScreen(
     onSettingsChange: (DevelopmentSettings) -> Unit,
     onMicroscopeChange: (Int, Offset) -> Unit,
     onTrigger3dNow: () -> Unit,
-    showOriginalRaw: Boolean = false,
-    onToggleOriginalRaw: () -> Unit = {},
+    originalRawBitmap: Bitmap? = null,
+    rawCompareMode: Int = 0, // 0 = Film, 1 = Split Curtain (RAW | FILM), 2 = Full Original RAW
+    onCycleRawCompareMode: () -> Unit = {},
+    onImportDng: (() -> Unit)? = null,
     onSaveToGallery: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -90,6 +95,7 @@ fun DarkroomScreen(
     }
 
     var activeTab by remember { mutableIntStateOf(0) }
+    var splitFraction by remember { mutableFloatStateOf(0.50f) }
 
     Column(
         modifier = Modifier
@@ -157,6 +163,16 @@ fun DarkroomScreen(
                 )
             }
 
+            if (onImportDng != null) {
+                IconButton(onClick = onImportDng) {
+                    Icon(
+                        Icons.Default.PhotoLibrary,
+                        contentDescription = "Import DNG",
+                        tint = Color(0xFFB8B8C8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             IconButton(onClick = onSaveToGallery, enabled = developedBitmap != null) {
                 Icon(Icons.Default.Download, contentDescription = "Export JPEG", tint = SafelightAmber)
             }
@@ -165,6 +181,7 @@ fun DarkroomScreen(
         // Main Film Viewport
         val latestCenter by rememberUpdatedState(microscopeCenter)
         val latestOnMicroscopeChange by rememberUpdatedState(onMicroscopeChange)
+        val latestCompareMode by rememberUpdatedState(rawCompareMode)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,8 +190,14 @@ fun DarkroomScreen(
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
                 .clipToBounds()
-                .pointerInput(microscopeZoom) {
-                    if (microscopeZoom > 1) {
+                .pointerInput(microscopeZoom, rawCompareMode == 1) {
+                    if (latestCompareMode == 1) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            splitFraction = (splitFraction + dragAmount.x / w).coerceIn(0.06f, 0.94f)
+                        }
+                    } else if (microscopeZoom > 1) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             val c = latestCenter
@@ -191,13 +214,88 @@ fun DarkroomScreen(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (developedBitmap != null) {
+            if (rawCompareMode == 2 && originalRawBitmap != null) {
+                Image(
+                    bitmap = originalRawBitmap.asImageBitmap(),
+                    contentDescription = "Original Linear RAW",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (developedBitmap != null) {
                 Image(
                     bitmap = developedBitmap.asImageBitmap(),
                     contentDescription = "Developed Film",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            // v0.40.0: Interactive Before/After Split-Screen Curtain (Left = Pure RAW, Right = Developed Film)
+            if (rawCompareMode == 1 && originalRawBitmap != null && developedBitmap != null) {
+                Image(
+                    bitmap = originalRawBitmap.asImageBitmap(),
+                    contentDescription = "Original RAW Split",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(right = size.width * splitFraction) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                )
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val x = size.width * splitFraction
+                    drawLine(
+                        color = SafelightAmber,
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 2.5.dp.toPx()
+                    )
+                    drawCircle(
+                        color = Color(0xEE141418),
+                        radius = 16.dp.toPx(),
+                        center = Offset(x, size.height * 0.5f)
+                    )
+                    drawCircle(
+                        color = SafelightAmber,
+                        radius = 16.dp.toPx(),
+                        center = Offset(x, size.height * 0.5f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                    val cy = size.height * 0.5f
+                    val d = 5.dp.toPx()
+                    drawLine(SafelightAmber, Offset(x - d * 1.4f, cy), Offset(x - d * 0.5f, cy - d), 2.dp.toPx())
+                    drawLine(SafelightAmber, Offset(x - d * 1.4f, cy), Offset(x - d * 0.5f, cy + d), 2.dp.toPx())
+                    drawLine(SafelightAmber, Offset(x + d * 1.4f, cy), Offset(x + d * 0.5f, cy - d), 2.dp.toPx())
+                    drawLine(SafelightAmber, Offset(x + d * 1.4f, cy), Offset(x + d * 0.5f, cy + d), 2.dp.toPx())
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .background(Color(0xCC16161C), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFFB8B8C8), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text("RAW", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .background(Color(0xCC1C140C), RoundedCornerShape(6.dp))
+                        .border(1.dp, SafelightAmber, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = settings.stock.name.substringAfter(" ").uppercase(Locale.US),
+                        color = SafelightAmber,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                }
             }
 
             if (microscopeZoom > 1) {
@@ -286,7 +384,7 @@ fun DarkroomScreen(
                 }
             }
 
-            if (showOriginalRaw) {
+            if (rawCompareMode == 2) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -305,7 +403,7 @@ fun DarkroomScreen(
                 }
             }
 
-            // Bottom Viewport Action Pills: ORIG | NEGATIVE | GRAIN MICROSCOPE | HQ 3D
+            // Bottom Viewport Action Pills: ORIG/SPLIT | NEGATIVE | GRAIN MICROSCOPE | HQ 3D
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -313,17 +411,37 @@ fun DarkroomScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val cmpBg = when (rawCompareMode) {
+                    1 -> Color(0xDD122826)
+                    2 -> Color(0xFFE8E8F0)
+                    else -> Color(0xDD16161A)
+                }
+                val cmpBorder = when (rawCompareMode) {
+                    1 -> MicroscopeCyan
+                    2 -> Color.White
+                    else -> Color(0xFF4A4A55)
+                }
+                val cmpTextColor = when (rawCompareMode) {
+                    1 -> MicroscopeCyan
+                    2 -> Color.Black
+                    else -> Color.White
+                }
+                val cmpLabel = when (rawCompareMode) {
+                    1 -> AppStrings.tr("A│B", "А│Б")
+                    2 -> AppStrings.tr("ORIG ●", "ОРИГ ●")
+                    else -> AppStrings.tr("ORIG", "ОРИГ")
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(if (showOriginalRaw) Color(0xFFE8E8F0) else Color(0xDD16161A))
-                        .border(1.dp, if (showOriginalRaw) Color.White else Color(0xFF4A4A55), RoundedCornerShape(20.dp))
-                        .clickable { onToggleOriginalRaw() }
+                        .background(cmpBg)
+                        .border(1.dp, cmpBorder, RoundedCornerShape(20.dp))
+                        .clickable { onCycleRawCompareMode() }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = AppStrings.tr("ORIG", "ОРИГ"),
-                        color = if (showOriginalRaw) Color.Black else Color.White,
+                        text = cmpLabel,
+                        color = cmpTextColor,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp,
@@ -332,7 +450,7 @@ fun DarkroomScreen(
                     )
                 }
                 val negLabel = when {
-                    settings.viewAsNegative && settings.stock.isReversal -> AppStrings.tr("E-6 SLIDE ●", "СЛАЙД E-6 ●")
+                    settings.viewAsNegative && settings.stock.isReversal -> AppStrings.tr("E-6 ●", "E-6 ●")
                     settings.viewAsNegative -> "${AppStrings.negative} ●"
                     else -> AppStrings.negative
                 }
@@ -342,14 +460,16 @@ fun DarkroomScreen(
                         .background(if (settings.viewAsNegative) SafelightAmber else Color(0xDD16161A))
                         .border(1.dp, SafelightAmber, RoundedCornerShape(20.dp))
                         .clickable { onSettingsChange(settings.copy(viewAsNegative = !settings.viewAsNegative)) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = negLabel,
                         color = if (settings.viewAsNegative) Color.Black else Color.White,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -370,7 +490,7 @@ fun DarkroomScreen(
                             val nextCenter = if (nextZoom == 1) Offset(0.5f, 0.5f) else microscopeCenter
                             onMicroscopeChange(nextZoom, nextCenter)
                         }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Icon(
                         Icons.Default.Search,
@@ -384,7 +504,9 @@ fun DarkroomScreen(
                         color = if (microActive) Color.Black else Color.White,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -401,7 +523,7 @@ fun DarkroomScreen(
                             }
                             onToggleAuto3d()
                         }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Icon(
                         Icons.Default.AutoAwesome,
@@ -415,7 +537,9 @@ fun DarkroomScreen(
                         color = if (auto3dMonteCarlo || is3dComplete) Color.Black else MonteCarloGold,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -998,6 +1122,74 @@ fun DarkroomScreen(
                                 Text(
                                     text = if (settings.vintageLensEnabled) AppStrings.on else AppStrings.off,
                                     color = if (settings.vintageLensEnabled) SafelightAmber else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = AppStrings.slWatermark,
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (settings.watermarkEnabled) Color(0xFF261C15) else Color(0xFF1E1E24))
+                                    .border(
+                                        1.dp,
+                                        if (settings.watermarkEnabled) SafelightAmber else Color(0xFF2E2E38),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSettingsChange(settings.copy(watermarkEnabled = !settings.watermarkEnabled)) }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.watermarkEnabled) AppStrings.on else AppStrings.off,
+                                    color = if (settings.watermarkEnabled) SafelightAmber else Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.5.sp
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = AppStrings.slDateStamp,
+                                color = Color(0xFF9A9AA6),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (settings.dateStampEnabled) Color(0xFF2B140C) else Color(0xFF1E1E24))
+                                    .border(
+                                        1.dp,
+                                        if (settings.dateStampEnabled) Color(0xFFFF6B2B) else Color(0xFF2E2E38),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSettingsChange(settings.copy(dateStampEnabled = !settings.dateStampEnabled)) }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.dateStampEnabled) AppStrings.on else AppStrings.off,
+                                    color = if (settings.dateStampEnabled) Color(0xFFFF7A3D) else Color.White,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 8.5.sp

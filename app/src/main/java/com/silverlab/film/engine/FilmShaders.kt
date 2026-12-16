@@ -337,19 +337,21 @@ void main() {
      * working resolution because the buffer is resolution-normalised.
      */
     const val EMULSION_TURBIDITY_GLSL = """
-vec4 sampleEmulsionTurbidity(sampler2D tex, vec2 uv, vec2 texel) {
+vec4 sampleEmulsionTurbidity(sampler2D tex, vec2 uv, vec2 texel, float mtfScale) {
     vec3 c0 = texture(tex, uv).rgb;
+    vec2 sc = texel * clamp(mtfScale, 0.55, 4.5);
 
-    // Ring 1 (~0.9 px radius — Green middle emulsion stratum scattering)
+    // Ring 1 (~6.5 um physical radius — Green middle emulsion stratum scattering)
+    vec2 d1 = sc * 0.48;
     vec3 r1 = 0.25 * (
-        texture(tex, uv + vec2( texel.x, 0.0)).rgb +
-        texture(tex, uv + vec2(-texel.x, 0.0)).rgb +
-        texture(tex, uv + vec2(0.0,  texel.y)).rgb +
-        texture(tex, uv + vec2(0.0, -texel.y)).rgb
+        texture(tex, uv + vec2( d1.x, 0.0)).rgb +
+        texture(tex, uv + vec2(-d1.x, 0.0)).rgb +
+        texture(tex, uv + vec2(0.0,  d1.y)).rgb +
+        texture(tex, uv + vec2(0.0, -d1.y)).rgb
     );
 
-    // Ring 2 (~1.9 px radius — Red bottom emulsion stratum scattering)
-    vec2 d2 = texel * 1.85;
+    // Ring 2 (~13.5 um physical radius — Red bottom emulsion stratum scattering)
+    vec2 d2 = sc * 1.0;
     vec3 r2 = 0.25 * (
         texture(tex, uv + vec2( d2.x,  d2.y)).rgb +
         texture(tex, uv + vec2(-d2.x,  d2.y)).rgb +
@@ -357,8 +359,8 @@ vec4 sampleEmulsionTurbidity(sampler2D tex, vec2 uv, vec2 texel) {
         texture(tex, uv + vec2(-d2.x, -d2.y)).rgb
     );
 
-    // Ring 3 (~3.8 px radius — chemical developer diffusion neighbourhood)
-    vec2 d3 = texel * 3.8;
+    // Ring 3 (~28.0 um physical radius — chemical developer diffusion / Eberhard neighbourhood)
+    vec2 d3 = sc * 2.07;
     vec3 r3 = 0.25 * (
         texture(tex, uv + vec2( d3.x, 0.0)).rgb +
         texture(tex, uv + vec2(-d3.x, 0.0)).rgb +
@@ -413,7 +415,7 @@ vec3 spectralEmulsionExposure(vec3 linRgb) {
 }
 
 void main() {
-    fragColor = sampleEmulsionTurbidity(uLinearTex, vUv, uTexelSize);
+    fragColor = sampleEmulsionTurbidity(uLinearTex, vUv, uTexelSize, 1.85);
 }
 """
 
@@ -468,6 +470,9 @@ uniform vec3 uC2InLo;
 uniform vec3 uC2InHi;
 uniform float uC1N;
 uniform float uC2N;
+uniform vec3 uPaperDensityScale;
+uniform vec3 uPaperPrinterBias;
+uniform vec3 uPaperFloor;
 
 // Datasheet Film Stock physics
 uniform int uIsMonochrome;
@@ -790,16 +795,18 @@ float sampledAnchoredDensity(float H, int row) {
     return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
 }
 
-/** v3.4: sampled paper/output stage: C1 (film density above base -> paper log exposure) then
- *  C2 (paper log exposure -> linear print RGB). Texture coordinates are mapped to texel centres
- *  so GL_LINEAR 3D filtering reproduces the JVM reference trilinear sampler. */
-vec3 lookupPaperLut(vec3 aboveBase) {
+/** v0.40.0: calibrated optical paper/print stage: C1 (physical density above base -> paper log
+ *  exposure + enlarger CMY printer-light bias) then C2 (paper log exposure -> linear print RGB).
+ *  SLL1 cubes store Blue on the fastest axis (u) and Red on the slowest axis (w), so we sample .bgr. */
+vec3 lookupPaperLut(vec3 anchoredD) {
+    vec3 aboveBase = clamp(anchoredD, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
     vec3 t1 = clamp((aboveBase - uC1InLo) / max(uC1InHi - uC1InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
     t1 = (t1 * (uC1N - 1.0) + 0.5) / max(uC1N, 1.0);
-    vec3 logE = texture(uPaperLutC1, t1).rgb;
+    vec3 logE = texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias;
     vec3 t2 = clamp((logE - uC2InLo) / max(uC2InHi - uC2InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
     t2 = (t2 * (uC2N - 1.0) + 0.5) / max(uC2N, 1.0);
-    return max(texture(uPaperLutC2, t2).rgb, vec3(0.0));
+    vec3 rawPrint = max(texture(uPaperLutC2, t2.bgr).rgb, vec3(0.0));
+    return clamp((rawPrint - uPaperFloor) / max(vec3(1.0) - uPaperFloor, vec3(0.1)), vec3(0.0), vec3(1.0));
 }
 
 vec3 linearToSrgb(vec3 c) {
@@ -893,10 +900,13 @@ void main() {
     float pushScale = max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE});
 
     // Sample depth-scattered emulsion exposure + chemical activity field (alpha).
-    // F-01: the turbidity field is evaluated inline from the immutable denoised linear buffer
-    // (uTurbidTex == bufB) instead of being written back over the raw linear buffer.
+    // v0.40.0: physical micron-anchored MTF (13.5 um red scattering relative to 24mm * uFormatScale
+    // film gate short side), so 35mm / 6x6 / 4x5 and Preview / 4096px Export share identical sharpness.
+    float shortSide = min(uFullFilmSize.x, uFullFilmSize.y);
+    float formatScale = max(uFormatScale, 0.25);
+    float mtfScale = (shortSide / (24000.0 * formatScale)) * 13.5;
     vec2 filmTexel = 1.0 / max(uFullFilmSize, vec2(1.0));
-    vec4 turbidCenter = sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel);
+    vec4 turbidCenter = sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel, mtfScale);
     vec3 linScattered = turbidCenter.rgb * expMult;
 
     // v3.7: Optional Vintage 35mm Lens Simulation (cos^4 vignetting + corner softness + lateral CA)
@@ -950,11 +960,9 @@ void main() {
 
     // Physical grain lattice: anchored to the film gate short side (24 mm for 35 mm full frame)
     // grainScale = 1.0) and capped so cells stay >= 1.25 output pixels (no aliasing in previews).
-    float shortSide = min(uFullFilmSize.x, uFullFilmSize.y);
     vec2 aspect = uFullFilmSize / max(shortSide, 1.0);
     float grainScaleClamped = max(uGrainScale, 0.0);
     float cropSpan = max(uCropRect.z, uCropRect.w);
-    float formatScale = max(uFormatScale, 0.25);
     float cellsPhysical = 2800.0 * formatScale / max(uCrystalRadius * max(grainScaleClamped, 0.05), 0.05);
     float cellsNyquist = 0.80 * min(uOutputSize.x, uOutputSize.y) / max(cropSpan, 0.01);
     float cellsAcross = min(cellsPhysical, cellsNyquist);
@@ -1076,8 +1084,7 @@ void main() {
             outColor = linearToSrgb(pow(vec3(10.0), -filmD));
         }
     } else if (uHasPaperLut == 1) {
-        vec3 aboveBase = clamp(developedD, vec3(0.0), vec3(1.0)) * (effDMax - effDMin);
-        outColor = linearToSrgb(lookupPaperLut(aboveBase));
+        outColor = linearToSrgb(lookupPaperLut(developedD));
     } else if (uIsMonochrome == 1) {
         float dMono = clamp(developedD.r, 0.0, 1.0);
         float dWhite = (uHasSampledProfile == 1)
@@ -1094,6 +1101,15 @@ void main() {
             ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
             : hdNormalizedDensity(vec3(1.0), effGamma);
         vec3 p = densityToPrint(clamp(developedD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
+        // v0.40.0: C-41 integral colored coupler unmixing (row-sum = 1.000; compensates pre-H&D
+        // 10-band spectral overlap in midtones while tapering smoothly near specular white).
+        const mat3 C41_UNMIX = mat3(
+            1.19866, -0.11224, -0.00290,
+            -0.19760, 1.23953, -0.10866,
+            -0.00106, -0.12729, 1.11155
+        );
+        float unmixFade = 1.0 - smoothstep(0.82, 1.0, max(p.r, max(p.g, p.b)));
+        p = mix(p, max(C41_UNMIX * p, vec3(0.0)), unmixFade);
         p = max(uScannerMatrix * p, vec3(0.0));
 
         float luma = dot(p, vec3(0.2126, 0.7152, 0.0722));

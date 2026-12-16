@@ -27,3 +27,6 @@ __pycache__/
 
 # Android NDK / CMake build artifacts
 app/.cxx/
+
+# Local engineering logs, bug reports, media, and agent handoff notes
+_devlog/

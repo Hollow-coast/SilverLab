@@ -39,8 +39,34 @@ import java.nio.ShortBuffer
 class FilmGpuEngine {
     companion object {
         private const val TAG = "FilmGpuEngine"
-        /** Camera2 lens-shading gain map application (see audit note in uploadAndLinearizeFrame). */
-        private const val APPLY_LENS_SHADING_MAP = false
+        /** v0.40.0: center-normalized Camera2 lens-shading gain map (1.0 at center, clamped [0.85..1.45]). */
+        private const val APPLY_LENS_SHADING_MAP = true
+
+        /**
+         * Normalizes a 4-channel Camera2 STATISTICS_LENS_SHADING_CORRECTION_MAP by its center texel
+         * so the optical center stays strictly at 1.0 (zero exposure/WB shift vs ExposureMatcher),
+         * while peripheral lens vignetting & corner color tint are smoothly corrected.
+         */
+        internal fun normalizeLensShadingMap(lsm: FloatArray, width: Int, height: Int): FloatArray {
+            if (width <= 0 || height <= 0 || lsm.size < width * height * 4) return lsm
+            val cx = width / 2
+            val cy = height / 2
+            val cBase = (cy * width + cx) * 4
+            val c0 = lsm[cBase].coerceAtLeast(0.25f)
+            val c1 = lsm[cBase + 1].coerceAtLeast(0.25f)
+            val c2 = lsm[cBase + 2].coerceAtLeast(0.25f)
+            val c3 = lsm[cBase + 3].coerceAtLeast(0.25f)
+            val out = FloatArray(width * height * 4)
+            var i = 0
+            while (i < out.size) {
+                out[i] = (lsm[i] / c0).coerceIn(0.85f, 1.45f)
+                out[i + 1] = (lsm[i + 1] / c1).coerceIn(0.85f, 1.45f)
+                out[i + 2] = (lsm[i + 2] / c2).coerceIn(0.85f, 1.45f)
+                out[i + 3] = (lsm[i + 3] / c3).coerceIn(0.85f, 1.45f)
+                i += 4
+            }
+            return out
+        }
     }
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -917,8 +943,9 @@ class FilmGpuEngine {
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-                val lsmFb = ByteBuffer.allocateDirect(lsm.size * 4)
-                    .order(ByteOrder.nativeOrder()).asFloatBuffer().put(lsm)
+                val normLsm = normalizeLensShadingMap(lsm, frame.lsmWidth, frame.lsmHeight)
+                val lsmFb = ByteBuffer.allocateDirect(normLsm.size * 4)
+                    .order(ByteOrder.nativeOrder()).asFloatBuffer().put(normLsm)
                 lsmFb.position(0)
                 GLES30.glTexImage2D(
                     GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
@@ -1190,12 +1217,16 @@ class FilmGpuEngine {
         if (hasPaperLut && paperLutPair != null) {
             val c1 = paperLutPair.c1
             val c2 = paperLutPair.c2
+            val cal = paperLutPair.computeEnlargerCalibration(profile)
             GLES30.glUniform3f(loc(p, "uC1InLo"), c1.inLo[0], c1.inLo[1], c1.inLo[2])
             GLES30.glUniform3f(loc(p, "uC1InHi"), c1.inHi[0], c1.inHi[1], c1.inHi[2])
             GLES30.glUniform3f(loc(p, "uC2InLo"), c2.inLo[0], c2.inLo[1], c2.inLo[2])
             GLES30.glUniform3f(loc(p, "uC2InHi"), c2.inHi[0], c2.inHi[1], c2.inHi[2])
             GLES30.glUniform1f(loc(p, "uC1N"), paperLutN1.toFloat())
             GLES30.glUniform1f(loc(p, "uC2N"), paperLutN2.toFloat())
+            GLES30.glUniform3f(loc(p, "uPaperDensityScale"), cal.densityScale[0], cal.densityScale[1], cal.densityScale[2])
+            GLES30.glUniform3f(loc(p, "uPaperPrinterBias"), cal.printerBias[0], cal.printerBias[1], cal.printerBias[2])
+            GLES30.glUniform3f(loc(p, "uPaperFloor"), cal.paperFloor[0], cal.paperFloor[1], cal.paperFloor[2])
         }
 
         GLES30.glUniform2f(loc(p, "uFullFilmSize"), linearWidth.toFloat(), linearHeight.toFloat())

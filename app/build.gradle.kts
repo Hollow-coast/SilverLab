@@ -13,8 +13,8 @@ android {
         applicationId = "com.silverlab.film"
         minSdk = 29
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.39.2"
+        versionCode = 44
+        versionName = "0.40.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

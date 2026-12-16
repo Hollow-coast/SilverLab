@@ -220,8 +220,8 @@ kernel void emulsionKernel(
     float effClumping = clamp(P.crystalClumping + 0.08f * max(P.chemicalPush, 0.0f), 0.1f, 0.92f);
     float sigmaR = clamp(0.18f + 0.22f * effClumping, 0.14f, 0.42f);
 
-    // 10-band spectral emulsion exposure
-    float3 specLin = (P.isMono == 1) ? linScattered : mix(linScattered, spectralEmulsionExposure(linScattered), 0.60f);
+    // v0.40.1: 10-band spectral emulsion exposure (0.50 weight paired with C-41 coupler unmix)
+    float3 specLin = (P.isMono == 1) ? linScattered : mix(linScattered, spectralEmulsionExposure(linScattered), 0.50f);
     float3 H = max(specLin, float3(0.0f));
     float3 normD;
     if (P.isMono == 1) {
@@ -279,6 +279,16 @@ kernel void emulsionKernel(
         float3 dWhite = hdNormalizedDensity(float3(1.0f), effGamma, P.toeSoftness, P.shoulderSoftness);
         float ge = 0.62f * max(P.paperGamma * P.printContrast, 0.35f);
         float3 p = densityToPrint(developedD, dWhite, effDMin, effDMax, ge, P.blackCrush, P.shoulderRoll, P.shadowLift, P.isReversal);
+        if (P.isMono == 0) {
+            // v0.40.1: C-41 integral colored coupler unmixing (row-sum = 1.000, damped near specular white)
+            const float3x3 C41_UNMIX = float3x3(
+                float3( 1.19866f, -0.11224f, -0.00290f),
+                float3(-0.19760f,  1.23953f, -0.10866f),
+                float3(-0.00106f, -0.12729f,  1.11155f)
+            );
+            float unmixFade = 1.0f - smoothstep(0.82f, 1.0f, max(p.r, max(p.g, p.b)));
+            p = mix(p, max(C41_UNMIX * p, float3(0.0f)), unmixFade);
+        }
         float luma = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
         p *= P.paperWhite;
         float shadowMask = (1.0f - luma) * (1.0f - luma) * smoothstep(0.0f, 0.12f, luma);

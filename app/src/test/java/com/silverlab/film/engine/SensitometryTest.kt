@@ -179,7 +179,7 @@ class SensitometryTest {
         assertTrue(src.contains("max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE})"))
         assertTrue(src.contains("${Sensitometry.PUSH_DMAX_PER_STOP} * uChemicalPush"))
         assertTrue(src.contains("${Sensitometry.GRAIN_AMP_GAIN_COLOR} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP})"))
-        assertTrue(src.contains("sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel)"))
+        assertTrue(src.contains("sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel, mtfScale)"))
         // Sanity: no unresolved template placeholder landed in the GLSL.
         assertTrue(!src.contains("Sensitometry."))
     }

@@ -16,9 +16,88 @@ import kotlin.math.abs
  * Matrices are used colorimetrically; rows are NOT re-normalised.
  */
 object ColorScience {
-    /** TIFF/EXIF LightSource codes used by DNG CalibrationIlluminant1 and Camera2 reference illuminant. */
+    /** TIFF/EXIF LightSource codes used by DNG CalibrationIlluminant1/2 and Camera2 reference illuminants. */
+    const val ILLUMINANT_STD_A = 17
+    const val ILLUMINANT_D55 = 20
     const val ILLUMINANT_D65 = 21
+    const val ILLUMINANT_D75 = 22
     const val ILLUMINANT_D50 = 23
+    const val ILLUMINANT_TUNGSTEN = 24
+
+    /** Nominal correlated colour temperature (K) for standard DNG LightSource illuminant codes. */
+    fun illuminantCct(illuminant: Int): Float = when (illuminant) {
+        17 -> 2856f   // Standard Light A
+        24 -> 3200f   // ISO Studio Tungsten
+        23 -> 5003f   // D50
+        20 -> 5503f   // D55
+        21 -> 6504f   // D65
+        22 -> 7504f   // D75
+        else -> 5500f
+    }
+
+    /**
+     * Adobe DNG 1.4 Section 6 inverse-temperature (1/CCT) interpolation between two 3x3 calibration
+     * matrices [m1] (at [ill1]) and [m2] (at [ill2]) for a scene at [sceneCct] K.
+     */
+    fun interpolateMatrixByCct(
+        m1: FloatArray,
+        ill1: Int,
+        m2: FloatArray?,
+        ill2: Int?,
+        sceneCct: Int
+    ): FloatArray {
+        if (m2 == null || m2.size != 9 || ill2 == null || m2.all { it == 0f }) return m1.copyOf()
+        val t1 = illuminantCct(ill1)
+        val t2 = illuminantCct(ill2)
+        if (abs(t1 - t2) < 50f) return m1.copyOf()
+        val invScene = 1f / sceneCct.coerceIn(1800, 15000).toFloat()
+        val inv1 = 1f / t1
+        val inv2 = 1f / t2
+        val g = ((invScene - inv2) / (inv1 - inv2)).coerceIn(0f, 1f)
+        return FloatArray(9) { i -> m1[i] * g + m2[i] * (1f - g) }
+    }
+
+    /**
+     * Full Adobe DNG 1.4 dual-illuminant colour pipeline:
+     *  1. Iteratively estimates scene CCT from [asShotNeutral] using interpolated CM1/CM2 (2 passes).
+     *  2. Interpolates ForwardMatrix1/2 (preferred) or ColorMatrix1/2 by 1/CCT.
+     *  3. Returns Pair(cameraToLinearSrgb3x3, sceneCct).
+     */
+    fun computeDualIlluminantCameraToLinearSrgb(
+        cm1: FloatArray?,
+        ill1: Int = ILLUMINANT_D65,
+        cm2: FloatArray? = null,
+        ill2: Int? = null,
+        fm1: FloatArray? = null,
+        fm2: FloatArray? = null,
+        asShotNeutral: FloatArray? = null
+    ): Pair<FloatArray, Int> {
+        val hasCm1 = cm1 != null && cm1.size == 9 && cm1.any { it != 0f }
+        val hasCm2 = cm2 != null && cm2.size == 9 && cm2.any { it != 0f } && ill2 != null
+        val hasFm1 = fm1 != null && fm1.size == 9 && fm1.any { it != 0f }
+        val hasFm2 = fm2 != null && fm2.size == 9 && fm2.any { it != 0f } && ill2 != null
+
+        var sceneCct = if (hasCm1) sceneCctFromNeutral(cm1, asShotNeutral) else 5500
+        if (hasCm1 && hasCm2 && asShotNeutral != null && asShotNeutral.size >= 3) {
+            repeat(2) {
+                val cmInterp = interpolateMatrixByCct(cm1!!, ill1, cm2, ill2, sceneCct)
+                sceneCct = sceneCctFromNeutral(cmInterp, asShotNeutral)
+            }
+        }
+
+        val matrix = when {
+            hasFm1 -> {
+                val fm = if (hasFm2) interpolateMatrixByCct(fm1!!, ill1, fm2, ill2, sceneCct) else fm1!!
+                computeCameraToLinearSrgbFromForwardMatrix(fm)
+            }
+            hasCm1 -> {
+                val cm = if (hasCm2) interpolateMatrixByCct(cm1!!, ill1, cm2, ill2, sceneCct) else cm1!!
+                computeCameraToLinearSrgb(cm, ill1, asShotNeutral)
+            }
+            else -> DEFAULT_CAMERA_TO_SRGB.copyOf()
+        }
+        return matrix to sceneCct
+    }
 
     // Bradford-adapted CIE XYZ (D50) -> Linear sRGB (D65)
     private val XYZ_D50_TO_LINEAR_SRGB = floatArrayOf(

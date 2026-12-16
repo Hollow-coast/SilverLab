@@ -210,6 +210,14 @@ object VulkanComputeBridge {
         return outBitmap
     }
 
+    @Volatile
+    var lastFftMs: Long = 0L
+        private set
+
+    @Volatile
+    var lastGrainDirMs: Long = 0L
+        private set
+
     /**
      * Runs 512x512 2D Radix-2 FFT -> Physical Lorentzian Substrate PSF -> 2D IFFT in-place on
      * an RGBA32F direct ByteBuffer. Used by FilmGpuEngine for 100% gamma/color-consistent HQ renders.
@@ -245,6 +253,7 @@ object VulkanComputeBridge {
         }
         val ms = (System.nanoTime() - t0) / 1_000_000L
         if (ok) {
+            lastFftMs = ms
             DebugLogExporter.log("Vulkan", "2D FFT Halation (512x512 PSF) finished in ${ms}ms")
         }
         return ok
@@ -311,6 +320,7 @@ object VulkanComputeBridge {
         }
         val ms = (System.nanoTime() - t0) / 1_000_000L
         if (ok) {
+            lastGrainDirMs = ms
             DebugLogExporter.log("Vulkan", "Ultra 3D Grain+DIR ${width}x${height} (${rayCount} Sobol/R2 rays, FP16=$supportsFp16) in ${ms}ms")
         }
         return ok

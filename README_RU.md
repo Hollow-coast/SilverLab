@@ -6,15 +6,15 @@
 
 **Плёночная камера и карманная фотолаборатория для Android и iOS**
 
-[![Release](https://img.shields.io/badge/release-v0.39.2--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.2)
+[![Release](https://img.shields.io/badge/release-v0.40.1--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#совместимость-с-устройствами)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#версия-для-ios-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#алгоритм-обработки)
-[![Tests](https://img.shields.io/badge/unit%20tests-99%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
+[![Tests](https://img.shields.io/badge/unit%20tests-108%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
-  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.2">
+  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1">
     <img src="https://img.shields.io/badge/⬇%20СКАЧАТЬ%20SILVERLAB%20(APK%20%2F%20IPA)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Скачать SilverLab APK / IPA" />
   </a>
 </p>
@@ -47,7 +47,7 @@
 Снимайте через минималистичный живой видоискатель с оптическим зумом и выдвижными панелями, собирайте кадры в виртуальные катушки по 36 экспозиций, сравнивайте **Оригинал RAW и проявку** при увеличении до `16×` в фотолаборатории или импортируйте DNG-файлы с любой другой камеры для офлайн-проявки.
 
 > [!NOTE]
-> SilverLab — проект с открытым исходным кодом в активной разработке (**v0.39.2 beta**). Готовые сборки для Android (`.apk`) и iOS (`.ipa`) доступны на странице [Releases](https://github.com/Hollow-coast/SilverLab/releases).
+> SilverLab — проект с открытым исходным кодом в активной разработке (**v0.40.1 beta**). Готовые сборки для Android (`.apk`) и iOS (`.ipa`) доступны на странице [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1).
 
 ---
 
@@ -166,7 +166,7 @@ SilverLab работает на **Android 10–17 (`minSdk 29`, `targetSdk 35`)*
 Нативный проект для iOS находится в [`ios/SilverLab.xcodeproj`](ios/SilverLab.xcodeproj) (iOS 17+, SwiftUI, AVFoundation 12-bit Bayer RAW и Apple ProRAW, compute-шейдеры Apple Metal в `FilmEmulsion.metal`) и использует те же профили и LUT из `app/src/main/assets/` без дублирования.
 
 - **Сборка в Xcode:** откройте `ios/SilverLab.xcodeproj`, выберите свой Apple ID в *Signing & Capabilities* и запустите на iPhone.
-- **Sideloading:** неподписанный `SilverLab-v0.38-ios-unsigned.ipa` (для AltStore / SideStore / Sideloadly) прикреплён на странице [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.39.0).
+- **Sideloading:** неподписанный `SilverLab-v0.40.1-ios.ipa` (для AltStore / SideStore / Sideloadly) прикреплён на странице [Releases](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1).
 
 ---
 
@@ -180,7 +180,7 @@ cd SilverLab
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
-Набор JVM-тестов (**90 юнит- и регрессионных тестов**) проверяет Bayer-демозаик, декодирование Lossless JPEG SOF3, цикл `DngWriter → DngDecoder`, поблочный Burst RAW стекинг, C1-сплайны Fotufilm, 6-тетраэдральную интерполяцию 3D LUT, 7-EV таблицы и целостность лицензионной атрибуции.
+Набор JVM-тестов (**108 юнит- и регрессионных тестов**) проверяет Bayer-демозаик, декодирование Lossless JPEG SOF3, цикл `DngWriter → DngDecoder`, поблочный Burst RAW стекинг, C1-сплайны Fotufilm, 6-тетраэдральную интерполяцию 3D LUT, 7-EV таблицы и целостность лицензионной атрибуции.
 
 ---
 

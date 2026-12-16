@@ -104,7 +104,7 @@ class FilmStockTest {
 
         val defaults = DevelopmentSettings()
         assertEquals(FilmFormat.FULL_35, defaults.filmFormat)
-        assertEquals(0.65f, defaults.scannerWb, 0f)
+        assertEquals(0.38f, defaults.scannerWb, 0f)
 
         assertEquals(1f, FilmFormat.FULL_35.grainCellsScale, 1e-5f)
         assertTrue(FilmFormat.HALF_FRAME.grainCellsScale < 1f)

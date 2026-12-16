@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val tier = com.silverlab.film.engine.DeviceTier.detect(applicationContext)
         com.silverlab.film.engine.VulkanComputeBridge.probe()
-        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.39.2 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
+        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.40.1 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
         FilmProfileRepository.init(applicationContext)
         PaperLutRepository.init(applicationContext)
         Lut3DRepository.init(applicationContext)
@@ -177,22 +177,38 @@ private fun SilverLabApp(
     var microscopeZoom by remember { mutableIntStateOf(1) }
     var microscopeCenter by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
-    // HQ multi-sample 3D grain render is opt-in: the fast 2-ray preview settles immediately and
-    // the heavy full-resolution render only runs when the user switches it on or exports.
+    // HQ multi-sample 3D grain render is opt-in: fast interactive preview settles immediately and
+    // the heavy full-resolution HQ pass only runs when explicitly triggered, when HQ-specific
+    // parameters (grain, halation, film gate, Vulkan toggle, microscope) change while HQ is ON,
+    // or on gallery export — never on every film/recipe/scanner/exposure change.
     var auto3dMonteCarlo by remember { mutableStateOf(false) }
     var manual3dTrigger by remember { mutableIntStateOf(0) }
+    var lastHqParamKey by remember { mutableStateOf<Any?>(null) }
+    var lastHqAutoEnabled by remember { mutableStateOf(false) }
+    var lastHqManualTrigger by remember { mutableIntStateOf(0) }
+    var lastExportRays by remember { mutableIntStateOf(0) }
     var is3dComplete by remember { mutableStateOf(false) }
     var crystalsBillions by remember { mutableFloatStateOf(0f) }
     var monteCarloProgress by remember { mutableStateOf<Int?>(null) }
 
     var isCapturingOrLoading by remember { mutableStateOf(false) }
-    // v0.39.2 audit fix: hoisted out of the camera branch so opening the Darkroom (activeFrame != null)
-    // no longer discards the BURST 6x toggle; it now persists across capture -> develop -> export -> back.
-    var burstModeEnabled by remember { mutableStateOf(false) }
+    // v0.39.3: 6x Burst RAW enabled by default on supported devices (persists across capture -> darkroom -> back).
+    var burstModeEnabled by remember {
+        mutableStateOf(com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames >= 3)
+    }
     var isDeveloping by remember { mutableStateOf(false) }
     var lastDevelopMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var saveStatus by remember { mutableStateOf<String?>(null) }
+
+    // v0.40.1: Keep Camera2 Film ISO Priority & Fixed Film AWB synced to the loaded film stock.
+    LaunchedEffect(devSettings.stock.id, currentRawFrame == null) {
+        cameraController.targetFilmIso = devSettings.stock.isoRating
+        cameraController.filmBalanceTempK = devSettings.stock.balanceCct
+        if (currentRawFrame == null) {
+            cameraController.updatePreview()
+        }
+    }
 
     val dngPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -231,9 +247,40 @@ private fun SilverLabApp(
     //     enabled or explicitly requested for export.
     val tier = com.silverlab.film.engine.DeviceTier.current
     val previewMaxDim = tier.previewMaxDim
-    var showOriginalRaw by remember { mutableStateOf(false) }
-    LaunchedEffect(currentRawFrame) { showOriginalRaw = false }
-    LaunchedEffect(currentRawFrame, devSettings, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger, showOriginalRaw) {
+    // v0.40.0: 0 = Film, 1 = Interactive Split Curtain (RAW | FILM), 2 = Full Original Linear RAW
+    var rawCompareMode by remember { mutableIntStateOf(0) }
+    var originalRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(currentRawFrame) {
+        rawCompareMode = 0
+        originalRawBitmap = null
+    }
+    // Render original linear RAW on demand whenever Split Curtain (1) or Full Original RAW (2) is active
+    LaunchedEffect(currentRawFrame, rawCompareMode, microscopeZoom, microscopeCenter) {
+        val frame = currentRawFrame ?: return@LaunchedEffect
+        if (rawCompareMode == 0) return@LaunchedEffect
+        try {
+            val rawBmp = withContext(glDispatcher) {
+                if (microscopeZoom > 1) {
+                    val span = 1.0f / microscopeZoom.toFloat()
+                    val minX = (microscopeCenter.x - span * 0.5f).coerceIn(0f, 1f - span)
+                    val minY = (microscopeCenter.y - span * 0.5f).coerceIn(0f, 1f - span)
+                    val (vpW, vpH) = microscopeViewportSize(frame, 1000)
+                    gpuEngine.renderRawOriginal(
+                        frame = frame,
+                        maxDimension = previewMaxDim,
+                        cropUvRect = floatArrayOf(minX, minY, span, span),
+                        targetViewportWidth = vpW,
+                        targetViewportHeight = vpH
+                    )
+                } else {
+                    gpuEngine.renderRawOriginal(frame = frame, maxDimension = previewMaxDim)
+                }
+            }
+            if (rawBmp != null) originalRawBitmap = rawBmp
+        } catch (_: Exception) {
+        }
+    }
+    LaunchedEffect(currentRawFrame, devSettings, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger) {
         val frame = currentRawFrame ?: return@LaunchedEffect
         val myEpoch = renderEpoch.incrementAndGet()
 
@@ -245,33 +292,6 @@ private fun SilverLabApp(
         delay(16)
 
         try {
-            if (showOriginalRaw) {
-                val t0 = System.nanoTime()
-                val rawBmp = withContext(glDispatcher) {
-                    if (microscopeZoom > 1) {
-                        val span = 1.0f / microscopeZoom.toFloat()
-                        val minX = (microscopeCenter.x - span * 0.5f).coerceIn(0f, 1f - span)
-                        val minY = (microscopeCenter.y - span * 0.5f).coerceIn(0f, 1f - span)
-                        val (vpW, vpH) = microscopeViewportSize(frame, 1000)
-                        gpuEngine.renderRawOriginal(
-                            frame = frame,
-                            maxDimension = previewMaxDim,
-                            cropUvRect = floatArrayOf(minX, minY, span, span),
-                            targetViewportWidth = vpW,
-                            targetViewportHeight = vpH
-                        )
-                    } else {
-                        gpuEngine.renderRawOriginal(frame = frame, maxDimension = previewMaxDim)
-                    }
-                }
-                if (renderEpoch.get() == myEpoch && rawBmp != null) {
-                    lastDevelopMs = (System.nanoTime() - t0) / 1_000_000L
-                    developedBitmap = rawBmp
-                    errorMessage = null
-                }
-                return@LaunchedEffect
-            }
-
             // Stage 1: fast interactive preview (6 rays on HIGH / 4 on MID / 2 on LOW)
             val previewRays = when (tier) {
                 com.silverlab.film.engine.DeviceTier.HIGH -> 6
@@ -314,21 +334,47 @@ private fun SilverLabApp(
                 errorMessage = null
             }
 
-            // Stage 2: opt-in high-sample render after the sliders settle
-            if (auto3dMonteCarlo) {
+            // Stage 2: smart HQ 3D render — ONLY runs when:
+            //  1) User explicitly tapped HQ 3D (manual3dTrigger incremented), OR
+            //  2) User just switched auto3dMonteCarlo ON, OR
+            //  3) auto3dMonteCarlo is ON AND a parameter directly related to HQ 3D (grain, halation,
+            //     film gate, Vulkan Ultra Lab toggle, or microscope zoom/pan) changed.
+            // Changing film stock, recipe, scanner, LUT, exposure, WB, contrast, vintage lens, or
+            // watermark stays on the fast ~40ms preview and defers full HQ 3D until Export!
+            val currentHqParamKey = listOf(
+                frame,
+                devSettings.grainScale,
+                devSettings.grainMode,
+                devSettings.filmFormat,
+                devSettings.halationScale,
+                devSettings.ultraLabVulkan,
+                microscopeZoom,
+                microscopeCenter
+            )
+            val manualTriggered = manual3dTrigger != lastHqManualTrigger
+            val justTurnedAutoOn = auto3dMonteCarlo && !lastHqAutoEnabled
+            val hqParamsChanged = auto3dMonteCarlo && lastHqParamKey != null && currentHqParamKey != lastHqParamKey
+            lastHqAutoEnabled = auto3dMonteCarlo
+            lastHqManualTrigger = manual3dTrigger
+
+            val shouldRunHq = manualTriggered || justTurnedAutoOn || hqParamsChanged
+            if (shouldRunHq) {
+                lastHqParamKey = currentHqParamKey
                 isDeveloping = false
-                delay(320)
+                delay(if (manualTriggered || justTurnedAutoOn) 40L else 320L)
                 if (renderEpoch.get() != myEpoch) return@LaunchedEffect
 
                 isDeveloping = true
                 monteCarloProgress = 0
                 val tMc = System.nanoTime()
+                var usedRays = tier.hqMonteCarloRays
                 val mcRes = withContext(glDispatcher) {
                     if (microscopeZoom > 1) {
                         val span = 1.0f / microscopeZoom.toFloat()
                         val minX = (microscopeCenter.x - span * 0.5f).coerceIn(0f, 1f - span)
                         val minY = (microscopeCenter.y - span * 0.5f).coerceIn(0f, 1f - span)
                         val (vpW, vpH) = microscopeViewportSize(frame, 1400)
+                        usedRays = minOf(24, tier.hqMonteCarloRays + 6)
                         gpuEngine.develop(
                             frame = frame,
                             settings = devSettings,
@@ -336,7 +382,7 @@ private fun SilverLabApp(
                             cropUvRect = floatArrayOf(minX, minY, span, span),
                             targetViewportWidth = vpW,
                             targetViewportHeight = vpH,
-                            monteCarloRays = minOf(24, tier.hqMonteCarloRays + 6),
+                            monteCarloRays = usedRays,
                             isCancelled = { renderEpoch.get() != myEpoch },
                             onProgress = { pct, partialBmp, doneB ->
                                 activity.runOnUiThread {
@@ -355,6 +401,7 @@ private fun SilverLabApp(
                         } else {
                             tier.hqMonteCarloRays
                         }
+                        usedRays = rays
                         gpuEngine.develop(
                             frame = frame,
                             settings = devSettings,
@@ -377,12 +424,16 @@ private fun SilverLabApp(
 
                 if (renderEpoch.get() == myEpoch && mcRes != null) {
                     lastDevelopMs = (System.nanoTime() - tMc) / 1_000_000L
+                    lastExportRays = usedRays
                     developedBitmap = mcRes.bitmap
                     developedTargetViewport = if (microscopeZoom > 1) 1400 else 0
                     crystalsBillions = mcRes.crystalEvaluationsBillions
                     is3dComplete = true
                     developedIsFinal = true
                 }
+            } else {
+                // Keep lastHqParamKey synced on first frame entry so switching films doesn't falsely trigger HQ
+                if (lastHqParamKey == null) lastHqParamKey = currentHqParamKey
             }
         } catch (e: Exception) {
             com.silverlab.film.debug.DebugLogExporter.logError("GPU", "Darkroom develop error", e)
@@ -454,7 +505,13 @@ private fun SilverLabApp(
             onToggleAuto3d = { auto3dMonteCarlo = !auto3dMonteCarlo },
             onSelectRecipe = { recipe ->
                 activeRecipeId = recipe.id
-                devSettings = recipe.settings.copy(viewAsNegative = devSettings.viewAsNegative)
+                devSettings = recipe.settings.copy(
+                    viewAsNegative = devSettings.viewAsNegative,
+                    vintageLensEnabled = devSettings.vintageLensEnabled,
+                    watermarkEnabled = devSettings.watermarkEnabled,
+                    dateStampEnabled = devSettings.dateStampEnabled,
+                    ultraLabVulkan = devSettings.ultraLabVulkan
+                )
             },
             onSettingsChange = { newSettings ->
                 activeRecipeId = null
@@ -465,8 +522,9 @@ private fun SilverLabApp(
                 microscopeCenter = center
             },
             onTrigger3dNow = { manual3dTrigger++ },
-            showOriginalRaw = showOriginalRaw,
-            onToggleOriginalRaw = { showOriginalRaw = !showOriginalRaw },
+            originalRawBitmap = originalRawBitmap,
+            rawCompareMode = rawCompareMode,
+            onCycleRawCompareMode = { rawCompareMode = (rawCompareMode + 1) % 3 },
             onSaveToGallery = {
                 scope.launch {
                     saveStatus = null
@@ -490,6 +548,9 @@ private fun SilverLabApp(
                         val expectedViewport = if (isCrop) 1400 else 0
                         val (cropVpW, cropVpH) = if (isCrop) microscopeViewportSize(activeFrame, 1400) else (0 to 0)
                         val settlingSamples = if (isCrop) 24 else 16
+                        var usedExportRays = lastExportRays
+                        var usedExportVk = !isCrop && devSettings.ultraLabVulkan &&
+                            com.silverlab.film.engine.VulkanComputeBridge.isAvailable
                         if (developedIsFinal && existing != null &&
                             (!isCrop || developedTargetViewport == expectedViewport)) {
                             // Final high-sample frame for these exact settings is already on screen
@@ -502,14 +563,13 @@ private fun SilverLabApp(
                             monteCarloProgress = 0
                             try {
                                 val t0 = System.nanoTime()
+                                val exportRays = if (usedExportVk) {
+                                    com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
+                                } else {
+                                    settlingSamples
+                                }
+                                usedExportRays = exportRays
                                 val hiRes = withContext(glDispatcher) {
-                                    val useVk = !isCrop && devSettings.ultraLabVulkan &&
-                                        com.silverlab.film.engine.VulkanComputeBridge.isAvailable
-                                    val exportRays = if (useVk) {
-                                        com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
-                                    } else {
-                                        settlingSamples
-                                    }
                                     gpuEngine.develop(
                                         frame = activeFrame,
                                         settings = devSettings,
@@ -518,7 +578,7 @@ private fun SilverLabApp(
                                         targetViewportWidth = cropVpW,
                                         targetViewportHeight = cropVpH,
                                         monteCarloRays = exportRays,
-                                        useVulkanUltraLab = useVk,
+                                        useVulkanUltraLab = usedExportVk,
                                         isCancelled = { renderEpoch.get() != myEpoch },
                                         onProgress = { pct, _, doneB ->
                                             activity.runOnUiThread {
@@ -533,6 +593,7 @@ private fun SilverLabApp(
 
                                 if (renderEpoch.get() == myEpoch) {
                                     lastDevelopMs = (System.nanoTime() - t0) / 1_000_000L
+                                    lastExportRays = exportRays
                                     // F-09: only replace the on-screen developed bitmap for the
                                     // full-frame non-crop export. A microscope export renders its
                                     // own cropped HQ frame and must not overwrite the live view.
@@ -553,6 +614,47 @@ private fun SilverLabApp(
                         }
 
                         val bmp = bitmapToSave ?: throw IllegalStateException("No frame to export")
+                        val gpuTag = when {
+                            usedExportVk && com.silverlab.film.engine.VulkanComputeBridge.supportsFp16 -> "VK_FP16"
+                            usedExportVk -> "VK_FP32"
+                            else -> "GLES3"
+                        }
+                        val exportMeta = com.silverlab.film.storage.ExportMetadata(
+                            stockId = devSettings.stock.id,
+                            stockName = devSettings.stock.name,
+                            process = devSettings.stock.process,
+                            profileMode = com.silverlab.film.engine.FilmProfileRepository.statusLabel(devSettings.stock),
+                            scannerId = devSettings.scanner.id,
+                            scannerName = devSettings.scanner.name,
+                            paperLutMode = com.silverlab.film.engine.PaperLutRepository.stageLabel(devSettings.stock, devSettings.scanner),
+                            outputLutId = devSettings.outputLutId,
+                            recipeId = activeRecipeId,
+                            userEv = devSettings.exposureEv,
+                            autoEv = activeFrame.autoExposureEv,
+                            chemicalPushStops = devSettings.chemicalPushStops,
+                            printContrast = devSettings.printContrast,
+                            grainScale = devSettings.grainScale,
+                            grainMode = devSettings.grainMode.name,
+                            halationScale = devSettings.halationScale,
+                            scannerWb = devSettings.scannerWb,
+                            chromaDenoise = devSettings.chromaDenoise,
+                            filmFormat = devSettings.filmFormat.label,
+                            vintageLens = devSettings.vintageLensEnabled,
+                            ultraHdr = devSettings.ultraHdrEnabled,
+                            watermark = devSettings.watermarkEnabled,
+                            dateStamp = devSettings.dateStampEnabled,
+                            burstFrameCount = activeFrame.burstFrameCount,
+                            sceneCct = activeFrame.sceneCct,
+                            deviceTier = tier.name,
+                            gpuBackend = gpuTag,
+                            monteCarloRays = usedExportRays.coerceAtLeast(1),
+                            developMs = lastDevelopMs,
+                            vkFftMs = if (usedExportVk) com.silverlab.film.engine.VulkanComputeBridge.lastFftMs else 0L,
+                            vkGrainMs = if (usedExportVk) com.silverlab.film.engine.VulkanComputeBridge.lastGrainDirMs else 0L,
+                            isCrop = isCrop,
+                            cropZoom = cropZoom,
+                            sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/')
+                        )
                         val filename = withContext(Dispatchers.IO) {
                             GalleryExporter.saveToGallery(
                                 context = activity,
@@ -566,7 +668,10 @@ private fun SilverLabApp(
                                 fNumber = activeFrame.apertureFNumber,
                                 focalLengthMm = activeFrame.focalLengthMm,
                                 ultraHdr = devSettings.ultraHdrEnabled,
-                                isSlideOrHalationStock = devSettings.stock.isReversal || devSettings.stock.id == "cinestill_800t"
+                                isSlideOrHalationStock = devSettings.stock.isReversal || devSettings.stock.id == "cinestill_800t",
+                                watermark = devSettings.watermarkEnabled,
+                                dateStamp = devSettings.dateStampEnabled,
+                                metadata = exportMeta
                             )
                         }
                         saveStatus = com.silverlab.film.ui.AppStrings.savedMsg(samplesB, filename)
@@ -575,12 +680,16 @@ private fun SilverLabApp(
                     }
                 }
             },
+            onImportDng = {
+                dngPicker.launch(arrayOf("image/*", "*/*"))
+            },
             onBack = {
                 renderEpoch.incrementAndGet()
                 currentRawFrame = null
                 developedBitmap = null
                 developedTargetViewport = 0
                 developedIsFinal = false
+                lastHqParamKey = null
                 microscopeZoom = 1
                 is3dComplete = false
                 saveStatus = null
@@ -647,7 +756,7 @@ private fun SilverLabApp(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SILVERLAB 0.39.2",
+                    text = "SILVERLAB 0.40.1",
                     color = Color(0xFFE88D4F),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 22.sp,
@@ -685,33 +794,17 @@ private fun SilverLabApp(
                 val onCaptured: (Result<RawFrame>) -> Unit = { result ->
                     activity.runOnUiThread {
                         result.onSuccess { rawFrame ->
-                            // v0.39.2: match Darkroom exposure to the live film preview median.
-                            // Camera OES preview is brightened by ISP tone mapping while RAW is dark;
-                            // estimate the hidden EV offset needed so F(raw * 2^ev) ~= preview luma.
+                            // v0.40.1: Pure physical metering — no post-capture ExposureMatcher
+                            // auto-boost fighting the camera EV slider. Sensor exposure is handled
+                            // deterministically by Film ISO Priority in RawCameraController.
+                            val rawMed = com.silverlab.film.engine.ExposureMatcher.rawMedianLinearLuma(rawFrame)
                             val previewMed = cameraController.capturedPreviewMedianSrgb
-                            val previewAge = cameraController.capturedPreviewAgeMs
-                            val autoEv = if (!cameraController.isManualExposure && previewMed > 0.15f && previewAge in 0..2500) {
-                                val rawMed = com.silverlab.film.engine.ExposureMatcher.rawMedianLinearLuma(rawFrame)
-                                val ev = com.silverlab.film.engine.ExposureMatcher.estimateAutoExposureEv(
-                                    previewMedianSrgb = previewMed,
-                                    rawMedianLinear = rawMed,
-                                    settings = devSettings,
-                                    sceneCct = rawFrame.sceneCct,
-                                    profile = com.silverlab.film.engine.FilmProfileRepository.profileFor(devSettings.stock)
-                                )
-                                com.silverlab.film.debug.DebugLogExporter.log(
-                                    "Capture",
-                                    "Live preview median %.3f, RAW linear median %.4f -> auto exposure %+.2f EV (age ${previewAge} ms; white=${rawFrame.whiteLevel}, black=${rawFrame.blackLevel.toList()}, wb=${rawFrame.wbGains.toList()}, cm=${rawFrame.colorMatrix.toList()}, center=${rawFrame.bayerData?.getOrNull((rawFrame.height / 2) * rawFrame.width + rawFrame.width / 2)})".format(previewMed, rawMed, ev)
-                                )
-                                if (ev > 0f) ev else 0f
-                            } else {
-                                com.silverlab.film.debug.DebugLogExporter.log(
-                                    "Capture",
-                                    "Auto exposure match skipped (manual=${cameraController.isManualExposure}, previewMedian=$previewMed, age=${previewAge} ms)"
-                                )
-                                0f
-                            }
-                            val matchedFrame = if (autoEv != 0f) rawFrame.copy(autoExposureEv = autoEv) else rawFrame
+                            val autoEv = 0f
+                            com.silverlab.film.debug.DebugLogExporter.log(
+                                "Capture",
+                                "Physical RAW captured: previewMed=%.3f, rawLinearMed=%.4f, autoEv=0.00 (manual=${cameraController.isManualExposure}, evSteps=${cameraController.evCompensationSteps}, iso=${rawFrame.iso}, expUs=${(rawFrame.exposureTimeNs ?: 0L) / 1000}, cct=${rawFrame.sceneCct}K, white=${rawFrame.whiteLevel}, wb=${rawFrame.wbGains.toList()})".format(previewMed, rawMed)
+                            )
+                            val matchedFrame = rawFrame
                             microscopeZoom = 1
                             microscopeCenter = Offset(0.5f, 0.5f)
                             is3dComplete = false
@@ -790,7 +883,41 @@ private fun SilverLabApp(
                 activeRecipeId = null
                 devSettings = devSettings.copy(scanner = sc)
             },
+            onUpdateDevSettings = { updated ->
+                devSettings = updated
+            },
             onOpenRolls = { showRollArchive = true },
+            onOpenDarkroom = {
+                val latestExp = filmRolls
+                    .asSequence()
+                    .flatMap { it.exposures.asReversed().asSequence() }
+                    .firstOrNull { java.io.File(it.dngPath).exists() }
+                if (latestExp != null) {
+                    isCapturingOrLoading = true
+                    errorMessage = null
+                    scope.launch {
+                        try {
+                            val decoded = withContext(Dispatchers.IO) {
+                                DngDecoder.decodeFromFile(java.io.File(latestExp.dngPath))
+                            }
+                            microscopeZoom = 1
+                            microscopeCenter = Offset(0.5f, 0.5f)
+                            is3dComplete = false
+                            developedIsFinal = false
+                            developedBitmap = null
+                            developedTargetViewport = 0
+                            lastHqParamKey = null
+                            currentRawFrame = decoded
+                        } catch (e: Exception) {
+                            errorMessage = "Darkroom open failed: ${e.message}"
+                        } finally {
+                            isCapturingOrLoading = false
+                        }
+                    }
+                } else {
+                    dngPicker.launch(arrayOf("image/*", "*/*"))
+                }
+            },
             onCaptureRaw = performCapture,
             onImportDng = {
                 dngPicker.launch(arrayOf("image/*", "*/*"))

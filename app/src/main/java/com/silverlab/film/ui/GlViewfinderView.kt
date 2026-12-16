@@ -394,18 +394,23 @@ class GlViewfinderView(
         if (hasPaperLut && pair != null) {
             val c1 = pair.c1
             val c2 = pair.c2
+            val cal = pair.computeEnlargerCalibration(profile)
             GLES30.glUniform3f(loc("uC1InLo"), c1.inLo[0], c1.inLo[1], c1.inLo[2])
             GLES30.glUniform3f(loc("uC1InHi"), c1.inHi[0], c1.inHi[1], c1.inHi[2])
             GLES30.glUniform3f(loc("uC2InLo"), c2.inLo[0], c2.inLo[1], c2.inLo[2])
             GLES30.glUniform3f(loc("uC2InHi"), c2.inHi[0], c2.inHi[1], c2.inHi[2])
             GLES30.glUniform1f(loc("uC1N"), paperLutN1.toFloat())
             GLES30.glUniform1f(loc("uC2N"), paperLutN2.toFloat())
+            GLES30.glUniform3f(loc("uPaperDensityScale"), cal.densityScale[0], cal.densityScale[1], cal.densityScale[2])
+            GLES30.glUniform3f(loc("uPaperPrinterBias"), cal.printerBias[0], cal.printerBias[1], cal.printerBias[2])
+            GLES30.glUniform3f(loc("uPaperFloor"), cal.paperFloor[0], cal.paperFloor[1], cal.paperFloor[2])
         }
 
         // v3.6: live post-sRGB Output 3D LUT preview
         val hasOutputLut = ensureOutputLut(ds)
         GLES30.glUniform1i(loc("uHasOutputLut"), if (hasOutputLut) 1 else 0)
         GLES30.glUniform1i(loc("uOutputLutSize"), if (hasOutputLut) outputLutSize else 0)
+        GLES30.glUniform1i(loc("uVintageLens"), if (ds.vintageLensEnabled) 1 else 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, if (hasOutputLut) outputLutTex else 0)
         GLES30.glUniform1i(loc("uOutputLut3d"), 5)
@@ -506,6 +511,7 @@ class GlViewfinderView(
             uniform highp sampler3D uOutputLut3d;
             uniform int uHasOutputLut;
             uniform int uOutputLutSize;
+            uniform int uVintageLens;
             uniform vec2 uTexelSize;
             uniform int uLiveFilm;
             uniform int uFocusPeaking;
@@ -537,6 +543,9 @@ class GlViewfinderView(
             uniform vec3 uC2InHi;
             uniform float uC1N;
             uniform float uC2N;
+            uniform vec3 uPaperDensityScale;
+            uniform vec3 uPaperPrinterBias;
+            uniform vec3 uPaperFloor;
 
             uniform float uPaperGamma;
             uniform float uPrintContrast;
@@ -577,13 +586,15 @@ class GlViewfinderView(
                 return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
             }
 
-            vec3 lookupPaperLut(vec3 aboveBase) {
+            vec3 lookupPaperLut(vec3 anchoredD) {
+                vec3 aboveBase = clamp(anchoredD, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
                 vec3 t1 = clamp((aboveBase - uC1InLo) / max(uC1InHi - uC1InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
                 t1 = (t1 * (uC1N - 1.0) + 0.5) / max(uC1N, 1.0);
-                vec3 logE = texture(uPaperLutC1, t1).rgb;
+                vec3 logE = texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias;
                 vec3 t2 = clamp((logE - uC2InLo) / max(uC2InHi - uC2InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
                 t2 = (t2 * (uC2N - 1.0) + 0.5) / max(uC2N, 1.0);
-                return max(texture(uPaperLutC2, t2).rgb, vec3(0.0));
+                vec3 rawPrint = max(texture(uPaperLutC2, t2.bgr).rgb, vec3(0.0));
+                return clamp((rawPrint - uPaperFloor) / max(vec3(1.0) - uPaperFloor, vec3(0.1)), vec3(0.0), vec3(1.0));
             }
 
             vec3 srgbToLinear(vec3 c) {
@@ -757,6 +768,15 @@ class GlViewfinderView(
                         lin += hAvg * weight * uHalationTint * uHalationStrength * ${Sensitometry.HALATION_GAIN};
                     }
 
+                    // v0.40.1: Match Darkroom Vintage 35mm cos^4 optical vignetting in LiveView
+                    if (uVintageLens == 1) {
+                        vec2 centered = (vUv - vec2(0.5)) * 2.0;
+                        float r = length(centered);
+                        float cosTheta = cos(min(r * 0.52, 0.95));
+                        float cos4 = cosTheta * cosTheta * cosTheta * cosTheta;
+                        lin *= cos4;
+                    }
+
                     // Film balance is applied to the light reaching the dyed emulsion.
                     lin = max(lin * uFilmBalance, vec3(0.0));
 
@@ -815,8 +835,7 @@ class GlViewfinderView(
                             outCol = linearToSrgb(pow(vec3(10.0), -filmD));
                         }
                     } else if (uHasPaperLut == 1) {
-                        vec3 aboveBase = clamp(colorD, vec3(0.0), vec3(1.0)) * (effDMax - effDMin);
-                        outCol = linearToSrgb(lookupPaperLut(aboveBase));
+                        outCol = linearToSrgb(lookupPaperLut(colorD));
                     } else if (uIsMono == 1) {
                         float dMono = clamp(monoD, 0.0, 1.0);
                         float dWhite = (uHasSampledProfile == 1)
@@ -833,6 +852,13 @@ class GlViewfinderView(
                             ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
                             : hdNormalizedDensity(vec3(1.0), effGamma);
                         vec3 p = densityToPrint(clamp(colorD, vec3(0.0), vec3(1.0)), dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
+                        const mat3 C41_UNMIX = mat3(
+                            1.19866, -0.11224, -0.00290,
+                            -0.19760, 1.23953, -0.10866,
+                            -0.00106, -0.12729, 1.11155
+                        );
+                        float unmixFade = 1.0 - smoothstep(0.82, 1.0, max(p.r, max(p.g, p.b)));
+                        p = mix(p, max(C41_UNMIX * p, vec3(0.0)), unmixFade);
                         p = max(uScannerMat * p, vec3(0.0));
 
                         float luma = dot(p, vec3(0.2126, 0.7152, 0.0722));

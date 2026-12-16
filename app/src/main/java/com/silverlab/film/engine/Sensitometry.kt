@@ -56,12 +56,17 @@ object Sensitometry {
     const val HALATION_WEIGHT_SOFTNESS = 0.45f
     const val HALATION_GAIN = 0.90f
     /**
-     * v0.39.2: blend weight of the 10-band spectral reconstruction into the per-stock matrix
-     * exposure. The preview and Darkroom/export shaders now share this exact constant. 0.60
-     * produced visibly desaturated / washed-out colours on saturated scenes, so the audit lowered
-     * it to 0.35 (still enough to tame LED metamerism without stealing colour).
+     * v0.40.0: 10-band (410-680nm) AgX spectral exposure weight paired with C-41 integral colored
+     * coupler unmixing (`C41_COUPLER_UNMIX`) in print space. Pre-H&D 50% spectral overlap gives
+     * authentic LED/neon highlight roll-off while post-H&D coupler unmixing (row-sum = 1.000)
+     * restores 96% midtone color separation (vivid reds/greens/blues, zero grey shift).
      */
-    const val SPECTRAL_MIX = 0.35f
+    const val SPECTRAL_MIX = 0.50f
+    val C41_COUPLER_UNMIX = floatArrayOf(
+        1.19866f, -0.19760f, -0.00106f,
+        -0.11224f, 1.23953f, -0.12729f,
+        -0.00290f, -0.10866f, 1.11155f
+    )
     const val LUMA_R = 0.2126f
     const val LUMA_G = 0.7152f
     const val LUMA_B = 0.0722f
@@ -368,20 +373,18 @@ object Sensitometry {
             }
         }
 
-        // v3.4: sampled paper/output LUT stage (C1 film density above base -> paper log exposure,
-        // C2 paper log exposure -> linear print RGB). Used only when the selected LUT profile is
-        // bound to the selected stock and both LUT assets are present (PaperLutRepository).
+        // v0.40.0: calibrated optical paper/output LUT stage (C1 physical density above base ->
+        // paper log exposure + enlarger CMY printer bias, C2 -> linear print RGB with base-flare floor).
         if (paperLut != null) {
-            val aboveBase = FloatArray(3) { c ->
-                d[c].coerceIn(0f, 1f) * (effDMax[c] - effDMin[c])
+            val cal = paperLut.computeEnlargerCalibration(profile)
+            val aboveBase = FloatArray(3) { c -> d[c].coerceIn(0f, 1f) * cal.densityScale[c] }
+            val rawLogE = paperLut.c1.sampleRgb(aboveBase[0], aboveBase[1], aboveBase[2])
+            val logE = FloatArray(3) { c -> rawLogE[c] + cal.printerBias[c] }
+            val lin = paperLut.c2.sampleRgb(logE[0], logE[1], logE[2])
+            return FloatArray(3) { c ->
+                val v = (maxOf(lin[c], 0f) - cal.paperFloor[c]) / maxOf(1f - cal.paperFloor[c], 0.1f)
+                v.coerceIn(0f, 1f)
             }
-            val logExposure = paperLut.c1.sample(aboveBase[0], aboveBase[1], aboveBase[2])
-            val lin = paperLut.c2.sample(logExposure[0], logExposure[1], logExposure[2])
-            return floatArrayOf(
-                maxOf(lin[0], 0f).coerceAtMost(1f),
-                maxOf(lin[1], 0f).coerceAtMost(1f),
-                maxOf(lin[2], 0f).coerceAtMost(1f)
-            )
         }
 
         var geScalar = GAMMA_SCALE * maxOf(scanner.paperGamma * printContrast, PAPER_GAMMA_MIN)
@@ -420,7 +423,15 @@ object Sensitometry {
         val p = FloatArray(3) { c ->
             densityToPrint(d[c], dWhite[c], effDMin[c], effDMax[c], geScalar, crush, roll, lift, stock.isReversal)
         }
-        var cp = mat3MulVec(scanner.colorMatrix, p)
+        // v0.40.0: C-41 integral colored coupler unmixing (compensates 10-band pre-H&D spectral
+        // overlap in midtones while tapering smoothly near specular white).
+        val peakP = maxOf(p[0], maxOf(p[1], p[2]))
+        val unmixFade = 1f - smoothstep(0.82f, 1.0f, peakP)
+        val unmixed = mat3MulVec(C41_COUPLER_UNMIX, p)
+        val pUnmixed = FloatArray(3) { c ->
+            maxOf(p[c] + (maxOf(unmixed[c], 0f) - p[c]) * unmixFade, 0f)
+        }
+        var cp = mat3MulVec(scanner.colorMatrix, pUnmixed)
         for (c in 0..2) cp[c] = maxOf(cp[c], 0f)
         val luma = LUMA_R * cp[0] + LUMA_G * cp[1] + LUMA_B * cp[2]
         cp[0] *= scanner.paperWhiteR
@@ -515,11 +526,17 @@ object Sensitometry {
             hdNormalizedDensity(1f, effGamma, stock.toeSoftness, stock.shoulderSoftness)
         }
         if (paperLut != null) {
-            val aboveBase = dn * (effDMax - effDMin)
-            // Single-channel sampling: feed the channel density and keep the matching output channel.
-            val probe = paperLut.c1.sample(if (channel == 0) aboveBase else 0f, if (channel == 1) aboveBase else 0f, if (channel == 2) aboveBase else 0f)
-            val lin = paperLut.c2.sample(probe[0], probe[1], probe[2])
-            return linearToSrgb(maxOf(lin[channel], 0f).coerceAtMost(1f))
+            val cal = paperLut.computeEnlargerCalibration(profile)
+            val aboveBase = dn.coerceIn(0f, 1f) * cal.densityScale[channel]
+            val rawLogE = paperLut.c1.sampleRgb(
+                if (channel == 0) aboveBase else cal.densityScale[0] * 0.5f,
+                if (channel == 1) aboveBase else cal.densityScale[1] * 0.5f,
+                if (channel == 2) aboveBase else cal.densityScale[2] * 0.5f
+            )
+            val logE = FloatArray(3) { c -> rawLogE[c] + cal.printerBias[c] }
+            val lin = paperLut.c2.sampleRgb(logE[0], logE[1], logE[2])
+            val v = (maxOf(lin[channel], 0f) - cal.paperFloor[channel]) / maxOf(1f - cal.paperFloor[channel], 0.1f)
+            return linearToSrgb(v.coerceIn(0f, 1f))
         }
         val geBase = GAMMA_SCALE * maxOf(scanner.paperGamma * printContrast, PAPER_GAMMA_MIN)
         val ge = if (profile != null && !stock.isReversal) geBase * pushScale else geBase

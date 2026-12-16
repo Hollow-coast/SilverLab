@@ -218,7 +218,7 @@ struct DevelopmentSettings: Equatable {
     var halationScale: Float = 0.80
     var printContrast: Float = 1.05
     var viewAsNegative: Bool = false
-    var scannerWb: Float = 0.65
+    var scannerWb: Float = 0.38
     var filmFormat: FilmFormat = .full35
     var outputLutId: String? = nil
     var grainMode: GrainMode = .physical

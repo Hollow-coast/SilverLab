@@ -75,7 +75,7 @@ data class DevelopmentSettings(
     val printContrast: Float = 1.05f,     // 0.65 .. 1.45 enlarger/scanner contrast grade
     val chromaDenoise: Float = 0.88f,     // 0.0 .. 1.0 edge-preserving CMOS sensor chroma noise cleaner
     val viewAsNegative: Boolean = false,  // Inspect raw developed negative (or E-6 slide) on light table
-    val scannerWb: Float = 0.65f,         // 0 = film's own balance visible, 1 = lab auto-white-balance
+    val scannerWb: Float = 0.38f,         // 0 = pure film balance, 0.38 = gentle lab correction, 1 = full auto-WB
     val filmFormat: FilmFormat = FilmFormat.FULL_35,
     // v3.5: optional post-display-encoding sRGB 3D Output LUT (OpenSourceLuts MIT/_sl or CC BY-SA/_sk,
     // or "latent:<stockId>" 7-EV spectral table) and grain synthesis mode (PHYSICAL vs TABLE).
@@ -83,12 +83,14 @@ data class DevelopmentSettings(
     val grainMode: GrainMode = GrainMode.PHYSICAL,
     // v3.6: Android 14+ (API 34+) Ultra HDR Gain Map export for OLED highlights & halation glow
     val ultraHdrEnabled: Boolean = true,
-    // v3.7: Vintage 35mm lens optical simulation (cos^4 vignetting, edge softness, lateral CA)
-    val vintageLensEnabled: Boolean = false,
-    // v0.39: opt-in Vulkan 1.1 Compute "Ultra Lab" HQ backend (2D FFT PSF halation + 32-64 ray QMC + FP16).
-    // v0.39.2 audit fix: off by default and no longer forced by recipes, so preview, HQ 3D
-    // toggle and export all use the standard GLES path unless the user opts in explicitly.
-    val ultraLabVulkan: Boolean = false
+    // v3.7 / v0.39.3: Vintage 35mm lens optical simulation enabled by default (cos^4 vignetting, edge softness, lateral CA)
+    val vintageLensEnabled: Boolean = true,
+    // v0.39.3: Vulkan 1.1 Compute "Ultra Lab" HQ backend enabled by default (auto-gated by VulkanComputeBridge.isAvailable)
+    val ultraLabVulkan: Boolean = true,
+    // v0.39.3: optional native-camera-style darkroom watermark strip (logo + film/EXIF telemetry)
+    val watermarkEnabled: Boolean = false,
+    // v0.40.0: optional 1990s 35mm glowing orange quartz date stamp ('26 12 16)
+    val dateStampEnabled: Boolean = false
 )
 
 object FilmStocks {

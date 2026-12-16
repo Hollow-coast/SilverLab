@@ -38,10 +38,10 @@ object LabRecipes {
             halationScale = 0.72f,
             printContrast = 1.02f,
             chromaDenoise = 0.86f,
-            scannerWb = 0.70f,
+            scannerWb = 0.40f,
             outputLutId = null,
             ultraHdrEnabled = true,
-            vintageLensEnabled = false
+            vintageLensEnabled = true
         )
     )
 
@@ -61,10 +61,10 @@ object LabRecipes {
             halationScale = 1.35f,
             printContrast = 1.06f,
             chromaDenoise = 0.90f,
-            scannerWb = 0.45f,
+            scannerWb = 0.30f,
             outputLutId = null,
             ultraHdrEnabled = true,
-            vintageLensEnabled = false
+            vintageLensEnabled = true
         )
     )
 
@@ -84,7 +84,7 @@ object LabRecipes {
             halationScale = 0.65f,
             printContrast = 0.95f,
             chromaDenoise = 0.88f,
-            scannerWb = 0.55f,
+            scannerWb = 0.35f,
             outputLutId = null,
             ultraHdrEnabled = true,
             vintageLensEnabled = true
@@ -107,10 +107,10 @@ object LabRecipes {
             halationScale = 0.55f,
             printContrast = 1.03f,
             chromaDenoise = 0.86f,
-            scannerWb = 0.72f,
+            scannerWb = 0.42f,
             outputLutId = "olut_P06_sl",
             ultraHdrEnabled = true,
-            vintageLensEnabled = false
+            vintageLensEnabled = true
         )
     )
 
@@ -130,7 +130,7 @@ object LabRecipes {
             halationScale = 0.88f,
             printContrast = 1.05f,
             chromaDenoise = 0.86f,
-            scannerWb = 0.58f,
+            scannerWb = 0.35f,
             outputLutId = null,
             ultraHdrEnabled = true,
             vintageLensEnabled = true
@@ -153,10 +153,10 @@ object LabRecipes {
             halationScale = 0.75f,
             printContrast = 1.04f,
             chromaDenoise = 0.88f,
-            scannerWb = 0.65f,
+            scannerWb = 0.38f,
             outputLutId = "olut_D12_sl",
             ultraHdrEnabled = true,
-            vintageLensEnabled = false
+            vintageLensEnabled = true
         )
     )
 
@@ -176,7 +176,7 @@ object LabRecipes {
             halationScale = 0.75f,
             printContrast = 1.06f,
             chromaDenoise = 0.88f,
-            scannerWb = 0.65f,
+            scannerWb = 0.38f,
             outputLutId = "olut_B18_sl",
             ultraHdrEnabled = false,
             vintageLensEnabled = true
@@ -199,7 +199,7 @@ object LabRecipes {
             halationScale = 0.48f,
             printContrast = 1.08f,
             chromaDenoise = 0.85f,
-            scannerWb = 0.65f,
+            scannerWb = 0.38f,
             outputLutId = null,
             ultraHdrEnabled = false,
             vintageLensEnabled = false
@@ -222,10 +222,10 @@ object LabRecipes {
             halationScale = 0.45f,
             printContrast = 1.10f,
             chromaDenoise = 0.90f,
-            scannerWb = 0.75f,
+            scannerWb = 0.45f,
             outputLutId = "olut_S11_sl",
             ultraHdrEnabled = true,
-            vintageLensEnabled = false
+            vintageLensEnabled = true
         )
     )
 
@@ -245,7 +245,7 @@ object LabRecipes {
             halationScale = 0.42f,
             printContrast = 1.08f,
             chromaDenoise = 0.88f,
-            scannerWb = 0.65f,
+            scannerWb = 0.38f,
             outputLutId = "latent:kodachrome64",
             grainMode = GrainMode.TABLE,
             ultraHdrEnabled = true,

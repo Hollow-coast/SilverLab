@@ -146,8 +146,11 @@ object DngDecoder {
         var whiteLevel: Float? = null,
         var asShotNeutral: FloatArray? = null,
         var colorMatrix1: FloatArray? = null,
+        var colorMatrix2: FloatArray? = null,
         var forwardMatrix1: FloatArray? = null,
+        var forwardMatrix2: FloatArray? = null,
         var calibrationIlluminant1: Int? = null,
+        var calibrationIlluminant2: Int? = null,
         var orientation: Int? = null,
         var iso: Int? = null,
         var apertureFNumber: Float? = null,
@@ -373,16 +376,21 @@ object DngDecoder {
         val white = rawIfd.whiteLevel ?: ifd0.whiteLevel ?: defaultWhite
         val neutral = ifd0.asShotNeutral ?: rawIfd.asShotNeutral
         val cm1 = ifd0.colorMatrix1 ?: rawIfd.colorMatrix1
+        val cm2 = ifd0.colorMatrix2 ?: rawIfd.colorMatrix2
         val fm1 = ifd0.forwardMatrix1 ?: rawIfd.forwardMatrix1
-        val illuminant = ifd0.calibrationIlluminant1 ?: rawIfd.calibrationIlluminant1 ?: ColorScience.ILLUMINANT_D65
-        // ForwardMatrix1 applies to white-balanced camera RGB (which is what the engine feeds the
-        // matrix); fall back to the inverted ColorMatrix1 when no forward matrix is present.
-        val colorMatrix = if (fm1 != null && fm1.size == 9 && fm1.any { it != 0f }) {
-            ColorScience.computeCameraToLinearSrgbFromForwardMatrix(fm1)
-        } else {
-            ColorScience.computeCameraToLinearSrgb(cm1, illuminant, neutral)
-        }
-        val sceneCct = ColorScience.sceneCctFromNeutral(cm1, neutral)
+        val fm2 = ifd0.forwardMatrix2 ?: rawIfd.forwardMatrix2
+        val ill1 = ifd0.calibrationIlluminant1 ?: rawIfd.calibrationIlluminant1 ?: ColorScience.ILLUMINANT_D65
+        val ill2 = ifd0.calibrationIlluminant2 ?: rawIfd.calibrationIlluminant2
+        // Adobe DNG 1.4 dual-illuminant 1/CCT interpolation of ForwardMatrix1/2 (preferred) or ColorMatrix1/2.
+        val (colorMatrix, sceneCct) = ColorScience.computeDualIlluminantCameraToLinearSrgb(
+            cm1 = cm1,
+            ill1 = ill1,
+            cm2 = cm2,
+            ill2 = ill2,
+            fm1 = fm1,
+            fm2 = fm2,
+            asShotNeutral = neutral
+        )
         // Some DNG writers keep ISO / FNumber / FocalLength in the EXIF IFD (tag 34665).
         val exifIfd = ifd0.exifIfdOffset?.let { readIfd(buf, it) }
         val iso = ifd0.iso ?: rawIfd.iso ?: exifIfd?.iso
@@ -661,10 +669,13 @@ object DngDecoder {
                 50714 -> info.blackLevel = readFloatList(buf, type, num, valOrOffPos)
                 50717 -> info.whiteLevel = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 50721 -> info.colorMatrix1 = readFloatList(buf, type, num, valOrOffPos)
+                50722 -> info.colorMatrix2 = readFloatList(buf, type, num, valOrOffPos)
                 50728 -> info.asShotNeutral = readFloatList(buf, type, num, valOrOffPos)
                 50778 -> info.calibrationIlluminant1 = readIntList(buf, type, num, valOrOffPos).firstOrNull()
+                50779 -> info.calibrationIlluminant2 = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 50829 -> info.activeArea = readIntList(buf, type, num, valOrOffPos)
                 50964 -> info.forwardMatrix1 = readFloatList(buf, type, num, valOrOffPos)
+                50965 -> info.forwardMatrix2 = readFloatList(buf, type, num, valOrOffPos)
             }
             pos += 12
         }

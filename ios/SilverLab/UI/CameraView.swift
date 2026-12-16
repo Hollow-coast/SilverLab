@@ -39,7 +39,7 @@ struct CameraView: View {
             // Header
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("SILVERLAB 0.38")
+                    Text("SILVERLAB 0.40.1")
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         .foregroundColor(amber)
                     Text("\(settings.stock.name) → \(settings.scanner.name)")
@@ -205,7 +205,7 @@ struct CameraView: View {
             .padding(.bottom, 8)
         }
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
-        .alert("SilverLab 0.38 — iOS Metal Diagnostics", isPresented: $showDiagnostics) {
+        .alert("SilverLab 0.40.1 — iOS Metal Diagnostics", isPresented: $showDiagnostics) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(

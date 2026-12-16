@@ -52,7 +52,7 @@ struct SplashView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .tracking(1.5)
                     .foregroundColor(Color(white: 0.72))
-                Text("v0.38 • iOS METAL • BAYER RAW / PRORAW")
+                Text("v0.40.1 • iOS METAL • BAYER RAW / PRORAW")
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundColor(Color(red: 0.15, green: 0.97, blue: 0.78).opacity(0.85))
             }

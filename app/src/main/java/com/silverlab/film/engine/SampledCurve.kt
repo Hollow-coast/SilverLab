@@ -283,8 +283,8 @@ object ProfileCurveLut {
 
 /** Shared attribution / version strings (must match app/src/main/assets/credits/). */
 object Credits {
-    const val APP_VERSION_LABEL = "SILVERLAB 0.39.2"
-    const val SOFTWARE_TAG = "SilverLab 0.39.2"
+    const val APP_VERSION_LABEL = "SILVERLAB 0.40.1"
+    const val SOFTWARE_TAG = "SilverLab 0.40.1"
 
     const val FOTUFILM_ATTRIBUTION =
         "Film profile data adapted from Fotufilm (https://fotufilm.com),\n" +
