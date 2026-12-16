@@ -1,8 +1,27 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Optional release signing.
+// Local builds: put storeFile/storePassword/keyAlias/keyPassword into <repo>/keystore.properties (git-ignored).
+// CI: set env vars SILVERLAB_KEYSTORE_FILE, SILVERLAB_KEYSTORE_PASSWORD, SILVERLAB_KEY_ALIAS, SILVERLAB_KEY_PASSWORD.
+// If no keystore is configured, release stays unsigned (app-release-unsigned.apk) exactly as before.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signingProp(name: String, env: String): String? =
+    keystoreProps.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingProp("storeFile", "SILVERLAB_KEYSTORE_FILE")
+val releaseStoreFile = releaseStorePath?.let { rootProject.file(it) }
+val hasReleaseKeystore = releaseStoreFile?.exists() == true
 
 android {
     namespace = "com.silverlab.film"
@@ -36,6 +55,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = signingProp("storePassword", "SILVERLAB_KEYSTORE_PASSWORD")
+                keyAlias = signingProp("keyAlias", "SILVERLAB_KEY_ALIAS")
+                keyPassword = signingProp("keyPassword", "SILVERLAB_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -44,6 +74,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

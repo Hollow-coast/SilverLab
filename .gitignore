@@ -21,6 +21,7 @@ apk-dist/
 local.properties
 *.keystore
 *.jks
+keystore.properties
 *.log
 __pycache__/
 *.pyc
