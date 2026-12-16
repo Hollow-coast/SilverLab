@@ -28,8 +28,6 @@
   <a href="#примеры-снимков">Примеры</a> •
   <a href="#алгоритм-обработки">Пайплайн</a> •
   <a href="#возможности">Возможности</a> •
-  <a href="#структура-проекта">Структура</a> •
-  <a href="#инструменты-и-данные">Инструменты</a> •
   <a href="#совместимость-с-устройствами">Совместимость</a> •
   <a href="#сборка-из-исходников">Сборка</a> •
   <a href="#лицензии-и-источники">Лицензии</a>
@@ -60,7 +58,7 @@
   <tr>
     <td align="center" width="20%">
       <img src="docs/screenshots/01_viewfinder.jpg" width="165" alt="Живой видоискатель" /><br />
-      <sub><b>Живой видоискатель</b><br />CineStill 800T, зум-пилюли, пузырь фокусных</sub>
+      <sub><b>Живой видоискатель</b><br />CineStill 800T · переключатель зума · фокусное</sub>
     </td>
     <td align="center" width="20%">
       <img src="docs/screenshots/02_shooting_menu.jpg" width="165" alt="Верхнее меню съёмки" /><br />
@@ -183,7 +181,7 @@ flowchart TD
 - **Плоский LiveView:** `TONEMAP_MODE_GAMMA_VALUE 2.2`, шумоподавление и резкость отключены, та же `cos⁴`-виньетка `uVintageLens`, что и в шейдере Darkroom.
 - **Burst RAW 2.0 (`Серия 6×`):** выравнивает до 6 Bayer-кадров 3-уровневой пирамидой (`±24 px шаг 8 → ±4 px шаг 4 → ±2 px шаг 2` с сохранением фазы CFA), `3×3` медианная регуляризация движения, параллельный Tukey/Cauchy-мердж с жёстким отсечением призраков `> 3.5σ`, результат архивируется как **16-битный несжатый Adobe DNG 1.4** (`DngWriter`).
 - **Импорт DNG и архив 35-мм катушек:** открывает сторонние DNG (включая Lossless JPEG SOF3 tiled/stripped) и складывает снятые негативы в виртуальные катушки по 36 кадров.
-- **Видоискатель и управление (раскладка v0.40.1):** чистый видоискатель 3:4 с компактной верхней панелью — селектор `[Плёнка ▾]`, шеврон `[⌄]` быстрого меню съёмки (переключатели плёнка / фокус-пикинг / гистограмма / `Av·M`, плашка `ЗАДАНО ПЛЁНКОЙ: ISO · K · процесс · формат`, живая выдержка `1/60s · EV +0.0`), переключатель `[Серия 6× / 1× RAW]`, `[⚙]` глубокие настройки приложения — оптические зум-пилюли (`0.7× / 1× / 3.3×` по `SENSOR_INFO_PHYSICAL_SIZE`) с пузырём фокусных расстояний, спуск кнопками **громкости**, нижняя кнопка `ДАРКУМ` и `КАТУШКИ` со счётчиком кадров (`03/36`), полная локализация **RU / EN**.
+- **Видоискатель и управление (раскладка v0.40.1):** чистый видоискатель 3:4 с компактной верхней панелью — селектор `[Плёнка ▾]`, шеврон `[⌄]` быстрого меню съёмки (переключатели плёнка / фокус-пикинг / гистограмма / `Av·M`, плашка `ЗАДАНО ПЛЁНКОЙ: ISO · K · процесс · формат`, живая выдержка `1/60s · EV +0.0`), переключатель `[Серия 6× / 1× RAW]`, `[⚙]` глубокие настройки приложения — переключатель оптического зума (`0.7× / 1× / 3.3×` по `SENSOR_INFO_PHYSICAL_SIZE`) с подсказкой фокусного расстояния (`15 / 22 / 73 мм`), спуск кнопками **громкости**, нижняя кнопка `ДАРКУМ` и `КАТУШКИ` со счётчиком кадров (`03/36`), полная локализация **RU / EN**.
 - **Глубокие настройки приложения (`⚙`):** язык, гид, диагностика и самотест, «о приложении и лицензии», а также глобальные переключатели: Vulkan FP16, винтажный объектив 35 мм, Ultra HDR, водяной знак, 35-мм дата-штамп.
 
 ### Эмульсия, оптика и экспорт
@@ -209,60 +207,6 @@ flowchart TD
 - **12 × 7-EV латентных профилей (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
 </details>
-
----
-
-## Структура проекта
-
-```text
-SilverLab/
-├── app/                                  # Android-приложение (Kotlin 2.0 + Jetpack Compose)
-│   ├── src/main/java/com/silverlab/film/
-│   │   ├── MainActivity.kt               # Оркестрация «Съёмка → Darkroom», права, экспорт
-│   │   ├── camera/RawCameraController.kt # Camera2 RAW_SENSOR, Серия 6×, экспонометр по ISO плёнки, фиксированный AWB
-│   │   ├── raw/                          # ColorScience, DngDecoder/Writer, LosslessJpegDecoder, RawFrame
-│   │   ├── engine/                       # Sensitometry, FilmShaders, FilmGpuEngine, VulkanComputeBridge,
-│   │   │                                 # FilmStock, ScannerProfile, LabRecipe, LutCube, Lut3DLoader,
-│   │   │                                 # SampledCurve, LatentProfileLoader, FilmProfileCodec, DeviceTier
-│   │   ├── ui/                           # CameraScreen, DarkroomScreen, GlViewfinderView, RollArchiveScreen,
-│   │   │                                 # SplashOverlay, FilmVisualStyle, AppStrings (RU/EN)
-│   │   ├── storage/                      # FilmRollManager, GalleryExporter (EXIF, Ultra HDR, водяной знак)
-│   │   └── debug/DebugLogExporter.kt
-│   ├── src/main/cpp/                     # Vulkan 1.1 compute (vulkan_engine.cpp, vulkan_jni.cpp)
-│   │   └── shaders/                      # fft_radix2 · halation_psf_mul · ultra_emulsion · ultra_grain_dir
-│   ├── src/main/assets/
-│   │   ├── filmprofiles/                 # 9 табличных H&D-профилей (.slfp) + manifest
-│   │   ├── paperluts/                    # 3 калиброванные пары бумажных C1+C2 LUT (.sllut) + manifest
-│   │   ├── outputluts/                   # 11 пост-sRGB 33³ LUT (.sl3d) + manifest
-│   │   ├── latentprofiles/               # 12 × 7-EV спектральных/зерновых таблиц (.bin/.json) + manifest
-│   │   └── credits/                      # Лицензии, атрибуция и журнал изменений сторонних данных
-│   └── src/test/                         # 12 JVM-классов тестов (108 тестов) + golden CSV Fotufilm
-├── ios/                                  # iOS 17+ порт (SwiftUI + Metal)
-│   ├── SilverLab.xcodeproj               # Ссылается на ../app/src/main/assets как folder reference
-│   └── SilverLab/{Camera,Engine,Models,UI}
-├── tools/                                # Python-конвертеры + скрипты golden-сравнения
-├── docs/                                 # Скриншоты, примеры снимков, заметки по калибровке сканера
-├── README.md / README_RU.md
-└── LICENSE                               # MIT (код)
-```
-
-> `_devlog/` (локальный инженерный журнал, баг-трекер, QA-медиа) исключён из Git и не входит в репозиторий.
-
----
-
-## Инструменты и данные
-
-| Скрипт | Назначение |
-|---|---|
-| `tools/fotufilm_to_silverlab.py` | JSON-профили плёнок Fotufilm → `.slfp` табличные H&D-профили |
-| `tools/fotufilm_golden.swift` | Извлечение эталонных кривых из Fotufilm Core (`fotufilm_curves.csv`, `fotufilm_white.csv`) |
-| `tools/sflut_probe.py` | Pocket Spektra `.sflut` (SFL2) → калиброванные пары бумажных LUT `C1+C2` (`SLL1`) |
-| `tools/opensourceluts_import.py` | OpenSourceLuts `_sl` (MIT) / `_sk` (CC BY-SA) → выходные LUT `SL_LUT3D` |
-| `tools/cube_to_silverlab_lut.py` | Adobe `.cube` (33³ / 65³) → `SL_LUT3D` |
-| `tools/latent_tables_import.py` | `latent-spectral-tables` → 7-EV латентные спектральные/зерновые таблицы (`SLLT0001`) |
-| `tools/golden_compare_v35.py` | Golden-сравнение: точка белого L*, RMS RGB, CIE ΔE на серой шкале + 12 патчах |
-
-Методические заметки по плотности Status M, матрицам плотностных перекрёстных связей и кривым бумаги — в [`docs/scanner_calibration_notes.md`](docs/scanner_calibration_notes.md). Ни один из встроенных профилей не заявляет универсальную калибровку под конкретный лабораторный сканер.
 
 ---
 

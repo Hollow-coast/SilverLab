@@ -28,8 +28,6 @@
   <a href="#sample-photos">Samples</a> •
   <a href="#processing-pipeline">Pipeline</a> •
   <a href="#features">Features</a> •
-  <a href="#project-structure">Structure</a> •
-  <a href="#tools--data-pipeline">Tools</a> •
   <a href="#device-compatibility">Compatibility</a> •
   <a href="#building-from-source">Build</a> •
   <a href="#licenses--attribution">Licenses</a>
@@ -46,7 +44,7 @@ Standard smartphone cameras run aggressive automatic denoising, sharpening, and 
 2. **Emulsion & optical physics:** applies normalized `LensShadingMap` correction, 10-band spectral reconstruction (`410–680 nm`), **2D Radix-2 FFT physical halation** (multi-scale substrate scattering around bright light sources), sampled datasheet H&D characteristic curves, **3D Boolean Poisson silver-halide grain**, and a C-41 orange coupler-unmix matrix directly inside the negative's optical density.
 3. **Lab scanning & printing:** inverts the virtual negative through a chosen scanner or calibrated paper profile (*Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier, Kodak Portra Endura, Kodak 2383, Ilford Multigrade FB*), optional `33³` tetrahedral output LUTs or 7-EV latent tables, and exports a JPEG with EXIF (optionally with film watermark and 35 mm date stamp) or an Android 14+ **Ultra HDR (`Gainmap`)** photo.
 
-Shoot through a minimalist live film viewfinder with optical zoom pills and collapsible controls, collect shots in 36-frame virtual rolls, compare **RAW vs. Film** with the `A│B` split curtain at up to `16×` zoom in the darkroom, or import DNG files from any other camera to develop offline.
+Shoot through a minimalist live film viewfinder with an optical zoom switcher and collapsible controls, collect shots in 36-frame virtual rolls, compare **RAW vs. Film** with the `A│B` split curtain at up to `16×` zoom in the darkroom, or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
 > SilverLab is open-source and currently in active development (**v0.40.1 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are attached to the [v0.40.1 Release](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1).
@@ -60,7 +58,7 @@ Shoot through a minimalist live film viewfinder with optical zoom pills and coll
   <tr>
     <td align="center" width="20%">
       <img src="docs/screenshots/01_viewfinder.jpg" width="165" alt="Live Film Viewfinder" /><br />
-      <sub><b>Live Viewfinder</b><br />CineStill 800T, zoom pills, focal bubble</sub>
+      <sub><b>Live Viewfinder</b><br />CineStill 800T · zoom switcher · focal length</sub>
     </td>
     <td align="center" width="20%">
       <img src="docs/screenshots/02_shooting_menu.jpg" width="165" alt="Shooting Quick Menu" /><br />
@@ -183,7 +181,7 @@ flowchart TD
 - **Flat LiveView:** `TONEMAP_MODE_GAMMA_VALUE 2.2`, noise reduction and edge enhancement off, and the same `cos⁴` `uVintageLens` vignette as the darkroom shader.
 - **Burst RAW 2.0 (`Burst 6×`):** aligns up to 6 Bayer frames with a 3-level pyramid (`±24 px step 8 → ±4 px step 4 → ±2 px step 2`, CFA-phase preserving), `3×3` median motion regularization, parallel Tukey/Cauchy merge with hard `> 3.5σ` ghost rejection, and archives the merged negative as **16-bit uncompressed Adobe DNG 1.4** (`DngWriter`).
 - **DNG Import & 35 mm Roll Archive:** opens external DNGs (including Lossless JPEG SOF3 tiled/stripped files) and files captures into 36-frame virtual rolls.
-- **Viewfinder & Controls (v0.40.1 layout):** unobstructed 3:4 liveview with a compact top bar — `[Film ▾]` selector, `[⌄]` quick shooting menu (film / peaking / histogram / `Av·M` toggles, `FILM LOCKED: ISO · K · process · format` plate, live shutter readout `1/60s · EV +0.0`), `[Burst 6× / 1× RAW]` toggle, `[⚙]` deep app settings — optical zoom pills (`0.7× / 1× / 3.3×`, calibrated from `SENSOR_INFO_PHYSICAL_SIZE`) with focal-length bubble, hardware **Volume Up/Down** shutter, bottom `DARKROOM` shortcut and `ROLLS` button with frame-counter badge (`03/36`), full **RU / EN** localization.
+- **Viewfinder & Controls (v0.40.1 layout):** unobstructed 3:4 liveview with a compact top bar — `[Film ▾]` selector, `[⌄]` quick shooting menu (film / peaking / histogram / `Av·M` toggles, `FILM LOCKED: ISO · K · process · format` plate, live shutter readout `1/60s · EV +0.0`), `[Burst 6× / 1× RAW]` toggle, `[⚙]` deep app settings — optical zoom switcher (`0.7× / 1× / 3.3×`, calibrated from `SENSOR_INFO_PHYSICAL_SIZE`) with a focal-length readout (`15 / 22 / 73 mm`), hardware **Volume Up/Down** shutter, bottom `DARKROOM` shortcut and `ROLLS` button with frame-counter badge (`03/36`), full **RU / EN** localization.
 - **Deep App Settings (`⚙`):** language, guide, diagnostics & self-test, about/licenses, and global switches: Vulkan FP16, Vintage 35 mm lens, Ultra HDR, watermark strip, 35 mm date stamp.
 
 ### Emulsion, Optics & Output
@@ -209,60 +207,6 @@ flowchart TD
 - **12 × 7-EV Latent Spectral + Grain Profiles (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
 </details>
-
----
-
-## Project Structure
-
-```text
-SilverLab/
-├── app/                                  # Android app (Kotlin 2.0 + Jetpack Compose)
-│   ├── src/main/java/com/silverlab/film/
-│   │   ├── MainActivity.kt               # Capture → Darkroom orchestration, permissions, export
-│   │   ├── camera/RawCameraController.kt # Camera2 RAW_SENSOR, Burst 6×, Film-ISO metering, fixed AWB
-│   │   ├── raw/                          # ColorScience, DngDecoder/Writer, LosslessJpegDecoder, RawFrame
-│   │   ├── engine/                       # Sensitometry, FilmShaders, FilmGpuEngine, VulkanComputeBridge,
-│   │   │                                 # FilmStock, ScannerProfile, LabRecipe, LutCube, Lut3DLoader,
-│   │   │                                 # SampledCurve, LatentProfileLoader, FilmProfileCodec, DeviceTier
-│   │   ├── ui/                           # CameraScreen, DarkroomScreen, GlViewfinderView, RollArchiveScreen,
-│   │   │                                 # SplashOverlay, FilmVisualStyle, AppStrings (RU/EN)
-│   │   ├── storage/                      # FilmRollManager, GalleryExporter (EXIF, Ultra HDR, watermark)
-│   │   └── debug/DebugLogExporter.kt
-│   ├── src/main/cpp/                     # Vulkan 1.1 compute engine (vulkan_engine.cpp, vulkan_jni.cpp)
-│   │   └── shaders/                      # fft_radix2 · halation_psf_mul · ultra_emulsion · ultra_grain_dir
-│   ├── src/main/assets/
-│   │   ├── filmprofiles/                 # 9 sampled H&D profiles (.slfp) + manifest
-│   │   ├── paperluts/                    # 3 calibrated C1+C2 paper pairs (.sllut) + manifest
-│   │   ├── outputluts/                   # 11 post-sRGB 33³ LUTs (.sl3d) + manifest
-│   │   ├── latentprofiles/               # 12 × 7-EV spectral/grain tables (.bin/.json) + manifest
-│   │   └── credits/                      # Third-party licenses, attribution and changelog
-│   └── src/test/                         # 12 JVM test classes (108 tests) + golden Fotufilm CSVs
-├── ios/                                  # iOS 17+ port (SwiftUI + Metal)
-│   ├── SilverLab.xcodeproj               # References ../app/src/main/assets as a folder reference
-│   └── SilverLab/{Camera,Engine,Models,UI}
-├── tools/                                # Python converters + golden comparison scripts
-├── docs/                                 # Screenshots, sample photos, scanner calibration notes
-├── README.md / README_RU.md
-└── LICENSE                               # MIT (code)
-```
-
-> `_devlog/` (local engineering log, bug tracker, QA media) is git-ignored and not part of the repository.
-
----
-
-## Tools & Data Pipeline
-
-| Script | Purpose |
-|---|---|
-| `tools/fotufilm_to_silverlab.py` | Fotufilm JSON stock profiles → `.slfp` sampled H&D profiles |
-| `tools/fotufilm_golden.swift` | Extracts golden curves from Fotufilm Core (`fotufilm_curves.csv`, `fotufilm_white.csv`) |
-| `tools/sflut_probe.py` | Pocket Spektra `.sflut` (SFL2) → calibrated `C1+C2` paper pairs (`SLL1`) |
-| `tools/opensourceluts_import.py` | OpenSourceLuts `_sl` (MIT) / `_sk` (CC BY-SA) → `SL_LUT3D` output LUTs |
-| `tools/cube_to_silverlab_lut.py` | Adobe `.cube` (33³ / 65³) → `SL_LUT3D` |
-| `tools/latent_tables_import.py` | `latent-spectral-tables` → 7-EV latent spectral/grain tables (`SLLT0001`) |
-| `tools/golden_compare_v35.py` | Golden comparison: L* white point, RMS RGB, CIE ΔE on grey ramp + 12 patches |
-
-Methodology notes on Status M density, density crosstalk matrices and paper curves live in [`docs/scanner_calibration_notes.md`](docs/scanner_calibration_notes.md). None of the bundled profiles claim universal calibration to a specific laboratory scanner.
 
 ---
 
