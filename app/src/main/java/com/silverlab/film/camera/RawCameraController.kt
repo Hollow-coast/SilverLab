@@ -1208,6 +1208,12 @@ class RawCameraController(private val context: Context) {
         val bitDepth = (32 - Integer.numberOfLeadingZeros(whiteLevel.toInt().coerceAtLeast(1))).coerceIn(8, 16)
         val (lsmArr, lsmW, lsmH) = extractLensShadingMap(result)
 
+        val noiseValues = result.get(CaptureResult.SENSOR_NOISE_PROFILE)?.let { pairs ->
+            FloatArray(pairs.size * 2) { i ->
+                val pair = pairs[i/2]
+                (if (i%2 == 0) pair.first else pair.second).toFloat()
+            }
+        }
         return RawFrame(
             width = width,
             height = height,
@@ -1235,14 +1241,11 @@ class RawCameraController(private val context: Context) {
                 com.silverlab.film.raw.Hp5Shutter(com.silverlab.film.raw.Hp5ShutterSource.NATIVE_SINGLE_BAYER,
                     expNs?.takeIf { it > 0L }?.div(1_000_000_000.0))
             else com.silverlab.film.raw.Hp5Shutter.UNKNOWN,
-            sensorNoise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)?.let { pairs ->
-                com.silverlab.film.raw.SensorNoise.parse(
-                    FloatArray(pairs.size * 2) { i ->
-                        val pair = pairs[i/2]
-                        (if (i%2 == 0) pair.first else pair.second).toFloat()
-                    }, cfa, "Camera2 ${android.os.Build.MODEL}/$currentCameraId ISO $iso"
-                )
-            }
+            // Preserve the pre-C05 Camera2 rendering path; the assessment
+            // is separate and does not claim a merged Burst variance model.
+            sensorNoise = com.silverlab.film.raw.SensorNoise.parse(noiseValues, cfa,
+                "Camera2 ${android.os.Build.MODEL}/$currentCameraId ISO $iso"),
+            noiseAssessment = com.silverlab.film.raw.NoiseAssessment.fromCamera2(noiseValues,cfa,burstCount != 1)
         )
     }
 

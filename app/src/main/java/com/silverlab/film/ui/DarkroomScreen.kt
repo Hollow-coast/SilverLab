@@ -174,6 +174,10 @@ fun DarkroomScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (rawFrame.isPureBayer || rawFrame.isLinearRgb16) {
+                    Text(rawNoiseCaption(rawFrame.noiseAssessment), color = Color(0xFF8E8E9A),
+                        fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
 
             if (onImportDng != null) {
@@ -1586,4 +1590,17 @@ private fun Hp5ReciprocityControls(
     Text(tr("Meter guidance does not change this image. Pilot: metered up to 60 s, actual up to 213.49 s. Based on HARMAN; no film test yet.",
         "Совет экспонометра не изменяет кадр. Диапазон пилота: по экспонометру до 60 с, фактически до 213,49 с. По HARMAN, без плёночной проверки."),
         color = Color.LightGray, fontSize = 10.sp)
+}
+
+
+private fun rawNoiseCaption(a: com.silverlab.film.raw.NoiseAssessment): String {
+    val src = if (a.source == com.silverlab.film.raw.NoiseAssessment.Source.CAMERA2) "Camera2" else "DNG"
+    return when (a.status) {
+        com.silverlab.film.raw.NoiseAssessment.Status.REPORTED -> AppStrings.tr("$src noise: reported (normalized)", "Шум $src: профиль (норм.)")
+        com.silverlab.film.raw.NoiseAssessment.Status.RESIDUAL -> AppStrings.tr("$src noise: reported residual", "Шум $src: остаточный профиль")
+        com.silverlab.film.raw.NoiseAssessment.Status.UNKNOWN_PROCESSING -> AppStrings.tr("$src noise: processing unknown", "Шум $src: обработка неясна")
+        com.silverlab.film.raw.NoiseAssessment.Status.ABSENT -> AppStrings.tr("$src noise: no profile", "Шум $src: нет профиля")
+        com.silverlab.film.raw.NoiseAssessment.Status.UNSUPPORTED -> AppStrings.tr("$src noise: unsupported source", "Шум $src: источник не поддержан")
+        com.silverlab.film.raw.NoiseAssessment.Status.MALFORMED -> AppStrings.tr("$src noise: invalid metadata", "Шум $src: неверные метаданные")
+    }
 }

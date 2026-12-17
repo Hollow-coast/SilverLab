@@ -159,7 +159,8 @@ extension RawCameraManager: AVCapturePhotoCaptureDelegate {
         let capture = RawCaptureData(
             dngData: photo.isRawPhoto ? data : nil,
             fallbackImage: photo.isRawPhoto ? nil : UIImage(data: data),
-            label: label,hp5Shutter:shutter,reportedShutterSeconds:reported
+            label: label,hp5Shutter:shutter,reportedShutterSeconds:reported,
+            noiseAssessment:photo.isRawPhoto ? DngNoiseAssessment.inspect(data):.absent
         )
         DispatchQueue.main.async { cb?(.success(capture)) }
     }

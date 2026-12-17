@@ -78,7 +78,8 @@ data class RawFrame(
      */
     val autoExposureEv: Float = 0f,
     val sensorNoise: SensorNoise? = null,
-    val hp5Shutter: Hp5Shutter = Hp5Shutter.UNKNOWN
+    val hp5Shutter: Hp5Shutter = Hp5Shutter.UNKNOWN,
+    val noiseAssessment: NoiseAssessment = NoiseAssessment.NONE
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null

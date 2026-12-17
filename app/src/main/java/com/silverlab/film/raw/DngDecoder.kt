@@ -140,11 +140,15 @@ object DngDecoder {
         var tileByteCounts: IntArray? = null,
         var subIfdOffsets: IntArray? = null,
         var cfaPattern: ByteArray? = null,
+        var cfaPatternIsBayerSized: Boolean = false,
         var linearizationTable: IntArray? = null,
         var activeArea: IntArray? = null, // [top, left, bottom, right]
         var blackLevel: FloatArray? = null,
         var whiteLevel: Float? = null,
         var noiseProfile: FloatArray? = null,
+        var noiseProfilePresent: Boolean = false,
+        var cfaPlaneOrder: ByteArray? = null,
+        var nrProcessing: NoiseAssessment.Processing? = null,
         var asShotNeutral: FloatArray? = null,
         var colorMatrix1: FloatArray? = null,
         var colorMatrix2: FloatArray? = null,
@@ -428,6 +432,20 @@ object DngDecoder {
             else -> fallbackRotation
         }
 
+        val noiseIfd = if (rawIfd.noiseProfilePresent) rawIfd else ifd0
+        val planeOrder = rawIfd.cfaPlaneOrder ?: ifd0.cfaPlaneOrder
+        val assessment = NoiseAssessment.fromDng(
+            noiseIfd.noiseProfile, noiseIfd.noiseProfilePresent, planeOrder,
+            rawIfd.nrProcessing ?: ifd0.nrProcessing ?: NoiseAssessment.Processing.UNKNOWN,
+            nativeBayer = rawLooksSingleCfa && rawIfd.cfaPatternIsBayerSized &&
+                rawIfd.cfaPattern?.let { (it[0].toInt() == 1 && it[3].toInt() == 1) ||
+                    (it[1].toInt() == 1 && it[2].toInt() == 1) } == true
+        )
+        // Do not change the ordinary legacy path or use new diagnostic data
+        // for rendering. A known non-RGB plane ordering is not safely indexable.
+        val legacyNoise = if (NoiseAssessment.supportedPlaneOrder(planeOrder))
+            SensorNoise.parse(rawIfd.noiseProfile ?: ifd0.noiseProfile) else null
+
         val compTag = if (rawIfd.compression == 7) "Lossless DNG" else "Uncompressed DNG"
 
         return if (isBayer) {
@@ -435,7 +453,8 @@ object DngDecoder {
                 width = finalW,
                 height = finalH,
                 bayerData = croppedBuffer,
-                sensorNoise = SensorNoise.parse(rawIfd.noiseProfile ?: ifd0.noiseProfile),
+                sensorNoise = legacyNoise,
+                noiseAssessment = assessment,
                 cfaPattern = cfa,
                 blackLevel = black4,
                 whiteLevel = white,
@@ -464,6 +483,7 @@ object DngDecoder {
                 rotationDegrees = rot,
                 sourceLabel = "$compTag (LinearRaw)",
                 iso = iso,
+                noiseAssessment = assessment,
                 exposureTimeNs = exposureNs,
                 apertureFNumber = aperture,
                 focalLengthMm = focalLength,
@@ -700,7 +720,10 @@ object DngDecoder {
                     }
                 }
                 50706 -> if (type == 1 && num == 4) info.dngVersion = buf.get(valOrOffPos).toInt() == 1
-                33422 -> info.cfaPattern = readByteList(buf, type, num, valOrOffPos)
+                33422 -> {
+                    info.cfaPattern = readByteList(buf, type, num, valOrOffPos)
+                    info.cfaPatternIsBayerSized = type == 1 && num == 4
+                }
                 33437 -> info.apertureFNumber = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 34665 -> info.exifIfdOffset = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 34855 -> info.iso = readIntList(buf, type, num, valOrOffPos).firstOrNull()
@@ -710,7 +733,28 @@ object DngDecoder {
                 50717 -> info.whiteLevel = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 50721 -> info.colorMatrix1 = readFloatList(buf, type, num, valOrOffPos)
                 50722 -> info.colorMatrix2 = readFloatList(buf, type, num, valOrOffPos)
-                51041 -> if (type == 12 && num in listOf(2,6)) info.noiseProfile = readFloatList(buf, type, num, valOrOffPos)
+                50710 -> info.cfaPlaneOrder = if (type == 1 && num in 1..8)
+                    readByteList(buf,type,num,valOrOffPos) else byteArrayOf()
+                50935 -> {
+                    info.nrProcessing = NoiseAssessment.Processing.MALFORMED
+                    if (type == 5 && num == 1) {
+                        val at = buf.getInt(valOrOffPos)
+                        if (at >= 0 && at.toLong()+8L <= buf.capacity()) {
+                            val n = buf.getInt(at).toLong() and 0xffffffffL
+                            val d = buf.getInt(at+4).toLong() and 0xffffffffL
+                            info.nrProcessing = when {
+                                n == 0L && d == 0L -> NoiseAssessment.Processing.UNKNOWN
+                                d == 0L || n > d -> NoiseAssessment.Processing.MALFORMED
+                                n == 0L -> NoiseAssessment.Processing.NONE
+                                else -> NoiseAssessment.Processing.APPLIED
+                            }
+                        }
+                    }
+                }
+                51041 -> {
+                    info.noiseProfilePresent = true
+                    if (type == 12 && num in listOf(2,6)) info.noiseProfile = readFloatList(buf,type,num,valOrOffPos)
+                }
                 50728 -> info.asShotNeutral = readFloatList(buf, type, num, valOrOffPos)
                 50778 -> info.calibrationIlluminant1 = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 50779 -> info.calibrationIlluminant2 = readIntList(buf, type, num, valOrOffPos).firstOrNull()

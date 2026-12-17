@@ -36,6 +36,28 @@ struct SilverLabApp: App {
                 guard ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") else { return }
                 let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
                 do {
+                    let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
+                    let controls: [(String,DngNoiseAssessment,Bool)] = [
+                        ("reported",.reported,true),("residual",.residual,true),
+                        ("unknown",.unknownProcessing,true),("unknown-tag-absent",.unknownProcessing,true),
+                        ("absent",.absent,true),("malformed-profile",.malformed,false),
+                        ("malformed-rational",.malformed,false),("permuted",.unsupported,false),
+                        ("non-bayer",.unsupported,false),("linearraw",.unsupported,false),
+                        ("burst",.unsupported,false)
+                    ]
+                    var noiseLog=""
+                    for (name,expected,importRaw) in controls {
+                        let file=c05.appendingPathComponent(name+".dng")
+                        let observed=DngNoiseAssessment.inspect(try Data(contentsOf:file))
+                        guard observed==expected else {throw RawCaptureData.ImportError.unsupported}
+                        if importRaw {
+                            let rawCapture=try RawCaptureData.importedFile(file)
+                            guard rawCapture.dngData != nil, rawCapture.noiseAssessment==expected
+                                else {throw RawCaptureData.ImportError.unsupported}
+                        }
+                        noiseLog += "\(name): \(observed.rawValue) \(importRaw ? "imported RAW" : "metadata only")\n"
+                    }
+                    try noiseLog.write(to:folder.appendingPathComponent("sl-c05-noise.txt"),atomically:true,encoding:.utf8)
                     let capture=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-fixture.png"))
                     var probe=DevelopmentSettings(stock:.kodakTmax100)
                     probe.grainMode = .rms48; probe.grainScale=1; probe.conservativeOptics=true

@@ -39,6 +39,9 @@ struct DarkroomView: View {
                         .foregroundColor(amber).lineLimit(1)
                     Text(capture.label + strings.tr(" · Export ≤4096 px / 12 MP", " · Экспорт ≤4096 px / 12 Мп"))
                         .font(.system(size: 9, design: .monospaced)).foregroundColor(.gray)
+                    if capture.dngData != nil {
+                        Text(rawNoiseCaption).font(.system(size: 8, design: .monospaced)).foregroundColor(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer()
                 Button { exportCurrent() } label: {
@@ -308,6 +311,17 @@ struct DarkroomView: View {
                     saveBanner=strings.tr("Could not save: ","Не удалось сохранить: ")+err.localizedDescription
                 }
             }
+        }
+    }
+
+    private var rawNoiseCaption: String {
+        switch capture.noiseAssessment {
+        case .reported: return strings.tr("DNG noise: reported (normalized)", "Шум DNG: профиль (норм.)")
+        case .residual: return strings.tr("DNG noise: reported residual", "Шум DNG: остаточный профиль")
+        case .unknownProcessing: return strings.tr("DNG noise: processing unknown", "Шум DNG: обработка неясна")
+        case .absent: return strings.tr("DNG noise: no profile", "Шум DNG: нет профиля")
+        case .unsupported: return strings.tr("DNG noise: unsupported source", "Шум DNG: источник не поддержан")
+        case .malformed: return strings.tr("DNG noise: invalid metadata", "Шум DNG: неверные метаданные")
         }
     }
 

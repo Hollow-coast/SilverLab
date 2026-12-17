@@ -12,6 +12,7 @@ struct RawCaptureData {
     let label: String
     var hp5Shutter: Hp5Shutter = .unknown
     var reportedShutterSeconds: Double? = nil
+    var noiseAssessment: DngNoiseAssessment = .absent
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -32,7 +33,7 @@ struct RawCaptureData {
             let shutter = Hp5Reciprocity.isUnverifiedBayerDng(bytes)
                 ? Hp5Shutter(source:.importedCfaUnverified,reportedSeconds:reported):.unknown
             return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW",
-                                  hp5Shutter:shutter,reportedShutterSeconds:reported)
+                                  hp5Shutter:shutter,reportedShutterSeconds:reported,noiseAssessment:DngNoiseAssessment.inspect(bytes))
         }
         // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
         let longest=max(w,h)
