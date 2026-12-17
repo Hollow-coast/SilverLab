@@ -2,8 +2,8 @@ name: CI
 
 # Runs on every push to main and every PR. The repository is public, so standard
 # GitHub-hosted runners are free (no Actions minutes are consumed); runs are kept
-# short anyway: docs-only commits are ignored, superseded runs are cancelled and
-# the NDK/CMake download is cached.
+# short anyway: docs-only commits are ignored, superseded PR runs are cancelled
+# and the NDK/CMake download is cached.
 on:
   push:
     branches: [main]
@@ -20,9 +20,13 @@ on:
       - "LICENSE*"
   workflow_dispatch:
 
+# Preserve the exact-SHA acceptance runs on main (including queued iOS).
+# Supersede only the same PR ref; manual runs and older ref-keyed retries never
+# occupy a new SHA's key. One pending run in a group can be replaced even
+# when cancel-in-progress is false, hence a distinct group for each main SHA.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.ref)) || (github.event_name == 'push' && format('{0}-main-{1}', github.workflow, github.sha)) || format('{0}-manual-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -63,6 +67,9 @@ jobs:
 
       - name: Validate linear slanted-edge SFR
         run: python3 -m unittest discover -s tools/strategy -p test_slanted_edge.py -q
+
+      - name: Validate finite-band native CFA spectral response
+        run: python3 -m unittest discover -s tools/strategy -p test_cfa_response.py -q
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace

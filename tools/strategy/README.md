@@ -44,3 +44,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [C07 spectral negative readout](SPECTRAL_SCAN.md): same developed optical densities, independently supplied light and sensor response, no rendering integration.
 
 [C08 linear slanted-edge SFR](SLANTED_EDGE.md): protocol, 16-bit ROI CLI, square-pixel synthetic oracle and calibrated sampling units.
+
+[C09 finite-band native CFA response](CFA_RESPONSE.md): four device-site measurements on a single checked optical reference scale; no generated camera profile.
