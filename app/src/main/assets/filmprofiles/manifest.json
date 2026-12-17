@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "format": "SLFP v1 little-endian",
-  "generated": "2026-12-15",
+  "generated": "2026-12-17",
   "source": {
     "repository": "https://github.com/dhaliwalx/fotufilm-engine",
     "revision": "b0fd4cfda58a5eb53917c954c5d519d798e938ce"
@@ -32,7 +32,7 @@
       "reversal": false,
       "grainSizeMm": 0.005,
       "grainStrength": 0.007,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "cinestill800t",
@@ -51,7 +51,26 @@
       "reversal": false,
       "grainSizeMm": 0.004,
       "grainStrength": 0.00709,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "delta3200",
+      "asset": "delta3200.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/delta3200.json",
+      "sourceSha256": "19d6913321d32cf8fe2c68f376278232595db9fee8ee126f809960bee5fd7d75",
+      "sha256": "1a2c3874a59bd7281075cc8474f67230ecbd7f398ad7687772dc2a8c8785c840",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.008,
+      "grainStrength": 0.019,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "ektachromee100",
@@ -70,7 +89,45 @@
       "reversal": true,
       "grainSizeMm": 0.004,
       "grainStrength": 0.008,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "ektar100",
+      "asset": "ektar100.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/ektar100.json",
+      "sourceSha256": "bef8a35381c41f91f239c350ac608d37ed767cab74e59c54cccd0a5124a95104",
+      "sha256": "58ae2ee3181054cbc6e839617585e1a0384d472d1e02fd796219afa0ef512ce4",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.006,
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "fp4plus125",
+      "asset": "fp4plus125.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/fp4plus125.json",
+      "sourceSha256": "74c290df23889fbfaf118d161f4ec61665d4626a0f43812f3bf62d3dabeba0f1",
+      "sha256": "a13544c37f2b4f1851447d776d00df6aca4f17fb5664195a12bc68614cc53c85",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.01,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "gold200",
@@ -89,7 +146,7 @@
       "reversal": false,
       "grainSizeMm": 0.005,
       "grainStrength": 0.0105,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "hp5plus400",
@@ -108,7 +165,26 @@
       "reversal": false,
       "grainSizeMm": 0.008,
       "grainStrength": 0.016,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "kodachrome64",
+      "asset": "kodachrome64.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/kodachrome64.json",
+      "sourceSha256": "5a5c491c469249e4e2f40b0b8f793eada29398d7f455aa5732870903b967591b",
+      "sha256": "36b3c9965cd87a35c28d2297ac81d703c0ccc88eccd469011e7212f264a2c5e3",
+      "bytes": 22076,
+      "curveCount": 3,
+      "sampleCounts": [
+        898,
+        898,
+        898
+      ],
+      "monochrome": false,
+      "reversal": true,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.01,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "portra400",
@@ -127,7 +203,64 @@
       "reversal": false,
       "grainSizeMm": 0.005,
       "grainStrength": 0.009,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "pro400h",
+      "asset": "pro400h.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/pro400h.json",
+      "sourceSha256": "6c5e8a8e4434a4a9f1d52770be19419c49fa956f2e584c049410451eeaae8e41",
+      "sha256": "bcf0c71b1b6d9f12b1edd112260016a942ed1cd87b4b8214294483017dad2a8e",
+      "bytes": 12116,
+      "curveCount": 3,
+      "sampleCounts": [
+        483,
+        483,
+        483
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.0045,
+      "grainStrength": 0.004,
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "provia100f",
+      "asset": "provia100f.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/provia100f.json",
+      "sourceSha256": "c8809179561958abc6064d5b59bad23b708b4c36bc03f8783c1194949dd3a599",
+      "sha256": "52ab217fab6f1d86f61c3a2d99ac7e828dba1f00d7d7a34b85c4798c9d597da6",
+      "bytes": 22076,
+      "curveCount": 3,
+      "sampleCounts": [
+        898,
+        898,
+        898
+      ],
+      "monochrome": false,
+      "reversal": true,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.008,
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "superia200",
+      "asset": "superia200.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/superia200.json",
+      "sourceSha256": "ef6a03d894ea860b8f7c9a7d1f6bcb69013def6d328e4709444349281b8ba218",
+      "sha256": "56048e7371a79c7de98e9e7b8b428b8ea009556ee91ebf291e787f5cb8e0eec8",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.0045,
+      "grainStrength": 0.004,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "superia400",
@@ -146,7 +279,26 @@
       "reversal": false,
       "grainSizeMm": 0.005,
       "grainStrength": 0.004,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "tmax100",
+      "asset": "tmax100.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/tmax100.json",
+      "sourceSha256": "d777edb0b43ed11b5b88c13e75ebc8d23975db8b84ea3ac4de617e6b141a2bd3",
+      "sha256": "bcd90b1e1e5a4721a35d24a802edd4942ab7abfb98513f0d84a6b3db42fb0d45",
+      "bytes": 23636,
+      "curveCount": 3,
+      "sampleCounts": [
+        963,
+        963,
+        963
+      ],
+      "monochrome": true,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.008,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "trix400",
@@ -165,7 +317,64 @@
       "reversal": false,
       "grainSizeMm": 0.008,
       "grainStrength": 0.017,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "ultramax400",
+      "asset": "ultramax400.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/ultramax400.json",
+      "sourceSha256": "0de6f9bc4081d4d3e61c94cec90ebd0dc5fdacf0bd267ab408b17538a275a447",
+      "sha256": "a4c49a4625640133219508ff3e72c676899146036f18b49d7d2d4fc1d45ba34b",
+      "bytes": 12284,
+      "curveCount": 3,
+      "sampleCounts": [
+        490,
+        490,
+        490
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.005,
+      "grainStrength": 0.011,
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "velvia50",
+      "asset": "velvia50.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/velvia50.json",
+      "sourceSha256": "b9ece93b5b91b5cf83f236c75390e47fa353eb88db444109f3291ec3bcaee5d3",
+      "sha256": "436db5caca718104c3f48d631ec9b0b68010e30c93fb59ab419c2f0de1a8c40c",
+      "bytes": 22076,
+      "curveCount": 3,
+      "sampleCounts": [
+        898,
+        898,
+        898
+      ],
+      "monochrome": false,
+      "reversal": true,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.009,
+      "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "vision250d",
+      "asset": "vision250d.slfp",
+      "sourceFile": "Sources/FotufilmCore/Stocks/vision250d.json",
+      "sourceSha256": "c01e725e6a14710365f23e7f3e4d018a08bd80dd68e9769041c915586ce0628e",
+      "sha256": "66f84d4526b5098631c206704977711388c51847dc45f495cc6133a051a93587",
+      "bytes": 12116,
+      "curveCount": 3,
+      "sampleCounts": [
+        483,
+        483,
+        483
+      ],
+      "monochrome": false,
+      "reversal": false,
+      "grainSizeMm": 0.004,
+      "grainStrength": 0.0063,
+      "conversionDate": "2026-12-17"
     },
     {
       "id": "vision500t",
@@ -184,7 +393,7 @@
       "reversal": false,
       "grainSizeMm": 0.004,
       "grainStrength": 0.00709,
-      "conversionDate": "2026-12-15"
+      "conversionDate": "2026-12-17"
     }
   ]
 }

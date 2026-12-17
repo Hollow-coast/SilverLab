@@ -1,12 +1,12 @@
 {
   "formatVersion": 1,
   "format": "SLL1 v1 little-endian",
-  "generated": "2026-12-15",
+  "generated": "2026-12-17",
   "source": {
     "package": "ps.app (The Pocket Spektra, experimental 4 APK)",
     "assetRoot": "assets/luts/",
     "totalLutsInSource": 259,
-    "selectedPairs": 3
+    "selectedPairs": 6
   },
   "license": "CC BY-SA 4.0",
   "attribution": "Derived from spektrafilm by Andrea Volpato\nhttps://github.com/andreavolpato/spektrafilm\nLicensed CC BY-SA 4.0\nModified by SilverLab (v3.4).",
@@ -222,6 +222,192 @@
         0.8582900762557983,
         0.8810843229293823
       ]
+    },
+    {
+      "paperId": "fujifilm_crystal_archive_typeii",
+      "role": "c1",
+      "asset": "fujifilm_crystal_archive_typeii_c1.sllut",
+      "sourceFile": "C1_kodak_portra_400__fujifilm_crystal_archive_typeii.sflut",
+      "sourceSha256": "3ca3ea8d7c208cdd99107f4cef0629bbbbc1ace57dea39409aae4ab04ca65142",
+      "sha256": "5bfae3689cddf916ad6df3b6c481342ee3adb0f1940d117f53ddba73c80c21d2",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        2.291001081466675,
+        2.09871768951416,
+        2.4638776779174805
+      ],
+      "outLo": [
+        -1.564407229423523,
+        -1.6431406736373901,
+        -1.5986478328704834
+      ],
+      "outHi": [
+        0.7868857979774475,
+        0.9085352420806885,
+        0.8216120004653931
+      ]
+    },
+    {
+      "paperId": "fujifilm_crystal_archive_typeii",
+      "role": "c2",
+      "asset": "fujifilm_crystal_archive_typeii_c2.sllut",
+      "sourceFile": "C2_fujifilm_crystal_archive_typeii.sflut",
+      "sourceSha256": "2f29c2d3f26da170158c6ee2d94454ebfc0968c9504e55cb97e456b55d9d9665",
+      "sha256": "29c5096a1de0b1edf7453c875dbd1dd7ac1ed18da47c8a9cf45da4bbc6786f9b",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.0241849422454834,
+        -3.27626633644104,
+        -3.3032002449035645
+      ],
+      "inHi": [
+        2.2125332355499268,
+        2.123142719268799,
+        2.0097038745880127
+      ],
+      "outLo": [
+        0.010581137612462044,
+        0.05142834410071373,
+        0.06500445306301117
+      ],
+      "outHi": [
+        0.9249966144561768,
+        0.8657958507537842,
+        0.892647922039032
+      ]
+    },
+    {
+      "paperId": "kodak_supra_endura",
+      "role": "c1",
+      "asset": "kodak_supra_endura_c1.sllut",
+      "sourceFile": "C1_kodak_portra_800__kodak_supra_endura.sflut",
+      "sourceSha256": "2f0f30723391d6640ea93ea95cd5dc08d79aac4d5505db286ce98257efc6b287",
+      "sha256": "c7985b426af2b8b12575d55ce79eb6c40a483533a8150d5f4368f4b0d466da6b",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        2.1974570751190186,
+        2.0313479900360107,
+        2.325479507446289
+      ],
+      "outLo": [
+        -1.3938132524490356,
+        -1.4613393545150757,
+        -1.635137915611267
+      ],
+      "outHi": [
+        0.8471365571022034,
+        0.9178809523582458,
+        0.766337513923645
+      ]
+    },
+    {
+      "paperId": "kodak_supra_endura",
+      "role": "c2",
+      "asset": "kodak_supra_endura_c2.sllut",
+      "sourceFile": "C2_kodak_supra_endura.sflut",
+      "sourceSha256": "f2effacbdec45d42dd8c070bb30c654a67d167f2450a63b1f3dbb47cc61351ea",
+      "sha256": "2c16d4437e6fc2a06d658597f68f7d2b29f1e20ad99f10c4616f67e84b02f357",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.0143632888793945,
+        -3.258786678314209,
+        -3.491006851196289
+      ],
+      "inHi": [
+        2.21983003616333,
+        2.1089982986450195,
+        2.0477852821350098
+      ],
+      "outLo": [
+        0.01229041162878275,
+        0.04379437863826752,
+        0.05310482904314995
+      ],
+      "outHi": [
+        0.935365617275238,
+        0.8622329235076904,
+        0.8890392780303955
+      ]
+    },
+    {
+      "paperId": "kodak_ultra_endura",
+      "role": "c1",
+      "asset": "kodak_ultra_endura_c1.sllut",
+      "sourceFile": "C1_kodak_ektar_100__kodak_ultra_endura.sflut",
+      "sourceSha256": "9035cd20415f253938a7591bab6141413c66e66b8d8faf1f1174a50c8d062fcf",
+      "sha256": "d6998fd227b03dc9e67e64b12c3046a72df199a87e805952de5638057735f776",
+      "bytes": 118170,
+      "n": 27,
+      "mode": 1,
+      "inLo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "inHi": [
+        2.1900153160095215,
+        2.0809030532836914,
+        2.5706241130828857
+      ],
+      "outLo": [
+        -1.4946072101593018,
+        -1.5881596803665161,
+        -1.6281949281692505
+      ],
+      "outHi": [
+        0.6722520589828491,
+        0.8199079036712646,
+        0.939150869846344
+      ]
+    },
+    {
+      "paperId": "kodak_ultra_endura",
+      "role": "c2",
+      "asset": "kodak_ultra_endura_c2.sllut",
+      "sourceFile": "C2_kodak_ultra_endura.sflut",
+      "sourceSha256": "0adbb77978c2556b01414298e007ebfa3ed8fce70a62622e5293e8c924df5904",
+      "sha256": "6b31132537e17515a5004b4830474653c529e500b929c0d63cd11b2152f3ba3a",
+      "bytes": 546822,
+      "n": 45,
+      "mode": 1,
+      "inLo": [
+        -3.1303398609161377,
+        -3.2756402492523193,
+        -3.484691858291626
+      ],
+      "inHi": [
+        2.1921517848968506,
+        2.107572078704834,
+        2.089150905609131
+      ],
+      "outLo": [
+        0.008714613504707813,
+        0.013810102827847004,
+        0.037261962890625
+      ],
+      "outHi": [
+        0.858483612537384,
+        0.7946738004684448,
+        0.8351569771766663
+      ]
     }
   ],
   "papers": {
@@ -244,6 +430,27 @@
       "files": {
         "c1": "kodak_portra_endura_c1.sllut",
         "c2": "kodak_portra_endura_c2.sllut"
+      }
+    },
+    "fujifilm_crystal_archive_typeii": {
+      "paperId": "fujifilm_crystal_archive_typeii",
+      "files": {
+        "c1": "fujifilm_crystal_archive_typeii_c1.sllut",
+        "c2": "fujifilm_crystal_archive_typeii_c2.sllut"
+      }
+    },
+    "kodak_supra_endura": {
+      "paperId": "kodak_supra_endura",
+      "files": {
+        "c1": "kodak_supra_endura_c1.sllut",
+        "c2": "kodak_supra_endura_c2.sllut"
+      }
+    },
+    "kodak_ultra_endura": {
+      "paperId": "kodak_ultra_endura",
+      "files": {
+        "c1": "kodak_ultra_endura_c1.sllut",
+        "c2": "kodak_ultra_endura_c2.sllut"
       }
     }
   }

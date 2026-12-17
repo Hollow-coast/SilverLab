@@ -190,7 +190,7 @@ flowchart TD
   - **Modules B & C — 3D AgX grain + DIR** (`ultra_grain_dir.comp`): tiled 32–64 ray Sobol/R2 quasi-Monte-Carlo bi-modal crystals + `workgroupShared` DIR Eberhard developer exhaustion, written as `RGBA16F` zero-mean density modulation consumed by the emulsion fragment shader for 100% Preview/HQ parity.
   - **Full HQ emulsion pass** (`ultra_emulsion.comp`): self-contained tiled 32–64 ray pass combining FFT halation, DIR, 10-band spectral, sampled H&D, push/pull and scanner/paper inversion.
   - **Native FP16** (`VK_KHR_shader_float16_int8` / `RGBA16F`) with FP32 accumulators for `log10(E)` and ray sums; ray count adapts to `DeviceTier` and thermal status (`64 → 32 → 24`).
-- **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`, `SPECTRAL_MIX 0.50`) + C-41 orange coupler-unmix matrix (row sums `1.000`, damped to `0.82` near specular white); **9 sampled Fotufilm H&D profiles** (`SLFP`, C1 Hermite, 483–963 knots per channel); **3 calibrated paper LUT pairs `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383) with virtual enlarger CMY printer lights + paper base-fog compensation; **11 post-sRGB `33³` tetrahedral output LUTs** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) latent spectral & dye-grain tables** (`SLLT0001`).
+- **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`, `SPECTRAL_MIX 0.50`) + C-41 orange coupler-unmix matrix (row sums `1.000`, damped to `0.82` near specular white); **20 sampled Fotufilm H&D profiles** (`SLFP`, C1 Hermite, 483–963 knots per channel); **6 calibrated paper LUT pairs `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura) with virtual enlarger CMY printer lights + paper base-fog compensation; **11 post-sRGB `33³` tetrahedral output LUTs** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) latent spectral & dye-grain tables** (`SLLT0001`).
 - **Grain Synthesis:** 3D Boolean Poisson silver-halide model (Newson et al., IPOL 2017) in optical density with luminance-weighted chroma correlation; `PHYSICAL` default or `TABLE` mode via latent dye-grain matrices; film-gate selector (`35 mm`, `18×24`, `6×6`, `6×7`, `4×5`) scales crystal cells physically; micron-scale emulsion MTF (`6.5 µm` G / `13.5 µm` R / `28 µm` DIR diffusion).
 - **Physical Push / Pull:** modifies tank contrast (`γ`), base fog (`Dmin`), `Dmax`, and crystal clumping with effective EI readout — never digital exposure gain.
 - **Scanner / Paper Controls:** scanner auto-WB slider (`0 = film cast`, `1 = neutral`; default `0.38`, recipes `0.30–0.45`), scanner/paper grade contrast, halation base bounce, chroma noise clean, optical exposure bias.
@@ -200,9 +200,9 @@ flowchart TD
 <details>
 <summary><b>Bundled Film Stocks, Scanners & LUTs</b></summary>
 
-- **10 Film Stocks:** Kodak Portra 400, Portra 160, Gold 200, Vision3 500T (5219, ECN-2), CineStill 800T (C-41, no remjet), Ektachrome E100 (E-6 slide), Tri-X 400, Ilford HP5 Plus 400, Fujifilm Superia X-TRA 400, Fujifilm Acros 100 II.
-- **8 Scanner / Paper Profiles:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log, plus LUT-backed paper profiles: Kodak Endura Premier (LUT), Kodak Portra Endura (LUT), Kodak 2383 Print (LUT).
-- **9 Sampled H&D Profiles (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100` (Portra 160 uses the analytic fallback).
+- **23 Film Stocks:** Kodak Portra 400 / 800 / 160, Gold 200, Ektar 100, UltraMax 400, Vision3 500T (5219, ECN-2) and 250D, CineStill 800T / 400D (C-41, no remjet), Ektachrome E100, Velvia 50, Provia 100F, Kodachrome 64, Tri-X 400, Ilford HP5 Plus 400 / Delta 3200 / FP4 Plus 125, Fujifilm Superia X-TRA 400 / 200, Pro 400H, Acros 100 II, Kodak T-Max 100.
+- **11 Scanner / Paper Profiles:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log, plus LUT-backed paper profiles: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383 Print, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura.
+- **20 Sampled H&D Profiles (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200` (Portra 160 and CineStill 400D use the analytic fallback).
 - **11 Output 3D LUTs (`33³`, tetrahedral):** 7 MIT `_sl` (`B18`, `C13`, `D12`, `D17`, `P06`, `P09`, `S11`) + 4 CC BY-SA `_sk` (`C13`, `D12`, `P06`, `P09`).
 - **12 × 7-EV Latent Spectral + Grain Profiles (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
@@ -226,7 +226,7 @@ SilverLab runs on **Android 10+ (`minSdk 29`, `targetSdk 35`)** and adapts worki
 - **Devices without `RAW_SENSOR`:** installable and usable as an offline DNG darkroom via **Import DNG**.
 
 > [!TIP]
-> Open `⚙` → **Diagnostics** to check Vulkan / GLES GPU status, run the built-in **Self-Test** (verifies all bundled assets: `9/9` film profiles, `3/3` paper LUT pairs, `11/11` output LUTs, `12/12` latent tables), or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
+> Open `⚙` → **Diagnostics** to check Vulkan / GLES GPU status, run the built-in **Self-Test** (verifies all bundled assets: `20/20` film profiles, `6/6` paper LUT pairs, `11/11` output LUTs, `12/12` latent tables), or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
 
 ---
 

@@ -1421,8 +1421,8 @@ fun CameraScreen(
                     Text(
                         text = "Film profile data adapted from Fotufilm (https://fotufilm.com),\n" +
                             "\u00a9 MUAStudio Inc., CC BY-SA 4.0. Changes: converted to compact binary,\n" +
-                            "reduced to fields used by SilverLab.\n" +
-                            "Source: github.com/dhaliwalx/fotufilm-engine (9 sampled profiles).",
+                            "reduced to fields used by SilverLab; a few curves resampled to one logExposure grid.\n" +
+                            "Source: github.com/dhaliwalx/fotufilm-engine (20 sampled profiles).",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         color = Color(0xFFB8B8C4)
@@ -1437,8 +1437,8 @@ fun CameraScreen(
                     Text(
                         text = "Derived from spektrafilm by Andrea Volpato\n" +
                             "https://github.com/andreavolpato/spektrafilm\n" +
-                            "Licensed CC BY-SA 4.0 — Modified by SilverLab (v3.4–v3.5).\n" +
-                            "Includes Pocket Spektra paper LUT pairs (3), OpenSourceLuts _sk (4), " +
+                            "Licensed CC BY-SA 4.0 — Modified by SilverLab (v3.4–v3.6).\n" +
+                            "Includes Pocket Spektra paper LUT pairs (6), OpenSourceLuts _sk (4), " +
                             "and 7-EV spectral + grain tables via relaxer12/latent-spectral-tables (all 12 stocks).",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,

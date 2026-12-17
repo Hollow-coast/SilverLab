@@ -1,6 +1,6 @@
 # SilverLab credits and third-party data
 
-SilverLab v3.5 bundles four clearly separated sets of third-party derived data,
+SilverLab v3.6 bundles four clearly separated sets of third-party derived data,
 with MIT and CC BY-SA 4.0 assets strictly isolated and attributed separately:
 
 ## MIT License

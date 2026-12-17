@@ -155,7 +155,7 @@ class SampledProfileTest {
         assertNull(FilmStocks.KODAK_PORTRA_160.profileId)
         assertEquals("ANALYTIC", FilmProfileRepository.statusLabel(FilmStocks.KODAK_PORTRA_160))
         // 9 of 10 stocks are mapped to profile assets.
-        assertEquals(9, FilmStocks.ALL.count { it.profileId != null })
+        assertEquals(20, FilmStocks.ALL.count { it.profileId != null })
         for (id in FilmProfileRepository.KNOWN_IDS) {
             assertEquals(1, FilmStocks.ALL.count { it.profileId == id })
         }
@@ -352,7 +352,7 @@ class SampledProfileTest {
     @Test fun anchoredSampledNegativeProfilesRestoreToneAndAvoidWashout() {
         val scanner = ScannerProfiles.FRONTIER_SP3000
         val negatives = FilmStocks.ALL.filter { it.profileId != null && !it.isReversal }
-        assertEquals(8, negatives.size)
+        assertEquals(16, negatives.size)
         for (stock in negatives) {
             val profile = decodeAsset(stock.profileId!!)
             for (ch in 0..2) {
@@ -467,10 +467,10 @@ class SampledProfileTest {
         val filmManifest = File(assetsDir("filmprofiles"), "manifest.json").readText()
         assertTrue(filmManifest.contains("CC BY-SA 4.0"))
         assertTrue(filmManifest.contains("MUAStudio Inc."))
-        assertEquals(9, Regex("\"asset\": \"[a-z0-9]+\\.slfp\"").findAll(filmManifest).count())
+        assertEquals(20, Regex("\"asset\": \"[a-z0-9]+\\.slfp\"").findAll(filmManifest).count())
         val lutManifest = File(assetsDir("paperluts"), "manifest.json").readText()
         assertTrue(lutManifest.contains("Modified by SilverLab"))
-        assertEquals(6, Regex("\"asset\": \"[a-z0-9_]+\\.sllut\"").findAll(lutManifest).count())
+        assertEquals(12, Regex("\"asset\": \"[a-z0-9_]+\\.sllut\"").findAll(lutManifest).count())
     }
 
     @Test fun goldenCurvesMatchFotufilmSwiftReference() {

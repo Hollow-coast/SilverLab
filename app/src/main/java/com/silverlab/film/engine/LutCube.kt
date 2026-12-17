@@ -239,7 +239,10 @@ object PaperLutRepository {
     val KNOWN_ASSETS = listOf(
         "kodak_endura_premier_c1.sllut", "kodak_endura_premier_c2.sllut",
         "kodak_2383_c1.sllut", "kodak_2383_c2.sllut",
-        "kodak_portra_endura_c1.sllut", "kodak_portra_endura_c2.sllut"
+        "kodak_portra_endura_c1.sllut", "kodak_portra_endura_c2.sllut",
+        "fujifilm_crystal_archive_typeii_c1.sllut", "fujifilm_crystal_archive_typeii_c2.sllut",
+        "kodak_supra_endura_c1.sllut", "kodak_supra_endura_c2.sllut",
+        "kodak_ultra_endura_c1.sllut", "kodak_ultra_endura_c2.sllut"
     )
 
     @Volatile private var appContext: Context? = null

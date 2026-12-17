@@ -312,6 +312,101 @@ object ScannerProfiles {
         calibrationNote = "Sampled cinema print LUT derived from spektrafilm (CC BY-SA 4.0), stock-matched to Vision3 500T."
     )
 
+    val FUJI_CRYSTAL_ARCHIVE_LUT = ScannerProfile(
+        id = "fujifilm_crystal_archive_typeii_lut",
+        name = "Fujifilm Crystal Archive Type II (LUT)",
+        subtitle = "Sampled RA-4 Paper LUT • Crystal Archive Type II",
+        category = "OPTICAL PAPER LUT",
+        paperGamma = 1.14f,
+        shoulderRoll = 0.54f,
+        blackPointCrush = 0.020f,
+        shadowLift = 0.010f,
+        colorMatrix = floatArrayOf(
+        1.04f, -0.02f, -0.02f,
+        -0.02f, 1.03f, -0.02f,
+        -0.02f, -0.04f, 1.06f,
+        ),
+        shadowSplitR = 0.005f,
+        shadowSplitG = 0.001f,
+        shadowSplitB = 0.004f,
+        midtoneWarmthR = 0.014f,
+        midtoneWarmthG = 0.006f,
+        midtoneWarmthB = -0.006f,
+        paperWhiteR = 1.000f,
+        paperWhiteG = 0.994f,
+        paperWhiteB = 0.982f,
+        saturationBoost = 1.04f,
+        microAcutance = 0.0f,
+        lutStockId = "kodak_portra_400",
+        c1Asset = "fujifilm_crystal_archive_typeii_c1.sllut",
+        c2Asset = "fujifilm_crystal_archive_typeii_c2.sllut",
+        paperCurveId = "fujifilm_crystal_archive_typeii_spektrafilm",
+        calibrationNote = "Sampled RA-4 paper LUT derived from spektrafilm (CC BY-SA 4.0), stock-matched to Portra 400 on Fuji Crystal Archive Type II."
+    )
+
+    val KODAK_SUPRA_ENDURA_LUT = ScannerProfile(
+        id = "kodak_supra_endura_lut",
+        name = "Kodak Supra Endura (LUT)",
+        subtitle = "Sampled RA-4 Paper LUT • Stock-matched to Kodak Portra 800",
+        category = "OPTICAL PAPER LUT",
+        paperGamma = 1.16f,
+        shoulderRoll = 0.50f,
+        blackPointCrush = 0.022f,
+        shadowLift = 0.009f,
+        colorMatrix = floatArrayOf(
+        1.05f, -0.03f, -0.02f,
+        -0.02f, 1.04f, -0.02f,
+        -0.02f, -0.05f, 1.07f,
+        ),
+        shadowSplitR = 0.004f,
+        shadowSplitG = 0.000f,
+        shadowSplitB = 0.005f,
+        midtoneWarmthR = 0.016f,
+        midtoneWarmthG = 0.008f,
+        midtoneWarmthB = -0.008f,
+        paperWhiteR = 1.000f,
+        paperWhiteG = 0.990f,
+        paperWhiteB = 0.974f,
+        saturationBoost = 1.08f,
+        microAcutance = 0.0f,
+        lutStockId = "kodak_portra_800",
+        c1Asset = "kodak_supra_endura_c1.sllut",
+        c2Asset = "kodak_supra_endura_c2.sllut",
+        paperCurveId = "kodak_supra_endura_spektrafilm",
+        calibrationNote = "Sampled RA-4 paper LUT derived from spektrafilm (CC BY-SA 4.0), stock-matched to Portra 800."
+    )
+
+    val KODAK_ULTRA_ENDURA_LUT = ScannerProfile(
+        id = "kodak_ultra_endura_lut",
+        name = "Kodak Ultra Endura (LUT)",
+        subtitle = "Sampled RA-4 Paper LUT • Stock-matched to Kodak Ektar 100",
+        category = "OPTICAL PAPER LUT",
+        paperGamma = 1.20f,
+        shoulderRoll = 0.48f,
+        blackPointCrush = 0.024f,
+        shadowLift = 0.008f,
+        colorMatrix = floatArrayOf(
+        1.07f, -0.04f, -0.03f,
+        -0.03f, 1.06f, -0.03f,
+        -0.03f, -0.06f, 1.09f,
+        ),
+        shadowSplitR = 0.003f,
+        shadowSplitG = 0.000f,
+        shadowSplitB = 0.006f,
+        midtoneWarmthR = 0.018f,
+        midtoneWarmthG = 0.006f,
+        midtoneWarmthB = -0.010f,
+        paperWhiteR = 1.000f,
+        paperWhiteG = 0.988f,
+        paperWhiteB = 0.970f,
+        saturationBoost = 1.12f,
+        microAcutance = 0.0f,
+        lutStockId = "kodak_ektar_100",
+        c1Asset = "kodak_ultra_endura_c1.sllut",
+        c2Asset = "kodak_ultra_endura_c2.sllut",
+        paperCurveId = "kodak_ultra_endura_spektrafilm",
+        calibrationNote = "Sampled RA-4 paper LUT derived from spektrafilm (CC BY-SA 4.0), stock-matched to Ektar 100."
+    )
     val ALL = listOf(
         FRONTIER_SP3000,
         NORITSU_HS1800,
@@ -320,7 +415,10 @@ object ScannerProfiles {
         CINEON_FLAT_LOG,
         KODAK_ENDURA_PREMIER_LUT,
         KODAK_PORTRA_ENDURA_LUT,
-        KODAK_2383_LUT
+        KODAK_2383_LUT,
+        FUJI_CRYSTAL_ARCHIVE_LUT,
+        KODAK_SUPRA_ENDURA_LUT,
+        KODAK_ULTRA_ENDURA_LUT
     )
 
     fun byId(id: String): ScannerProfile = ALL.firstOrNull { it.id == id } ?: FRONTIER_SP3000

@@ -61,6 +61,19 @@ SELECTED = {
     "ektachromee100": "ektachromee100.json",
     "superia400": "superia400.json",
     "acros100": "acros100.json",
+    # v0.41 / roadmap 1.1: 12 additional Fotufilm profiles (all CC BY-SA 4.0, same source revision).
+    "ektar100": "ektar100.json",
+    "pro400h": "pro400h.json",
+    "velvia50": "velvia50.json",
+    "provia100f": "provia100f.json",
+    "delta3200": "delta3200.json",
+    "ultramax400": "ultramax400.json",
+    "kodachrome64": "kodachrome64.json",
+    # cinestill400d has no sampled curves in the source (parametric H&D only) -> analytic fallback.
+    "vision250d": "vision250d.json",
+    "fp4plus125": "fp4plus125.json",
+    "tmax100": "tmax100.json",
+    "superia200": "superia200.json",
 }
 
 MAGIC = b"SLFP"
@@ -98,6 +111,32 @@ def encode_profile(stock: dict) -> tuple[bytes, dict]:
         curves.append((xs, ys))
     if len(curves) not in (1, 3):
         raise ValueError(f"{stock.get('id')}: expected 1 or 3 curves, got {len(curves)}")
+    # A few Fotufilm stocks store the G curve with 490 samples and R/B with 483 over the
+    # identical logExposure domain (ektar100, ultramax400, superia200). SLFP v1 stores a
+    # single sampleCount, so resample the shorter curves onto the longest grid (linear in
+    # logExposure; the curves are smooth and monotone there).
+    if len({len(xs) for xs, _ in curves}) > 1:
+        longest = max(range(len(curves)), key=lambda i: len(curves[i][0]))
+        grid = curves[longest][0]
+        aligned = []
+        for xs, ys in curves:
+            if len(xs) == len(grid) and xs == grid:
+                aligned.append((xs, ys))
+                continue
+            import bisect
+            resampled = []
+            for x in grid:
+                j = bisect.bisect_left(xs, x)
+                if j <= 0:
+                    v = ys[0]
+                elif j >= len(xs):
+                    v = ys[-1]
+                else:
+                    t = (x - xs[j - 1]) / (xs[j] - xs[j - 1])
+                    v = ys[j - 1] + t * (ys[j] - ys[j - 1])
+                resampled.append(v)
+            aligned.append((grid, resampled))
+        curves = aligned
     sample_count = len(curves[0][0])
     if any(len(xs) != sample_count for xs, _ in curves):
         raise ValueError(f"{stock.get('id')}: curves have different sample counts")

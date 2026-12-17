@@ -46,14 +46,19 @@ class FilmStockTest {
     }
 
     @Test
-    fun onlyEktachromeIsAReversalStock() {
+    fun reversalStocksAreClearBaseSlides() {
+        // v0.41 / roadmap 1.1: four reversal stocks (E-6 + K-14 modelled as E-6).
+        val expected = setOf(
+            "kodak_ektachrome_e100", "fuji_velvia_50", "fuji_provia_100f", "kodachrome_64"
+        )
         val reversals = FilmStocks.ALL.filter { it.isReversal }
-        assertEquals(listOf("kodak_ektachrome_e100"), reversals.map { it.id })
-        val e100 = FilmStocks.KODAK_EKTACHROME_E100
-        // E-6 slide base is clear: no orange mask
-        assertTrue(e100.dMinR < 0.3f && e100.dMinG < 0.3f && e100.dMinB < 0.3f)
-        // E-6 dyes reach much higher density than colour negative masks
-        assertTrue(e100.dMaxG > 3.0f)
+        assertEquals(expected, reversals.map { it.id }.toSet())
+        assertEquals(expected.size, reversals.size)
+        for (stock in reversals) {
+            // Slide base is clear: no orange mask, and dyes reach higher density than a negative.
+            assertTrue("${stock.id}: clear slide base", stock.dMinR < 0.3f && stock.dMinG < 0.3f && stock.dMinB < 0.3f)
+            assertTrue("${stock.id}: slide Dmax", stock.dMaxG > 3.0f)
+        }
     }
 
     @Test

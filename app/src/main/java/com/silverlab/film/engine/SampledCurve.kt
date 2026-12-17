@@ -289,13 +289,13 @@ object Credits {
     const val FOTUFILM_ATTRIBUTION =
         "Film profile data adapted from Fotufilm (https://fotufilm.com),\n" +
             "\u00a9 MUAStudio Inc., CC BY-SA 4.0. Changes: converted to compact binary,\n" +
-            "reduced to fields used by SilverLab."
+            "reduced to fields used by SilverLab; a few curves resampled to one logExposure grid."
 
     const val SPEKTRAFILM_ATTRIBUTION =
         "Derived from spektrafilm by Andrea Volpato\n" +
             "https://github.com/andreavolpato/spektrafilm\n" +
             "Licensed CC BY-SA 4.0\n" +
-            "Modified by SilverLab (v3.4)."
+            "Modified by SilverLab (v3.4–v3.6)."
 
     const val SPECTRAL_FILM_LUT_ATTRIBUTION =
         "Output 3D LUT data (_sl) derived from Spectral Film LUT by Jan Lohse\n" +

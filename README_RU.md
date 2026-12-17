@@ -190,7 +190,7 @@ flowchart TD
   - **Модули B и C — 3D AgX зерно + DIR** (`ultra_grain_dir.comp`): тайловые 32–64 луча Соболя/R2 квази-Монте-Карло для двухслойных кристаллов + истощение проявителя DIR Эберхарда в `workgroupShared`, результат пишется как `RGBA16F`-модуляция плотности с нулевым средним и потребляется фрагментным шейдером эмульсии для 100% паритета Preview/HQ.
   - **Полный HQ-проход эмульсии** (`ultra_emulsion.comp`): самодостаточный тайловый проход на 32–64 лучах, объединяющий FFT-галяцию, DIR, 10-полосный спектр, табличные H&D, push/pull и инверсию сканера/бумаги.
   - **Нативный FP16** (`VK_KHR_shader_float16_int8` / `RGBA16F`) с FP32-аккумуляторами для `log10(E)` и сумм лучей; число лучей адаптируется к `DeviceTier` и термостату (`64 → 32 → 24`).
-- **Сенситометрия и цвет:** 10-полосная спектральная реконструкция (`410–680 нм`, `SPECTRAL_MIX 0.50`) + матрица развязки оранжевой маски C-41 (суммы строк `1.000`, затухание до `0.82` у зеркальных бликов); **9 табличных H&D-профилей Fotufilm** (`SLFP`, C1-сплайны Эрмита, 483–963 узла на канал); **3 калиброванные пары бумажных LUT `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383) с виртуальным увеличителем (CMY printer lights + компенсация вуали бумаги); **11 пост-sRGB `33³` тетраэдральных выходных LUT** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) латентных спектральных таблиц с зерном** (`SLLT0001`).
+- **Сенситометрия и цвет:** 10-полосная спектральная реконструкция (`410–680 нм`, `SPECTRAL_MIX 0.50`) + матрица развязки оранжевой маски C-41 (суммы строк `1.000`, затухание до `0.82` у зеркальных бликов); **20 табличных H&D-профилей Fotufilm** (`SLFP`, C1-сплайны Эрмита, 483–963 узла на канал); **6 калиброванных пар бумажных LUT `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura) с виртуальным увеличителем (CMY printer lights + компенсация вуали бумаги); **11 пост-sRGB `33³` тетраэдральных выходных LUT** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) латентных спектральных таблиц с зерном** (`SLLT0001`).
 - **Синтез зерна:** 3D Boolean Poisson модель галогенида серебра (Newson et al., IPOL 2017) в оптической плотности с яркостно-взвешенной цветностью; режим `PHYSICAL` (по умолчанию) или `TABLE` по латентным матрицам; селектор формата кадра (`35 мм`, `18×24`, `6×6`, `6×7`, `4×5`) физически масштабирует ячейки кристаллов; микронная MTF эмульсии (`6.5 µm` G / `13.5 µm` R / `28 µm` DIR-диффузия).
 - **Физический Push / Pull:** меняет контраст проявки (`γ`), вуаль (`Dmin`), `Dmax` и слипание кристаллов с показом эффективного EI — без цифрового усиления экспозиции.
 - **Управление сканером / бумагой:** слайдер авто-ББ сканера (`0 = оттенок плёнки`, `1 = нейтрально`; по умолчанию `0.38`, в рецептах `0.30–0.45`), контраст сканера/бумаги, галяция подложки, очистка цветного шума матрицы, оптическая экспозиция.
@@ -200,9 +200,9 @@ flowchart TD
 <details>
 <summary><b>Встроенные плёнки, сканеры и LUT-профили</b></summary>
 
-- **10 фотоплёнок:** Kodak Portra 400, Portra 160, Gold 200, Vision3 500T (5219, ECN-2), CineStill 800T (C-41 без ремджета), Ektachrome E100 (слайд E-6), Tri-X 400, Ilford HP5 Plus 400, Fujifilm Superia X-TRA 400, Fujifilm Acros 100 II.
-- **8 профилей сканеров и бумаг:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log + бумажные профили на LUT: Kodak Endura Premier (LUT), Kodak Portra Endura (LUT), Kodak 2383 Print (LUT).
-- **9 табличных H&D-профилей (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100` (Portra 160 использует аналитический fallback).
+- **23 фотоплёнки:** Kodak Portra 400 / 800 / 160, Gold 200, Ektar 100, UltraMax 400, Vision3 500T (5219, ECN-2) и 250D, CineStill 800T / 400D (C-41 без ремджета), Ektachrome E100, Velvia 50, Provia 100F, Kodachrome 64, Tri-X 400, Ilford HP5 Plus 400 / Delta 3200 / FP4 Plus 125, Fujifilm Superia X-TRA 400 / 200, Pro 400H, Acros 100 II, Kodak T-Max 100.
+- **11 профилей сканеров и бумаг:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log + бумажные профили на LUT: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383 Print, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura.
+- **20 табличных H&D-профилей (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200` (Portra 160 и CineStill 400D используют аналитический fallback).
 - **11 выходных 3D LUT (`33³`, тетраэдральная интерполяция):** 7 MIT `_sl` (`B18`, `C13`, `D12`, `D17`, `P06`, `P09`, `S11`) + 4 CC BY-SA `_sk` (`C13`, `D12`, `P06`, `P09`).
 - **12 × 7-EV латентных профилей (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
@@ -226,7 +226,7 @@ SilverLab работает на **Android 10+ (`minSdk 29`, `targetSdk 35`)** и
 - **Устройства без `RAW_SENSOR`:** устанавливаются и работают как офлайн-лаборатория через **Импорт DNG**.
 
 > [!TIP]
-> Откройте `⚙` → **Диагностика**, чтобы проверить статус Vulkan / GLES GPU, запустить встроенный **Самотест** (проверяет все встроенные ассеты: `9/9` профилей плёнок, `3/3` пары бумажных LUT, `11/11` выходных LUT, `12/12` латентных таблиц) или выгрузить **Экспорт логов** (`Downloads/SilverLab/`) для баг-репортов.
+> Откройте `⚙` → **Диагностика**, чтобы проверить статус Vulkan / GLES GPU, запустить встроенный **Самотест** (проверяет все встроенные ассеты: `20/20` профилей плёнок, `6/6` пар бумажных LUT, `11/11` выходных LUT, `12/12` латентных таблиц) или выгрузить **Экспорт логов** (`Downloads/SilverLab/`) для баг-репортов.
 
 ---
 

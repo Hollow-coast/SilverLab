@@ -1,5 +1,24 @@
 # SilverLab data credits — CHANGELOG
 
+## v3.6 (dataset expansion, 2026-12-17)
+
+### Added — Fotufilm film profiles (CC BY-SA 4.0)
+- Expanded from 9 to 20 sampled `SLFP` profiles from the same Fotufilm revision.
+- Added: `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`,
+  `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200`.
+- `ektar100`, `ultramax400` and `superia200` had mismatched source sample counts
+  (483 vs 490); shorter curves were linearly resampled in logExposure before encoding.
+- `cinestill400d` remains analytic-only: the source has no sampled curves.
+
+### Added — spektrafilm / Pocket Spektra paper LUT pairs (CC BY-SA 4.0)
+- Expanded from 3 to 6 `SLL1` paper pairs:
+  `fujifilm_crystal_archive_typeii`, `kodak_supra_endura`, `kodak_ultra_endura`.
+- Added matching `ScannerProfile` entries and updated `KNOWN_ASSETS`/manifests.
+
+### Notes
+- MIT and CC BY-SA 4.0 attribution strings remain strictly separated.
+- No new source code from upstream projects was copied.
+
 ## v3.5 (versionCode 35, 2026-12-15)
 
 ### Added — Spectral Film LUT Output 3D LUTs (MIT License, Jan Lohse)

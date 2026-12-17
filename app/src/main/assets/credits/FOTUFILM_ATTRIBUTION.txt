@@ -2,17 +2,20 @@ Fotufilm film profile data — attribution
 
 Film profile data adapted from Fotufilm (https://fotufilm.com),
 © MUAStudio Inc., CC BY-SA 4.0. Changes: converted to compact binary,
-reduced to fields used by SilverLab.
+reduced to fields used by SilverLab; a few curves resampled to one logExposure grid.
 
 Source repository: https://github.com/dhaliwalx/fotufilm-engine
 Source revision:   b0fd4cfda58a5eb53917c954c5d519d798e938ce
-Source files:      Sources/FotufilmCore/Stocks/{portra400,gold200,trix400,hp5plus400,
-                   vision500t,cinestill800t,ektachromee100,superia400,acros100}.json
+Source files:      20 JSON profiles in Sources/FotufilmCore/Stocks/, namely
+                   {acros100,delta3200,ektachromee100,ektar100,fp4plus125,gold200,
+                   hp5plus400,kodachrome64,portra400,pro400h,provia100f,superia200,
+                   superia400,tmax100,trix400,ultramax400,velvia50,vision250d,
+                   vision500t,cinestill800t}.json
 License:           Creative Commons Attribution-ShareAlike 4.0 International
                    https://creativecommons.org/licenses/by-sa/4.0/
                    Full legal text: CC-BY-SA-4.0.txt (this directory)
 
-Changes made by SilverLab v3.4:
+Changes made by SilverLab v3.6 (original conversion in v3.4):
   - extracted only the sampled characteristic curves (logExposure, density) and the
     subset of metadata fields used by SilverLab (sensitivity, spectral dye peaks,
     81-band minimum density, grain size/strength/profile, halation strength,
@@ -20,6 +23,9 @@ Changes made by SilverLab v3.4:
   - encoded them into the compact little-endian binary format "SLFP" v1
     (app/src/main/assets/filmprofiles/*.slfp + manifest.json);
   - C1 Hermite tangents are recomputed at runtime (not stored);
+  - for ektar100, ultramax400 and superia200 the source curves had different
+    sample counts (483 vs 490); shorter curves were linearly resampled in
+    logExposure onto the longest grid before encoding;
   - Portra 160 is not present in Fotufilm and is not derived from pro160ns.
 
 The adapted profile data in app/src/main/assets/filmprofiles/ is distributed under

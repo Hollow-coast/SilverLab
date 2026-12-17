@@ -253,6 +253,55 @@ object LabRecipes {
         )
     )
 
+    /** v0.41 / roadmap 1.1: new stocks bound to their 7-EV latent spectral tables. */
+    val PORTRA800_LATENT_ARCHIVE = LabRecipe(
+        id = "portra800_latent_archive",
+        name = "Portra 800 Latent Archive",
+        tag = "7-EV LATENT • PORTRA 800",
+        tagRu = "7-EV ТАБЛИЦА • PORTRA 800",
+        description = "Kodak Portra 800 through the 7-EV latent dye table baked from spektrafilm (CC BY-SA 4.0).",
+        descriptionRu = "Kodak Portra 800 через 7-EV таблицу красителей spektrafilm (CC BY-SA 4.0).",
+        settings = DevelopmentSettings(
+            stock = FilmStocks.KODAK_PORTRA_800,
+            scanner = ScannerProfiles.FRONTIER_SP3000,
+            exposureEv = 0.0f,
+            chemicalPushStops = 0.0f,
+            grainScale = 0.82f,
+            halationScale = 0.70f,
+            printContrast = 1.06f,
+            chromaDenoise = 0.86f,
+            scannerWb = 0.38f,
+            outputLutId = "latent:portrait800",
+            grainMode = GrainMode.TABLE,
+            ultraHdrEnabled = true,
+            vintageLensEnabled = true
+        )
+    )
+
+    val EKTAR100_LATENT_VIVID = LabRecipe(
+        id = "ektar100_latent_vivid",
+        name = "Ektar 100 Latent Vivid",
+        tag = "7-EV LATENT • EKTAR 100",
+        tagRu = "7-EV ТАБЛИЦА • EKTAR 100",
+        description = "Kodak Ektar 100 through the 7-EV latent dye table baked from spektrafilm (CC BY-SA 4.0).",
+        descriptionRu = "Kodak Ektar 100 через 7-EV таблицу красителей spektrafilm (CC BY-SA 4.0).",
+        settings = DevelopmentSettings(
+            stock = FilmStocks.KODAK_EKTAR_100,
+            scanner = ScannerProfiles.FRONTIER_SP3000,
+            exposureEv = 0.0f,
+            chemicalPushStops = 0.0f,
+            grainScale = 0.62f,
+            halationScale = 0.45f,
+            printContrast = 1.10f,
+            chromaDenoise = 0.90f,
+            scannerWb = 0.38f,
+            outputLutId = "latent:ekstar100",
+            grainMode = GrainMode.TABLE,
+            ultraHdrEnabled = false,
+            vintageLensEnabled = true
+        )
+    )
+
     val ALL = listOf(
         PORTRA_DAYLIGHT_GOLD,
         NIGHT_NEON_HALATION,
@@ -263,6 +312,8 @@ object LabRecipes {
         STREET_GRIT_1600,
         FINE_ART_SILVER,
         NATGEO_SLIDE,
-        KODACHROME_ARCHIVE
+        KODACHROME_ARCHIVE,
+        PORTRA800_LATENT_ARCHIVE,
+        EKTAR100_LATENT_VIVID
     )
 }

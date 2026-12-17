@@ -58,6 +58,19 @@ SELECTED_PAPERS = {
         "c1": "C1_kodak_gold_200__kodak_portra_endura.sflut",
         "c2": "C2_kodak_portra_endura.sflut",
     },
+    # v0.41 / roadmap 1.1: three additional paper families (all CC BY-SA 4.0, same APK).
+    "fujifilm_crystal_archive_typeii": {
+        "c1": "C1_kodak_portra_400__fujifilm_crystal_archive_typeii.sflut",
+        "c2": "C2_fujifilm_crystal_archive_typeii.sflut",
+    },
+    "kodak_supra_endura": {
+        "c1": "C1_kodak_portra_800__kodak_supra_endura.sflut",
+        "c2": "C2_kodak_supra_endura.sflut",
+    },
+    "kodak_ultra_endura": {
+        "c1": "C1_kodak_ektar_100__kodak_ultra_endura.sflut",
+        "c2": "C2_kodak_ultra_endura.sflut",
+    },
 }
 
 
