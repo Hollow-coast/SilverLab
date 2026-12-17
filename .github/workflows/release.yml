@@ -7,8 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build and publish (e.g. v0.41.0)"
-        required: true
+        description: "Existing tag to build and publish (e.g. v0.41.0). Leave empty for a signing dry-run on the selected branch."
+        required: false
+        default: ""
+      dry_run:
+        description: "Build + verify the signed APK without creating a GitHub release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,12 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run || inputs.tag == '') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || github.ref }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -85,7 +91,17 @@ jobs:
           cp "$APK" "SilverLab-${TAG}-release.apk"
           ls -lh "SilverLab-${TAG}-release.apk"
 
+      - name: Upload signed dry-run APK
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilverLab-signed-dry-run-${{ github.sha }}
+          path: SilverLab-*-release.apk
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Publish GitHub Release
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
