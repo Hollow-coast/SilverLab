@@ -228,6 +228,87 @@ object GalleryExporter {
     }
 
     /**
+     * Roadmap 1.2: writes a clean 16-bit print master (PNG16 or TIFF16) into Pictures/SilverLab.
+     *
+     * [render] must run the 16-bit GPU pipeline (RGBA16F render targets + 16-bit strip read-back)
+     * and feed the [HiBitExportSink]; it returns false when cancelled/failed. Watermark and date
+     * stamp are intentionally not applied to masters. EXIF and the sRGB ICC profile are embedded
+     * by the streaming encoders.
+     */
+    fun saveHiBitToGallery(
+        context: Context,
+        format: ExportFormat,
+        stockId: String,
+        isNegative: Boolean,
+        description: String = "",
+        iso: Int? = null,
+        exposureTimeNs: Long? = null,
+        fNumber: Float? = null,
+        focalLengthMm: Float? = null,
+        capturedAtMs: Long? = null,
+        metadataProvider: () -> ExportMetadata? = { null },
+        render: (HiBitExportSink) -> Boolean
+    ): String {
+        require(format.isHiBit) { "saveHiBitToGallery requires PNG16 or TIFF16" }
+        val now = if (capturedAtMs != null && capturedAtMs > 0L) Date(capturedAtMs) else Date()
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val unique = UUID.randomUUID().toString().replace("-", "").take(6)
+        val suffix = if (isNegative) "NEG" else format.name
+        val finalDesc = description.ifBlank { "SilverLab $stockId" }
+        val tempFile = File(context.cacheDir, "sl_hibit_${ts}_${unique}.dat")
+        val sink = HiBitExportSink(format, tempFile) { w, h ->
+            // Built lazily in finishTo(), i.e. after the render, so telemetry (developMs, rays,
+            // GPU backend) is final when EXIF is written.
+            val baseComment = metadataProvider()?.toExifUserComment(SOFTWARE_TAG)
+                ?: "$SOFTWARE_TAG | stock=$stockId | desc=$finalDesc"
+            ExifInfo(
+                date = now,
+                description = finalDesc,
+                userComment = "$baseComment | bit=${format.name}",
+                iso = iso,
+                exposureTimeNs = exposureTimeNs,
+                fNumber = fNumber,
+                focalLengthMm = focalLengthMm,
+                width = w,
+                height = h
+            )
+        }
+        var uri: android.net.Uri? = null
+        try {
+            val ok = render(sink)
+            if (!ok || !sink.complete) throw IllegalStateException("16-bit render failed or was cancelled")
+            val displayName = "SilverLab_${stockId}_${suffix}_${ts}_$unique.${format.ext}"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SilverLab")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val inserted = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Failed to create MediaStore entry")
+            uri = inserted
+            resolver.openOutputStream(inserted)?.use { out -> sink.finishTo(out) }
+                ?: throw IllegalStateException("Failed to open output stream")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            values.put(MediaStore.Images.Media.DATE_TAKEN, now.time)
+            resolver.update(inserted, values, null, null)
+            uri = null
+            return displayName
+        } catch (e: Exception) {
+            try {
+                if (uri != null) context.contentResolver.delete(uri, null, null)
+            } catch (_: Exception) {
+            }
+            throw e
+        } finally {
+            sink.abort()
+            tempFile.delete()
+        }
+    }
+
+    /**
      * Imprints an authentic 1990s 35mm point-and-shoot quartz LED date stamp (`'26 12 16`)
      * in the bottom-right corner with warm red-orange emulsion halation glow.
      */

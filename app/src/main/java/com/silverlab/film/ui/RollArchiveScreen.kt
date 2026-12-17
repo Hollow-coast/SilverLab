@@ -40,6 +40,8 @@ fun RollArchiveScreen(
     onStartNewRoll: () -> Unit,
     onOpenExposure: (RollExposure) -> Unit,
     onClearArchive: () -> Unit,
+    onExportContactSheet: ((FilmRoll) -> Unit)? = null,
+    exportStatus: String? = null,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -217,13 +219,32 @@ fun RollArchiveScreen(
             )
         }
 
+        // Roadmap 1.2: contact sheet export status (Pictures/SilverLab)
+        if (!exportStatus.isNullOrBlank()) {
+            Text(
+                text = exportStatus,
+                color = SafelightAmber,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp)
+            )
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(rolls, key = { it.id }) { roll ->
-                FilmRollStripCard(roll = roll, onOpenExposure = onOpenExposure)
+                FilmRollStripCard(
+                    roll = roll,
+                    onOpenExposure = onOpenExposure,
+                    onExportSheet = if (onExportContactSheet != null && roll.exposures.isNotEmpty()) {
+                        { onExportContactSheet(roll) }
+                    } else null
+                )
             }
         }
     }
@@ -232,7 +253,8 @@ fun RollArchiveScreen(
 @Composable
 private fun FilmRollStripCard(
     roll: FilmRoll,
-    onOpenExposure: (RollExposure) -> Unit
+    onOpenExposure: (RollExposure) -> Unit,
+    onExportSheet: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -256,6 +278,24 @@ private fun FilmRollStripCard(
                 maxLines = 1,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
+            if (onExportSheet != null) {
+                Text(
+                    text = AppStrings.exportSheet,
+                    color = SafelightAmber,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1E1712))
+                        .border(1.dp, Color(0xFF4A3322), RoundedCornerShape(6.dp))
+                        .clickable { onExportSheet() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             Text(
                 text = AppStrings.tr("${roll.exposures.size}/${roll.maxExposures} EXP", "${roll.exposures.size}/${roll.maxExposures} КАДР."),
                 color = SafelightAmber,

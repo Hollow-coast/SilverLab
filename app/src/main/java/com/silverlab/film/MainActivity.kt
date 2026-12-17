@@ -167,6 +167,7 @@ private fun SilverLabApp(
     var devSettings by remember { mutableStateOf(LabRecipes.PORTRA_DAYLIGHT_GOLD.settings) }
     var filmRolls by remember { mutableStateOf(rollManager.loadRolls(devSettings.stock.id)) }
     var showRollArchive by remember { mutableStateOf(false) }
+    var rollExportStatus by remember { mutableStateOf<String?>(null) }
 
     var currentRawFrame by remember { mutableStateOf<RawFrame?>(null) }
     var developedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -522,7 +523,7 @@ private fun SilverLabApp(
             originalRawBitmap = originalRawBitmap,
             rawCompareMode = rawCompareMode,
             onCycleRawCompareMode = { rawCompareMode = (rawCompareMode + 1) % 3 },
-            onSaveToGallery = {
+            onSaveToGallery = { format ->
                 scope.launch {
                     saveStatus = null
                     errorMessage = null
@@ -550,6 +551,116 @@ private fun SilverLabApp(
                         var usedExportRays = lastExportRays
                         var usedExportVk = !isCrop && devSettings.ultraLabVulkan &&
                             com.silverlab.film.engine.VulkanComputeBridge.isAvailable
+                        val exportStockTag = "${devSettings.stock.id}_${devSettings.scanner.id}"
+                        val exportDescription = "${devSettings.stock.name} | ${devSettings.scanner.name} | ${devSettings.stock.process}" +
+                            if (isCrop) " | microscope ${cropZoom}x" else ""
+                        // Shared telemetry builder; evaluated lazily so developMs / rays / backend
+                        // reflect the render that actually produced the exported file.
+                        val buildExportMeta: (Boolean) -> com.silverlab.film.storage.ExportMetadata = { hiBit ->
+                            val netD65 = devSettings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(devSettings)
+                            val vkTag = usedExportVk
+                            com.silverlab.film.storage.ExportMetadata(
+                                stockId = devSettings.stock.id,
+                                stockName = devSettings.stock.name,
+                                process = devSettings.stock.process,
+                                profileMode = com.silverlab.film.engine.FilmProfileRepository.statusLabel(devSettings.stock),
+                                scannerId = if (netD65) "a7r4_d65_net" else devSettings.scanner.id,
+                                scannerName = if (netD65) "A7R IV D65 net transmission" else devSettings.scanner.name,
+                                paperLutMode = com.silverlab.film.engine.PaperLutRepository.stageLabel(devSettings.stock, devSettings.scanner),
+                                outputLutId = devSettings.outputLutId,
+                                recipeId = activeRecipeId,
+                                userEv = devSettings.exposureEv,
+                                autoEv = activeFrame.autoExposureEv,
+                                chemicalPushStops = devSettings.chemicalPushStops,
+                                printContrast = devSettings.printContrast,
+                                grainScale = devSettings.grainScale,
+                                grainMode = devSettings.effectiveGrainMode.name,
+                                halationScale = devSettings.halationScale,
+                                scannerWb = devSettings.scannerWb,
+                                chromaDenoise = devSettings.chromaDenoise,
+                                filmFormat = devSettings.filmFormat.label,
+                                vintageLens = devSettings.vintageLensEnabled,
+                                ultraHdr = if (hiBit) false else devSettings.ultraHdrEnabled,
+                                watermark = if (hiBit) false else devSettings.watermarkEnabled,
+                                dateStamp = if (hiBit) false else devSettings.dateStampEnabled,
+                                burstFrameCount = activeFrame.burstFrameCount,
+                                sceneCct = activeFrame.sceneCct,
+                                deviceTier = tier.name,
+                                gpuBackend = if (vkTag) "VK_FP32" else "GLES3",
+                                monteCarloRays = usedExportRays.coerceAtLeast(1),
+                                developMs = lastDevelopMs,
+                                vkFftMs = 0L,
+                                vkGrainMs = if (vkTag) com.silverlab.film.engine.VulkanComputeBridge.lastGrainDirMs else 0L,
+                                isCrop = isCrop,
+                                cropZoom = cropZoom,
+                                sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/')
+                            )
+                        }
+                        if (format.isHiBit) {
+                            // Roadmap 1.2: clean 16-bit print master straight from RGBA16F targets.
+                            // Never reuses the 8-bit preview bitmap; watermark/date stamp are skipped.
+                            val filename = withContext(Dispatchers.IO) {
+                                GalleryExporter.saveHiBitToGallery(
+                                    context = activity,
+                                    format = format,
+                                    stockId = exportStockTag,
+                                    isNegative = devSettings.viewAsNegative,
+                                    description = exportDescription,
+                                    iso = activeFrame.iso,
+                                    exposureTimeNs = activeFrame.exposureTimeNs,
+                                    fNumber = activeFrame.apertureFNumber,
+                                    focalLengthMm = activeFrame.focalLengthMm,
+                                    metadataProvider = { buildExportMeta(true) },
+                                    render = { sink ->
+                                        val myEpoch = renderEpoch.incrementAndGet()
+                                        isDeveloping = true
+                                        monteCarloProgress = 0
+                                        try {
+                                            val t0 = System.nanoTime()
+                                            val exportRays = settlingSamples
+                                            usedExportRays = exportRays
+                                            val hiRes = kotlinx.coroutines.runBlocking {
+                                                withContext(glDispatcher) {
+                                                    gpuEngine.develop(
+                                                        frame = activeFrame,
+                                                        settings = devSettings,
+                                                        maxDimension = saveDim,
+                                                        cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
+                                                        targetViewportWidth = cropVpW,
+                                                        targetViewportHeight = cropVpH,
+                                                        monteCarloRays = exportRays,
+                                                        useVulkanUltraLab = usedExportVk,
+                                                        isCancelled = { renderEpoch.get() != myEpoch },
+                                                        onProgress = { pct, _, doneB ->
+                                                            activity.runOnUiThread {
+                                                                if (renderEpoch.get() == myEpoch) {
+                                                                    monteCarloProgress = pct
+                                                                    crystalsBillions = doneB
+                                                                }
+                                                            }
+                                                        },
+                                                        output16Bit = true,
+                                                        on16BitStrip = sink
+                                                    )
+                                                }
+                                            }
+                                            if (hiRes != null && renderEpoch.get() == myEpoch) {
+                                                lastDevelopMs = (System.nanoTime() - t0) / 1_000_000L
+                                                lastExportRays = exportRays
+                                                usedExportVk = gpuEngine.lastGrainBackend == FilmGpuEngine.GrainBackend.VULKAN
+                                                samplesB = hiRes.crystalEvaluationsBillions
+                                            }
+                                            hiRes != null
+                                        } finally {
+                                            monteCarloProgress = null
+                                            isDeveloping = false
+                                        }
+                                    }
+                                )
+                            }
+                            saveStatus = com.silverlab.film.ui.AppStrings.savedMsg(samplesB, filename)
+                            return@launch
+                        }
                         if (developedIsFinal && existing != null &&
                             developedTargetViewport == expectedViewport &&
                             (isCrop || maxOf(existing.width, existing.height) >=
@@ -612,55 +723,14 @@ private fun SilverLabApp(
 
                         val bmp = bitmapToSave ?: throw IllegalStateException("No frame to export")
                         usedExportVk = gpuEngine.lastGrainBackend == FilmGpuEngine.GrainBackend.VULKAN
-                        val gpuTag = when {
-                            usedExportVk -> "VK_FP32"
-                            else -> "GLES3"
-                        }
-                        val netD65 = devSettings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(devSettings)
-                        val exportMeta = com.silverlab.film.storage.ExportMetadata(
-                            stockId = devSettings.stock.id,
-                            stockName = devSettings.stock.name,
-                            process = devSettings.stock.process,
-                            profileMode = com.silverlab.film.engine.FilmProfileRepository.statusLabel(devSettings.stock),
-                            scannerId = if (netD65) "a7r4_d65_net" else devSettings.scanner.id,
-                            scannerName = if (netD65) "A7R IV D65 net transmission" else devSettings.scanner.name,
-                            paperLutMode = com.silverlab.film.engine.PaperLutRepository.stageLabel(devSettings.stock, devSettings.scanner),
-                            outputLutId = devSettings.outputLutId,
-                            recipeId = activeRecipeId,
-                            userEv = devSettings.exposureEv,
-                            autoEv = activeFrame.autoExposureEv,
-                            chemicalPushStops = devSettings.chemicalPushStops,
-                            printContrast = devSettings.printContrast,
-                            grainScale = devSettings.grainScale,
-                            grainMode = devSettings.effectiveGrainMode.name,
-                            halationScale = devSettings.halationScale,
-                            scannerWb = devSettings.scannerWb,
-                            chromaDenoise = devSettings.chromaDenoise,
-                            filmFormat = devSettings.filmFormat.label,
-                            vintageLens = devSettings.vintageLensEnabled,
-                            ultraHdr = devSettings.ultraHdrEnabled,
-                            watermark = devSettings.watermarkEnabled,
-                            dateStamp = devSettings.dateStampEnabled,
-                            burstFrameCount = activeFrame.burstFrameCount,
-                            sceneCct = activeFrame.sceneCct,
-                            deviceTier = tier.name,
-                            gpuBackend = gpuTag,
-                            monteCarloRays = usedExportRays.coerceAtLeast(1),
-                            developMs = lastDevelopMs,
-                            vkFftMs = 0L,
-                            vkGrainMs = if (usedExportVk) com.silverlab.film.engine.VulkanComputeBridge.lastGrainDirMs else 0L,
-                            isCrop = isCrop,
-                            cropZoom = cropZoom,
-                            sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/')
-                        )
+                        val exportMeta = buildExportMeta(false)
                         val filename = withContext(Dispatchers.IO) {
                             GalleryExporter.saveToGallery(
                                 context = activity,
                                 bitmap = bmp,
-                                stockId = "${devSettings.stock.id}_${devSettings.scanner.id}",
+                                stockId = exportStockTag,
                                 isNegative = devSettings.viewAsNegative,
-                                description = "${devSettings.stock.name} | ${devSettings.scanner.name} | ${devSettings.stock.process}" +
-                                    if (isCrop) " | microscope ${cropZoom}x" else "",
+                                description = exportDescription,
                                 iso = activeFrame.iso,
                                 exposureTimeNs = activeFrame.exposureTimeNs,
                                 fNumber = activeFrame.apertureFNumber,
@@ -705,11 +775,26 @@ private fun SilverLabApp(
         RollArchiveScreen(
             rolls = filmRolls,
             activeStockName = devSettings.stock.name,
+            exportStatus = rollExportStatus,
+            onExportContactSheet = { roll ->
+                scope.launch {
+                    rollExportStatus = com.silverlab.film.ui.AppStrings.exportSheetBusy
+                    try {
+                        val name = withContext(Dispatchers.IO) {
+                            com.silverlab.film.storage.ContactSheetExporter.saveToGallery(activity, roll)
+                        }
+                        rollExportStatus = com.silverlab.film.ui.AppStrings.exportSheetSaved(name)
+                    } catch (e: Exception) {
+                        rollExportStatus = com.silverlab.film.ui.AppStrings.exportSheetFailed(e.message ?: "error")
+                    }
+                }
+            },
             onStartNewRoll = {
                 filmRolls = rollManager.startNewRoll(devSettings.stock.id, devSettings.stock.name)
             },
             onClearArchive = {
                 scope.launch {
+                    rollExportStatus = null
                     filmRolls = withContext(Dispatchers.IO) {
                         rollManager.clearArchive(devSettings.stock.id, devSettings.stock.name)
                     }
@@ -742,7 +827,10 @@ private fun SilverLabApp(
                     }
                 }
             },
-            onBack = { showRollArchive = false }
+            onBack = {
+                showRollArchive = false
+                rollExportStatus = null
+            }
         )
     } else if (!hasCameraPermission) {
         Box(

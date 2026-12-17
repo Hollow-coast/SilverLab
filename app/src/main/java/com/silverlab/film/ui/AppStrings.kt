@@ -71,6 +71,22 @@ object AppStrings {
     val grantCameraBtn get() = tr("GRANT CAMERA ACCESS", "РАЗРЕШИТЬ КАМЕРУ")
     val orImportDng get() = tr("OR IMPORT DNG FILE", "ИЛИ ОТКРЫТЬ DNG ФАЙЛ")
 
+    // Export menu (roadmap 1.2)
+    val exportMenuTitle get() = tr("Export image", "Экспорт снимка")
+    val exportJpeg get() = tr("JPEG (quality 97)", "JPEG (качество 97)")
+    val exportJpegUltraHdr get() = tr("JPEG • Ultra HDR", "JPEG • Ultra HDR")
+    val exportPng16 get() = tr("PNG 16-bit (lossless)", "PNG 16 бит (без потерь)")
+    val exportTiff16 get() = tr("TIFF 16-bit (print master)", "TIFF 16 бит (мастер для печати)")
+    val exportHiBitNote get() = tr("print master • no watermark/date", "мастер для печати • без водяного знака и даты")
+
+    // Contact sheet export
+    val exportSheet get() = tr("SHEET", "ЛИСТ")
+    val exportSheetBusy get() = tr("Exporting contact sheet…", "Сохранение контакт-листа…")
+    fun exportSheetSaved(filename: String): String =
+        tr("Contact sheet saved: Pictures/SilverLab/$filename", "Контакт-лист сохранён: Pictures/SilverLab/$filename")
+    fun exportSheetFailed(reason: String): String =
+        tr("Contact sheet export failed: $reason", "Ошибка экспорта контакт-листа: $reason")
+
     // Save banner
     fun savedMsg(samplesB: Float, filename: String): String =
         if (samplesB > 0f) {

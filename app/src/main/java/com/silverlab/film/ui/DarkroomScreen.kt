@@ -51,6 +51,7 @@ import com.silverlab.film.engine.Lut3DRepository
 import com.silverlab.film.engine.PaperLutRepository
 import com.silverlab.film.engine.ScannerProfiles
 import com.silverlab.film.raw.RawFrame
+import com.silverlab.film.storage.ExportFormat
 import java.util.Locale
 
 private val SafelightAmber = Color(0xFFE88D4F)
@@ -86,7 +87,7 @@ fun DarkroomScreen(
     rawCompareMode: Int = 0, // 0 = Film, 1 = Split Curtain (RAW | FILM), 2 = Full Original RAW
     onCycleRawCompareMode: () -> Unit = {},
     onImportDng: (() -> Unit)? = null,
-    onSaveToGallery: () -> Unit,
+    onSaveToGallery: (ExportFormat) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -176,8 +177,83 @@ fun DarkroomScreen(
                     )
                 }
             }
-            IconButton(onClick = onSaveToGallery, enabled = developedBitmap != null) {
-                Icon(Icons.Default.Download, contentDescription = "Export JPEG", tint = SafelightAmber)
+            // Roadmap 1.2: export menu — JPEG/Ultra HDR, PNG 16-bit, TIFF 16-bit print masters.
+            var showExportMenu by remember { mutableStateOf(false) }
+            val uhdrActive = settings.ultraHdrEnabled &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            Box {
+                IconButton(onClick = { showExportMenu = true }, enabled = developedBitmap != null) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = AppStrings.exportMenuTitle,
+                        tint = SafelightAmber
+                    )
+                }
+                DropdownMenu(
+                    expanded = showExportMenu,
+                    onDismissRequest = { showExportMenu = false },
+                    containerColor = PanelBg
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (uhdrActive) AppStrings.exportJpegUltraHdr else AppStrings.exportJpeg,
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp
+                            )
+                        },
+                        onClick = {
+                            showExportMenu = false
+                            onSaveToGallery(ExportFormat.JPEG)
+                        }
+                    )
+                    HorizontalDivider(color = Color(0xFF2A2A32))
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    text = AppStrings.exportPng16,
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = AppStrings.exportHiBitNote,
+                                    color = Color(0xFF8E8E9A),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
+                            }
+                        },
+                        onClick = {
+                            showExportMenu = false
+                            onSaveToGallery(ExportFormat.PNG16)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    text = AppStrings.exportTiff16,
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = AppStrings.exportHiBitNote,
+                                    color = Color(0xFF8E8E9A),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
+                            }
+                        },
+                        onClick = {
+                            showExportMenu = false
+                            onSaveToGallery(ExportFormat.TIFF16)
+                        }
+                    )
+                }
             }
         }
 

@@ -109,6 +109,7 @@ class FilmGpuEngine {
     private var finalFbo = 0
     private var finalW = 0
     private var finalH = 0
+    private var finalIs16 = false
 
     // v3.5: post-display-encoding sRGB Output LUT3D + optional latent grain finish
     private val lut3dRenderer = Lut3DRenderer()
@@ -116,6 +117,11 @@ class FilmGpuEngine {
     private var lutOutFbo = 0
     private var lutOutW = 0
     private var lutOutH = 0
+    private var lutOutIs16 = false
+
+    // Roadmap 1.2: 16-bit read-back capability for RGBA16F export targets.
+    // 0 = fallback to RGBA8 read-back, 1 = GL_FLOAT, 2 = GL_HALF_FLOAT.
+    private var read16Mode = 0
 
     // v3.4: sampled-profile 1D curve LUT (512x4 RGBA16F) and optional paper LUT pair (3D textures)
     private var spectralTex = 0
@@ -162,7 +168,9 @@ class FilmGpuEngine {
         monteCarloRays: Int = 16,
         useVulkanUltraLab: Boolean = false,
         isCancelled: (() -> Boolean)? = null,
-        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null
+        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null,
+        output16Bit: Boolean = false,
+        on16BitStrip: Rgb16StripSink? = null
     ): DevelopResult? {
         lastGrainBackend = GrainBackend.NONE
         ensureEglAndShaders()
@@ -207,7 +215,7 @@ class FilmGpuEngine {
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
-        ensureFinalFbo(renderW, renderH)
+        ensureFinalFbo(renderW, renderH, output16Bit)
 
         val grainMat = effSettings.tableGrain()
         val field = GrainField.build(effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
@@ -234,7 +242,9 @@ class FilmGpuEngine {
                 monteCarloSamples = effectiveRays,
                 field = field, grainMat = grainMat, vkGrainDirTex = vkGrainDirTex,
                 isCancelled = isCancelled,
-                onProgress = onProgress
+                onProgress = onProgress,
+                hdrOutput = output16Bit,
+                on16BitStrip = if (output16Bit) on16BitStrip else null
             )
             if (res != null) {
                 val bmp = res.bitmap
@@ -677,6 +687,7 @@ class FilmGpuEngine {
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTex, 0)
         maxTextureSize = if (maxTex[0] > 0) maxTex[0] else 4096
         probeHdrRenderTarget()
+        probe16BitReadback()
 
         progDemosaic = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_BAYER_FRAG)
         progLinearRgb16 = buildProgram(FilmShaders.FULLSCREEN_VERT, FilmShaders.LINEAR_RGB16_FRAG)
@@ -723,6 +734,74 @@ class FilmGpuEngine {
         }
     }
 
+    /**
+     * Roadmap 1.2: probes whether an RGBA16F framebuffer can be read back with 16-bit precision.
+     * GLES 3.0 only guarantees RGBA/UNSIGNED_BYTE read-back; float buffers may require
+     * GL_FLOAT or GL_HALF_FLOAT. If neither works we fall back to RGBA8 read-back (8-bit precision
+     * promoted into a 16-bit container) instead of failing the export.
+     */
+    private fun probe16BitReadback() {
+        read16Mode = 0
+        if (hdrInternalFormat != GLES30.GL_RGBA16F) return
+        val tex = IntArray(1)
+        val fbo = IntArray(1)
+        GLES30.glGenTextures(1, tex, 0)
+        GLES30.glGenFramebuffers(1, fbo, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, 2, 2, 0,
+            GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, null
+        )
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_TEXTURE_2D, tex[0], 0
+        )
+        if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            GLES30.glViewport(0, 0, 2, 2)
+            GLES30.glClearColor(0.5f, 0.25f, 0.75f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            GLES30.glFinish()
+
+            val floatBuf = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
+            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { /* drain */ }
+            GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, floatBuf)
+            val errFloat = GLES30.glGetError()
+            if (errFloat == GLES30.GL_NO_ERROR) {
+                floatBuf.rewind()
+                val r = floatBuf.float
+                val g = floatBuf.float
+                val b = floatBuf.float
+                if (kotlin.math.abs(r - 0.5f) < 0.02f && kotlin.math.abs(g - 0.25f) < 0.02f &&
+                    kotlin.math.abs(b - 0.75f) < 0.02f
+                ) {
+                    read16Mode = 1
+                }
+            }
+            if (read16Mode == 0) {
+                val halfBuf = ByteBuffer.allocateDirect(4 * 2).order(ByteOrder.nativeOrder())
+                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { /* drain */ }
+                GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, halfBuf)
+                val errHalf = GLES30.glGetError()
+                if (errHalf == GLES30.GL_NO_ERROR) {
+                    halfBuf.rewind()
+                    val r = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
+                    val g = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
+                    val b = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
+                    if (kotlin.math.abs(r - 0.5f) < 0.02f && kotlin.math.abs(g - 0.25f) < 0.02f &&
+                        kotlin.math.abs(b - 0.75f) < 0.02f
+                    ) {
+                        read16Mode = 2
+                    }
+                }
+            }
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glDeleteFramebuffers(1, fbo, 0)
+        GLES30.glDeleteTextures(1, tex, 0)
+        Log.i(TAG, "16-bit RGBA16F read-back mode=$read16Mode (1=float, 2=half, 0=8-bit fallback)")
+    }
+
     private fun loc(prog: Int, name: String): Int {
         val key = "$prog/$name"
         return uniformCache.getOrPut(key) { GLES30.glGetUniformLocation(prog, name) }
@@ -756,26 +835,38 @@ class FilmGpuEngine {
         GLES30.glBindVertexArray(0)
     }
 
-    private fun ensureFinalFbo(w: Int, h: Int) {
-        if (finalFbo != 0 && finalW == w && finalH == h) return
+    private fun ensureFinalFbo(w: Int, h: Int, use16: Boolean = false) {
+        val want16 = use16 && hdrInternalFormat == GLES30.GL_RGBA16F
+        if (finalFbo != 0 && finalW == w && finalH == h && finalIs16 == want16) return
         if (finalFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(finalFbo), 0)
         if (finalTex != 0) GLES30.glDeleteTextures(1, intArrayOf(finalTex), 0)
-        val fin = createFbo(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
-        finalFbo = fin.first
-        finalTex = fin.second
+        val fin = if (want16) {
+            createFboChecked(w, h, GLES30.GL_RGBA16F, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT)
+        } else {
+            createFboChecked(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
+        }
+        finalFbo = fin.fbo
+        finalTex = fin.tex
         finalW = w
         finalH = h
+        finalIs16 = fin.isHalfFloat
     }
 
-    private fun ensureLutOutFbo(w: Int, h: Int) {
-        if (lutOutFbo != 0 && lutOutW == w && lutOutH == h) return
+    private fun ensureLutOutFbo(w: Int, h: Int, use16: Boolean = false) {
+        val want16 = use16 && hdrInternalFormat == GLES30.GL_RGBA16F
+        if (lutOutFbo != 0 && lutOutW == w && lutOutH == h && lutOutIs16 == want16) return
         if (lutOutFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(lutOutFbo), 0)
         if (lutOutTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lutOutTex), 0)
-        val out = createFbo(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
-        lutOutFbo = out.first
-        lutOutTex = out.second
+        val out = if (want16) {
+            createFboChecked(w, h, GLES30.GL_RGBA16F, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT)
+        } else {
+            createFboChecked(w, h, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE)
+        }
+        lutOutFbo = out.fbo
+        lutOutTex = out.tex
         lutOutW = w
         lutOutH = h
+        lutOutIs16 = out.isHalfFloat
     }
 
     /** Reusable read-back buffer holding [w] x [rows] RGBA8 pixels (>= requested capacity). */
@@ -1191,7 +1282,9 @@ class FilmGpuEngine {
         vkGrainDirTex: Int = 0,
         isCancelled: (() -> Boolean)?,
         onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?,
-        densityTarget: Int = 0
+        densityTarget: Int = 0,
+        hdrOutput: Boolean = false,
+        on16BitStrip: Rgb16StripSink? = null
     ): DevelopResult? {
         val stock = settings.stock
         val scanner = settings.scanner
@@ -1408,7 +1501,9 @@ class FilmGpuEngine {
                 val doneB = totalCrystalsBillions * ((b + 1).toFloat() / numBands.toFloat())
 
                 var partialBmp: Bitmap? = null
-                if (onProgress != null && (b % 4 == 3) && b < numBands - 1) {
+                // 16-bit export targets are RGBA16F (or read via float strips below); skip the
+                // 8-bit preview read-back so it can never fail on a float buffer.
+                if (onProgress != null && !hdrOutput && (b % 4 == 3) && b < numBands - 1) {
                     // F-08: strip read-back with optional downsample; avoids allocating a full
                     // 4096x4096 temporary ARGB_8888 bitmap (~64 MB) on every progress tick.
                     val ds = if (renderW > 2048) 2 else 1
@@ -1450,7 +1545,7 @@ class FilmGpuEngine {
                 if (activeLut != null && activeCacheKey != null) {
                     lut3dRenderer.uploadLutIfNeeded(activeCacheKey, activeLut)
                 }
-                ensureLutOutFbo(renderW, renderH)
+                ensureLutOutFbo(renderW, renderH, hdrOutput)
                 lut3dRenderer.render(
                     inputTexId = finalTex,
                     targetFbo = lutOutFbo,
@@ -1466,9 +1561,63 @@ class FilmGpuEngine {
             }
         }
 
+        // Roadmap 1.2: stream 16-bit sRGB rows from the current render target (finalFbo or lutOutFbo)
+        // before the 8-bit preview bitmap read-back. Uses RGBA16F + float/half read-back when the
+        // driver supports it; otherwise promotes the RGBA8 target (8-bit precision in a 16-bit file).
+        if (hdrOutput && on16BitStrip != null) {
+            readFramebuffer16BitRows(renderW, renderH, on16BitStrip)
+        }
+
         val bmp = readFramebufferToBitmap(renderW, renderH, 1)
         return DevelopResult(bmp, totalCrystalsBillions)
     }
+
+    /**
+     * Reads the currently bound framebuffer in row strips and emits big-endian RGB16 rows.
+     * Strip height is sized to keep the direct read-back buffer near 8 MB.
+     */
+    private fun readFramebuffer16BitRows(srcW: Int, srcH: Int, sink: Rgb16StripSink) {
+        val bound = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, bound, 0)
+        val srcIs16 = when {
+            lutOutFbo != 0 && bound[0] == lutOutFbo -> lutOutIs16
+            finalFbo != 0 && bound[0] == finalFbo -> finalIs16
+            else -> false
+        }
+        val mode = if (srcIs16) read16Mode else 0
+        val bytesPerRow = when (mode) {
+            1 -> srcW * 4 * 4
+            2 -> srcW * 4 * 2
+            else -> srcW * 4
+        }
+        val stripRows = (8 * 1024 * 1024 / bytesPerRow.coerceAtLeast(1)).coerceIn(1, 256).coerceAtMost(srcH)
+        val buf = ByteBuffer.allocateDirect(stripRows * bytesPerRow).order(ByteOrder.nativeOrder())
+        val out = ByteArray(stripRows * srcW * 6)
+        val rowBytes = srcW * 6
+        // GL row 0 is the bottom row: read strips from the top of the image downwards and flip
+        // rows inside every strip so the sink always receives rows in top-to-bottom order.
+        var glTop = srcH
+        while (glTop > 0) {
+            val sh = minOf(stripRows, glTop)
+            glTop -= sh
+            buf.rewind()
+            when (mode) {
+                1 -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_FLOAT, buf)
+                2 -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, buf)
+                else -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            }
+            buf.rewind()
+            when (mode) {
+                1 -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, sh, out)
+                2 -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, sh, out)
+                else -> Rgb16Pack.rgba8ToRgb16Be(buf, srcW, sh, out)
+            }
+            Rgb16Pack.reverseRowsInPlace(out, rowBytes, sh)
+            sink.onStrip(out, srcW, srcH, sh)
+        }
+    }
+
+
 
     private fun toGlMat3(m: FloatArray): FloatArray = floatArrayOf(
         m[0], m[3], m[6],
@@ -1482,7 +1631,14 @@ class FilmGpuEngine {
         GLES30.glBindVertexArray(0)
     }
 
+    private data class FboAlloc(val fbo: Int, val tex: Int, val isHalfFloat: Boolean)
+
     private fun createFbo(w: Int, h: Int, internalFormat: Int, format: Int, type: Int): Pair<Int, Int> {
+        val a = createFboChecked(w, h, internalFormat, format, type)
+        return a.fbo to a.tex
+    }
+
+    private fun createFboChecked(w: Int, h: Int, internalFormat: Int, format: Int, type: Int): FboAlloc {
         val texIds = IntArray(1)
         val fboIds = IntArray(1)
         GLES30.glGenTextures(1, texIds, 0)
@@ -1501,6 +1657,7 @@ class FilmGpuEngine {
             GLES30.GL_TEXTURE_2D, texIds[0], 0
         )
         var status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        var isHalfFloat = internalFormat == GLES30.GL_RGBA16F
         if (status != GLES30.GL_FRAMEBUFFER_COMPLETE && internalFormat == GLES30.GL_RGBA16F) {
             // Runtime fallback if the probe succeeded but a large allocation did not
             Log.w(TAG, "RGBA16F FBO incomplete at ${w}x$h, retrying RGBA8")
@@ -1510,6 +1667,7 @@ class FilmGpuEngine {
                 GLES30.GL_TEXTURE_2D, texIds[0], 0
             )
             status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            isHalfFloat = false
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         if (status != GLES30.GL_FRAMEBUFFER_COMPLETE) {
@@ -1517,7 +1675,7 @@ class FilmGpuEngine {
             GLES30.glDeleteTextures(1, texIds, 0)
             throw RuntimeException("FBO incomplete: 0x${Integer.toHexString(status)}")
         }
-        return fboIds[0] to texIds[0]
+        return FboAlloc(fboIds[0], texIds[0], isHalfFloat)
     }
 
     private fun deleteTexturesAndFbos() {
@@ -1530,6 +1688,7 @@ class FilmGpuEngine {
         bufAFbo = 0; bufBFbo = 0; halationFboA = 0; halationFboB = 0; finalFbo = 0; lutOutFbo = 0
         bufATex = 0; bufBTex = 0; halationTexA = 0; halationTexB = 0; finalTex = 0; lutOutTex = 0
         finalW = 0; finalH = 0; lutOutW = 0; lutOutH = 0
+        finalIs16 = false; lutOutIs16 = false
     }
 
     private fun buildProgram(vertSrc: String, fragSrc: String): Int {
