@@ -2,6 +2,9 @@
 # Installs (or removes) the SilverLab auto-commit LaunchAgent.
 #   tools/install_autocommit.sh              # install + start (every 20 s)
 #   tools/install_autocommit.sh --uninstall  # stop + remove plist
+# Note: some sandboxed/managed macOS sessions refuse launchctl bootstrap (error 5).
+# In that case rely on `tools/autocommit.sh --now` at the end of every agent task
+# and/or the hourly WorkBuddy automation; the script itself is identical.
 set -eu
 SCRIPT_DIR="${0:A:h}"
 REPO="${SCRIPT_DIR:h}"

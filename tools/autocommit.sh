@@ -1,9 +1,11 @@
 #!/bin/zsh
 # SilverLab auto-commit agent.
-# Runs every 20 s from launchd (installed by tools/install_autocommit.sh).
 # Commits a quiet working tree on `main` and pushes it to origin; GitHub Actions CI
 # then runs unit tests and builds debug/release APKs for the new commit.
 #
+# Usage:  tools/autocommit.sh            # scheduled run (waits 45 s of quiet)
+#         tools/autocommit.sh --now      # commit immediately (call at end of an agent task)
+#         tools/autocommit.sh --dry-run  # show what would be committed
 # Pause:  touch .git/autocommit.pause     Resume: rm .git/autocommit.pause
 # Log:    .git/autocommit.log             Heartbeat: .git/autocommit.heartbeat
 set -u
@@ -20,7 +22,12 @@ HEARTBEAT="$GIT_DIR_ABS/autocommit.heartbeat"
 QUIET_SECONDS="${AUTOCOMMIT_QUIET:-45}"
 MAX_FILE_BYTES=20971520
 DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --now) QUIET_SECONDS=0 ;;
+  esac
+done
 
 date '+%s' > "$HEARTBEAT"
 
@@ -77,7 +84,7 @@ while IFS= read -r line; do
 done <<< "$STATUS"
 
 # Debounce: let editors/agents finish writing before committing.
-if (( now - newest < QUIET_SECONDS )); then
+if (( QUIET_SECONDS > 0 && now - newest < QUIET_SECONDS )); then
   exit 0
 fi
 
