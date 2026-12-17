@@ -61,6 +61,9 @@ jobs:
       - name: Validate spectral scanner contract
         run: python3 -m unittest discover -s tools/strategy -p test_spectral_scan.py -q
 
+      - name: Validate linear slanted-edge SFR
+        run: python3 -m unittest discover -s tools/strategy -p test_slanted_edge.py -q
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
