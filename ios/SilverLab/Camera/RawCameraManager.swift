@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import UIKit
 
 /// AVFoundation Bayer RAW & Apple ProRAW camera manager for iOS (v0.38).
@@ -15,6 +16,7 @@ final class RawCameraManager: NSObject, ObservableObject {
     @Published var activeLensLabel = "Wide"
     @Published var errorMessage: String?
 
+    private var requestedSingleBayer = false
     private var activeDevice: AVCaptureDevice?
     private var captureCompletion: ((Result<RawCaptureData, Error>) -> Void)?
 
@@ -122,6 +124,7 @@ final class RawCameraManager: NSObject, ObservableObject {
             } else {
                 settings = AVCapturePhotoSettings()
             }
+            self.requestedSingleBayer = chosenRaw.map { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) } ?? false
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }
@@ -143,11 +146,20 @@ extension RawCameraManager: AVCapturePhotoCaptureDelegate {
             }
             return
         }
-        let label = photo.isRawPhoto ? (useProRaw ? "Apple ProRAW DNG" : "12-bit Bayer RAW DNG") : "Photo Capture"
+        let actualBayer = photo.isRawPhoto && requestedSingleBayer && (photo.pixelBuffer.map {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat(CVPixelBufferGetPixelFormatType($0))
+        } ?? Hp5Reciprocity.isUnverifiedBayerDng(data))
+        var reported = Hp5Reciprocity.reportedExposure(photo.metadata[kCGImagePropertyExifDictionary as String])
+        if reported == nil, let source=CGImageSourceCreateWithData(data as CFData,nil),
+           let properties=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any] {
+            reported=Hp5Reciprocity.reportedExposure(properties[kCGImagePropertyExifDictionary])
+        }
+        let shutter = actualBayer ? Hp5Shutter(source:.nativeSingleBayer,reportedSeconds:reported):.unknown
+        let label = photo.isRawPhoto ? (actualBayer ? "12-bit Bayer RAW DNG" : "Apple ProRAW DNG") : "Photo Capture"
         let capture = RawCaptureData(
             dngData: photo.isRawPhoto ? data : nil,
             fallbackImage: photo.isRawPhoto ? nil : UIImage(data: data),
-            label: label
+            label: label,hp5Shutter:shutter,reportedShutterSeconds:reported
         )
         DispatchQueue.main.async { cb?(.success(capture)) }
     }

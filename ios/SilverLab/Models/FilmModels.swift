@@ -246,6 +246,8 @@ struct DevelopmentSettings: Equatable {
     var halationScale: Float = 0.80
     var conservativeOptics=false
     var d76Minutes: Float? = nil
+    var hp5Reciprocity=false
+    var activeHp5Reciprocity: Bool { hp5Reciprocity && stock.profileId == Hp5Reciprocity.profileID }
     var referenceD76Minutes: Float? {
         guard stock.profileId == "tmax100", let t=d76Minutes, (6...10).contains(t) else {return nil}
         return t

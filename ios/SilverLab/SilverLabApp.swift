@@ -65,6 +65,21 @@ struct SilverLabApp: App {
                             }
                             try png.write(to:folder.appendingPathComponent(name),options:.atomic)
                         }
+                        let hp5=try RawCaptureData.importedFile(folder.appendingPathComponent("hp5-ten-seconds.dng"))
+                        guard hp5.hp5Shutter.source == .importedCfaUnverified,hp5.hp5Shutter.reportedSeconds==10
+                            else {throw RawCaptureData.ImportError.unsupported}
+                        var ordinary=DevelopmentSettings(stock:.ilfordHP5)
+                        ordinary.grainScale=0;ordinary.halationScale=0;ordinary.vintageLensEnabled=false
+                        var model=ordinary;model.hp5Reciprocity=true
+                        var equivalent=ordinary;equivalent.exposureEv=Float(-0.7861051216909027)
+                        guard let neutral=engine.renderExport(capture:hp5,settings:ordinary)?.pngData(),
+                            let noConsent=engine.renderExport(capture:hp5,settings:model)?.pngData(),neutral==noConsent,
+                            let result=engine.renderExport(capture:hp5,settings:model,assumedHp5Seconds:10),
+                            result.cgImage?.width==384,result.cgImage?.height==256,let hp5png=result.pngData(),
+                            let matched=engine.renderExport(capture:hp5,settings:equivalent)?.pngData(),hp5png==matched
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try neutral.write(to:folder.appendingPathComponent("sl-hp5-off.png"),options:.atomic)
+                        try hp5png.write(to:folder.appendingPathComponent("sl-hp5-on.png"),options:.atomic)
                         outcome="IMPORTED_RENDERED"
                     }
                     try outcome.write(to:folder.appendingPathComponent("sl-result.txt"),atomically:true,encoding:.utf8)

@@ -10,6 +10,8 @@ struct RawCaptureData {
     let dngData: Data?
     let fallbackImage: UIImage?
     let label: String
+    var hp5Shutter: Hp5Shutter = .unknown
+    var reportedShutterSeconds: Double? = nil
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -24,9 +26,13 @@ struct RawCaptureData {
               let w=(info[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let h=(info[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
               w>0, h>0, w<=32768, h<=32768, Int64(w)*Int64(h)<=200_000_000 else { throw ImportError.unsupported }
+        let reported=Hp5Reciprocity.reportedExposure(info[kCGImagePropertyExifDictionary])
         if info[kCGImagePropertyDNGDictionary] != nil || UTType(type as String)?.conforms(to:.rawImage)==true {
             guard Int64(w)*Int64(h)<=60_000_000, CIRAWFilter(imageData:bytes,identifierHint:type as String) != nil else { throw ImportError.unsupported }
-            return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW")
+            let shutter = Hp5Reciprocity.isUnverifiedBayerDng(bytes)
+                ? Hp5Shutter(source:.importedCfaUnverified,reportedSeconds:reported):.unknown
+            return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW",
+                                  hp5Shutter:shutter,reportedShutterSeconds:reported)
         }
         // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
         let longest=max(w,h)
@@ -36,7 +42,7 @@ struct RawCaptureData {
             kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:max(1,limit),
             kCGImageSourceShouldCacheImmediately:true]
         guard let cg=CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary) else { throw ImportError.unsupported }
-        return RawCaptureData(dngData:nil,fallbackImage:UIImage(cgImage:cg),label:"Imported Photo")
+        return RawCaptureData(dngData:nil,fallbackImage:UIImage(cgImage:cg),label:"Imported Photo",reportedShutterSeconds:reported)
     }
 
     static func importedFile(_ url:URL) throws -> RawCaptureData {
@@ -152,10 +158,11 @@ final class MetalFilmEngine {
     static let exportMaxDimension=4096
     static let exportMaxPixels=12_000_000
     /// Never saves a preview/loupe or the settings used for an earlier frame.
-    func renderExport(capture:RawCaptureData,settings:DevelopmentSettings) -> UIImage? {
+    func renderExport(capture:RawCaptureData,settings:DevelopmentSettings,assumedHp5Seconds:Double? = nil) -> UIImage? {
         autoreleasepool {
             guard let source=decodeLinearTexture(from:capture,maxDim:Self.exportMaxDimension,maxPixels:Self.exportMaxPixels) else { return nil }
-            return develop(linearTex:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4)
+            return develop(linearTex:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
+                           hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:assumedHp5Seconds)
         }
     }
 
@@ -210,7 +217,9 @@ final class MetalFilmEngine {
         linearTex: MTLTexture,
         settings: DevelopmentSettings,
         cropRect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
-        mcSamples: Int = 4
+        mcSamples: Int = 4,
+        hp5Shutter: Hp5Shutter = .unknown,
+        assumedHp5Seconds: Double? = nil
     ) -> UIImage? {
         guard let dev = device, let q = queue, let pipe = emulsionPipe else { return nil }
         let outW = linearTex.width
@@ -230,8 +239,10 @@ final class MetalFilmEngine {
         let sc = settings.scanner
         let (lutTex, lutSize, grainMat) = (!settings.displaysNegative && lut3dPipe != nil)
             ? resolveOutputLut(settings: settings) : (nil, 0, nil)
+        let hp5EV=Hp5Reciprocity.resolve(profileID:s.profileId,enabled:settings.hp5Reciprocity,
+                                        shutter:hp5Shutter,assumed:assumedHp5Seconds)?.deltaEv ?? 0
         var params = EmulsionParams(
-            exposureEv: settings.exposureEv,
+            exposureEv: settings.exposureEv + Float(hp5EV),
             chemicalPush: settings.chemicalPushStops,
             grainScale: grainMat == nil ? settings.grainScale : 0,
             halationScale: settings.halationScale,
@@ -409,8 +420,27 @@ final class MetalFilmEngine {
         return UIImage(cgImage: cg)
     }
 
+    /// Retain the original reported shutter when known. The HP5 simulation time
+    /// and correction have their own EXIF comment; never replace ExposureTime.
+    func jpegForExport(image:UIImage,reportedShutter:Double?,reciprocity:Hp5Reciprocity.Actual?) -> Data? {
+        guard reportedShutter != nil || reciprocity != nil else {return image.jpegData(compressionQuality:0.97)}
+        guard let cg=image.cgImage,let buffer=CFDataCreateMutable(nil,0),
+              let dest=CGImageDestinationCreateWithData(buffer,UTType.jpeg.identifier as CFString,1,nil) else {return nil}
+        var exif:[CFString:Any]=[:]
+        if let t=reportedShutter,t.isFinite,t>0,t<1e6 {exif[kCGImagePropertyExifExposureTime]=t}
+        if let hp=reciprocity {
+            exif[kCGImagePropertyExifUserComment]=String(format:"HP5 t=%.6fs; eq=%.6fs; dEV=%+.6f; %@",
+                locale:Locale(identifier:"en_US_POSIX"),hp.seconds,hp.equivalentSeconds,hp.deltaEv,
+                hp.assumed ? "assumed_single":"native_bayer")
+        }
+        let props:[CFString:Any]=[kCGImageDestinationLossyCompressionQuality:0.97,kCGImagePropertyExifDictionary:exif]
+        CGImageDestinationAddImage(dest,cg,props as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? (buffer as Data):nil
+    }
+
     /// Exports developed UIImage to Apple Photos (with JPEG quality 0.97).
-    func exportToPhotos(image: UIImage, completion: @escaping (Result<String, Error>) -> Void) {
+    func exportToPhotos(image: UIImage, reportedShutter: Double? = nil, reciprocity: Hp5Reciprocity.Actual? = nil,
+                        completion: @escaping (Result<String, Error>) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async {
@@ -418,7 +448,7 @@ final class MetalFilmEngine {
                 }
                 return
             }
-            guard let jpegData = image.jpegData(compressionQuality: 0.97) else {
+            guard let jpegData = self.jpegForExport(image:image,reportedShutter:reportedShutter,reciprocity:reciprocity) else {
                 DispatchQueue.main.async {
                     completion(.failure(NSError(domain: "SilverLab", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encoding failed"])))
                 }

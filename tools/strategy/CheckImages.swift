@@ -2,16 +2,20 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
+let width=CommandLine.arguments.count>5 ? (Int(CommandLine.arguments[4]) ?? 0):1728
+let height=CommandLine.arguments.count>5 ? (Int(CommandLine.arguments[5]) ?? 0):256
+precondition((1...4096).contains(width) && (1...4096).contains(height) && width*height<=12_000_000)
+
 func read(_ path:String)->[UInt8] {
     guard let src=CGImageSourceCreateWithURL(URL(fileURLWithPath:path) as CFURL,nil),
-          let image=CGImageSourceCreateImageAtIndex(src,0,nil),image.width==1728,image.height==256 else {
-        fatalError("Expected a decodable 1728×256 image")
+          let image=CGImageSourceCreateImageAtIndex(src,0,nil),image.width==width,image.height==height else {
+        fatalError("Expected a decodable \(width)×\(height) image")
     }
-    var data=[UInt8](repeating:0,count:1728*256*4)
+    var data=[UInt8](repeating:0,count:width*height*4)
     data.withUnsafeMutableBytes { pixels in
-        let ctx=CGContext(data:pixels.baseAddress,width:1728,height:256,bitsPerComponent:8,bytesPerRow:1728*4,
+        let ctx=CGContext(data:pixels.baseAddress,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
                           space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image,in:CGRect(x:0,y:0,width:1728,height:256))
+        ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
     }
     return data
 }
@@ -25,5 +29,5 @@ for i in stride(from:0,to:on.count,by:4) {
 }
 let scenario = CommandLine.arguments.count>3 ? CommandLine.arguments[3] : "RMS48 control vs candidate"
 precondition(changed>100,"\(scenario): images unexpectedly identical")
-print("\(scenario): Raster import → T-Max Darkroom → native render, 1728×256; differing RGB pixels:",changed)
+print("\(scenario): Synthetic import → Darkroom → native render, \(width)×\(height); differing RGB pixels:",changed)
 

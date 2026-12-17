@@ -170,13 +170,17 @@ class FilmGpuEngine {
         isCancelled: (() -> Boolean)? = null,
         onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null,
         output16Bit: Boolean = false,
-        on16BitStrip: Rgb16StripSink? = null
+        on16BitStrip: Rgb16StripSink? = null,
+        hp5AssumedSeconds: Double? = null
     ): DevelopResult? {
         lastGrainBackend = GrainBackend.NONE
         ensureEglAndShaders()
 
         // v0.39.2: apply the capture-time RAW-to-liveview exposure match on top of the user's EV.
         val referenceD76 = settings.referenceD76Minutes != null
+        val hp5Ev = com.silverlab.film.raw.Hp5Reciprocity.resolve(
+            settings.stock.profileId, settings.hp5Reciprocity, frame.hp5Shutter, hp5AssumedSeconds
+        )?.deltaEv?.toFloat() ?: 0f
         val effSettings = if (!referenceD76 && frame.autoExposureEv != 0f) {
             settings.copy(exposureEv = settings.exposureEv + frame.autoExposureEv)
         } else {
@@ -212,7 +216,7 @@ class FilmGpuEngine {
 
         val useVkUltra = !referenceD76 && useVulkanUltraLab && VulkanComputeBridge.probe()
         // Backend choice must not change the optical transfer function.
-        if (!referenceD76 && !effSettings.conservativeOptics) renderHalation(effSettings)
+        if (!referenceD76 && !effSettings.conservativeOptics) renderHalation(effSettings, hp5Ev = hp5Ev)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
@@ -224,7 +228,7 @@ class FilmGpuEngine {
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
             buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,
-                field, effectiveRays, isCancelled) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
+                field, effectiveRays, isCancelled, hp5Ev) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
         } else 0
         lastGrainBackend = when {
             grainMat != null -> GrainBackend.TABLE
@@ -245,7 +249,8 @@ class FilmGpuEngine {
                 isCancelled = isCancelled,
                 onProgress = onProgress,
                 hdrOutput = output16Bit,
-                on16BitStrip = if (output16Bit) on16BitStrip else null
+                on16BitStrip = if (output16Bit) on16BitStrip else null,
+                hp5Ev = hp5Ev
             )
             if (res != null) {
                 val bmp = res.bitmap
@@ -291,6 +296,7 @@ class FilmGpuEngine {
         sceneCct: Int, crop: FloatArray, w: Int, h: Int,
         field: GrainField, rayCount: Int,
         isCancelled: (() -> Boolean)?,
+        hp5Ev: Float,
         onProgress: ((Float) -> Unit)?
     ): Int {
         if (w <= 0 || h <= 0 || bufBFbo == 0 || hdrInternalFormat != GLES30.GL_RGBA16F) return 0
@@ -319,7 +325,7 @@ class FilmGpuEngine {
         var complete = false
         try {
             renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, null,
-                isCancelled = isCancelled, onProgress = null, densityTarget = target.first)
+                isCancelled = isCancelled, onProgress = null, densityTarget = target.first, hp5Ev = hp5Ev)
             GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
             GLES30.glGenTextures(1, ids, 0)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -1176,7 +1182,7 @@ class FilmGpuEngine {
         drawQuad()
     }
 
-    private fun renderHalation(settings: DevelopmentSettings, useVulkanFft: Boolean = false) {
+    private fun renderHalation(settings: DevelopmentSettings, useVulkanFft: Boolean = false, hp5Ev: Float = 0f) {
         val stock = settings.stock
 
         if (useVulkanFft && stock.halationStrength * settings.halationScale > 0.005f) {
@@ -1191,7 +1197,7 @@ class FilmGpuEngine {
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
                 GLES30.glUniform1i(loc(progHalationExtract, "uLinearTex"), 0)
                 GLES30.glUniform1f(loc(progHalationExtract, "uThreshold"), stock.halationThreshold)
-                GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv)
+                GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv + hp5Ev)
                 drawQuad()
 
                 val buf = ByteBuffer.allocateDirect(512 * 512 * 4 * 4).order(ByteOrder.nativeOrder())
@@ -1242,7 +1248,7 @@ class FilmGpuEngine {
         GLES30.glUniform1i(loc(progHalationExtract, "uLinearTex"), 0)
         GLES30.glUniform1f(loc(progHalationExtract, "uThreshold"), stock.halationThreshold)
         // Halation follows the light actually reaching the film (exposure only, not tank push)
-        GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv)
+        GLES30.glUniform1f(loc(progHalationExtract, "uExposureEv"), settings.exposureEv + hp5Ev)
         drawQuad()
 
         GLES30.glUseProgram(progBlur)
@@ -1285,7 +1291,8 @@ class FilmGpuEngine {
         onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?,
         densityTarget: Int = 0,
         hdrOutput: Boolean = false,
-        on16BitStrip: Rgb16StripSink? = null
+        on16BitStrip: Rgb16StripSink? = null,
+        hp5Ev: Float = 0f
     ): DevelopResult? {
         val stock = settings.stock
         val scanner = settings.scanner
@@ -1388,7 +1395,7 @@ class FilmGpuEngine {
         GLES30.glUniform1i(loc(p, "uMonteCarloSamples"), monteCarloSamples)
 
         // Development & Chemistry
-        GLES30.glUniform1f(loc(p, "uExposureEv"), settings.exposureEv)
+        GLES30.glUniform1f(loc(p, "uExposureEv"), settings.exposureEv + hp5Ev)
         GLES30.glUniform3f(loc(p, "uFilmBalance"), filmBalance[0], filmBalance[1], filmBalance[2])
         GLES30.glUniform1f(loc(p, "uChemicalPush"), settings.chemicalPushStops)
         GLES30.glUniform1f(loc(p, "uGrainScale"), settings.grainScale)

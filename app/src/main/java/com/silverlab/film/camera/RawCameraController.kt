@@ -1231,6 +1231,10 @@ class RawCameraController(private val context: Context) {
             lsmWidth = lsmW,
             lsmHeight = lsmH,
             burstFrameCount = burstCount,
+            hp5Shutter = if (burstCount == 1 && sourceLabel == "Camera2 RAW")
+                com.silverlab.film.raw.Hp5Shutter(com.silverlab.film.raw.Hp5ShutterSource.NATIVE_SINGLE_BAYER,
+                    expNs?.takeIf { it > 0L }?.div(1_000_000_000.0))
+            else com.silverlab.film.raw.Hp5Shutter.UNKNOWN,
             sensorNoise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)?.let { pairs ->
                 com.silverlab.film.raw.SensorNoise.parse(
                     FloatArray(pairs.size * 2) { i ->

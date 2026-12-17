@@ -94,11 +94,13 @@ data class DevelopmentSettings(
     val dateStampEnabled: Boolean = false,
     val spectral81: Boolean = false,
     val conservativeOptics: Boolean = false,
-    val d76Minutes: Float? = null
+    val d76Minutes: Float? = null,
+    val hp5Reciprocity: Boolean = false
 ) {
     // The Kodak curves are for T-Max 100 alone, not a recipe for another stock.
     val referenceD76Minutes: Float? get() =
         d76Minutes?.takeIf { stock.profileId == "tmax100" && it in 6f..10f }
+    val activeHp5Reciprocity: Boolean get() = hp5Reciprocity && stock.profileId == com.silverlab.film.raw.Hp5Reciprocity.PROFILE_ID
     val displaysNegative: Boolean get() = viewAsNegative || referenceD76Minutes != null
 }
 

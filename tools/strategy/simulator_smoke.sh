@@ -35,6 +35,7 @@ w,h=1728,256
 data=b''.join(b'\0'+bytes(min(230,28+118*x//w+64*((x//40+y//40)%2)+18*c) for x in range(w) for c in range(3)) for y in range(h))
 open(sys.argv[1],'wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
 PY
+python3 tools/strategy/hp5_fixture.py "$docs" --single ten-seconds
 xcrun simctl launch "$udid" "$bid" --silverlab-smoke
 for ((i=0;i<100;i++)); do test -s "$docs/sl-result.txt" && break; sleep 1; done
 xcrun simctl io "$udid" screenshot "$out/darkroom.png"
@@ -42,9 +43,10 @@ cp "$docs/sl-result.txt" "$out/status.txt"
 status="$(cat "$out/status.txt")"
 case "$status" in
   IMPORTED_RENDERED)
-    cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$out"
+    cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-d76-6.png" "$out/sl-d76-10.png" "D-76: 6 vs 10 min" | tee "$out/d76-pixels.txt"
+    swift tools/strategy/CheckImages.swift "$out/sl-hp5-off.png" "$out/sl-hp5-on.png" "HP5: base vs confirmed 10 s" 384 256 | tee "$out/hp5-pixels.txt"
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;

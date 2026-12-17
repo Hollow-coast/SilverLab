@@ -155,6 +155,11 @@ object DngDecoder {
         var orientation: Int? = null,
         var iso: Int? = null,
         var apertureFNumber: Float? = null,
+        var exposureSeconds: Double? = null,
+        var dngVersion: Boolean = false,
+        var cfaDimensions: IntArray? = null,
+        var computational: Boolean = false,
+        var nextIfdOffset: Int? = null,
         var focalLengthMm: Float? = null,
         var exifIfdOffset: Int? = null,
         var predictor: Int = 1,
@@ -395,6 +400,21 @@ object DngDecoder {
         // Some DNG writers keep ISO / FNumber / FocalLength in the EXIF IFD (tag 34665).
         val exifIfd = ifd0.exifIfdOffset?.let { readIfd(buf, it) }
         val iso = ifd0.iso ?: rawIfd.iso ?: exifIfd?.iso
+        val exposures = listOfNotNull(exifIfd?.exposureSeconds, ifd0.exposureSeconds, rawIfd.exposureSeconds)
+        // If two IFDs disagree, do not propose a duration from ambiguous metadata.
+        val exposure = exposures.firstOrNull()?.takeIf { first ->
+            exposures.all { kotlin.math.abs(it - first) < 1e-6 * first }
+        }
+        val exposureNs = exposure?.takeIf { it < 1e6 }?.let { kotlin.math.round(it*1e9).toLong() }?.takeIf { it > 0L }
+        val rawLooksSingleCfa = isBayer && rawIfd.samplesPerPixel == 1 &&
+            candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
+            (ifd0.dngVersion || rawIfd.dngVersion) &&
+            rawIfd.cfaDimensions?.contentEquals(intArrayOf(2,2)) == true &&
+            rawIfd.cfaPattern?.map { it.toInt() }?.sorted() == listOf(0,1,1,2) &&
+            !candidates.any { it.computational || it.nextIfdOffset != 0 } && exifIfd?.computational != true &&
+            !Hp5Reciprocity.markedComputational(savedPath?.substringAfterLast('/'))
+        val hp5Shutter = if (rawLooksSingleCfa) Hp5Shutter(Hp5ShutterSource.IMPORTED_CFA_UNVERIFIED, exposure)
+            else Hp5Shutter.UNKNOWN
         val aperture = (ifd0.apertureFNumber ?: rawIfd.apertureFNumber ?: exifIfd?.apertureFNumber)
             ?.takeIf { it > 0f }
         val focalLength = (ifd0.focalLengthMm ?: rawIfd.focalLengthMm ?: exifIfd?.focalLengthMm)
@@ -424,6 +444,8 @@ object DngDecoder {
                 rotationDegrees = rot,
                 sourceLabel = compTag,
                 iso = iso,
+                exposureTimeNs = exposureNs,
+                hp5Shutter = hp5Shutter,
                 apertureFNumber = aperture,
                 focalLengthMm = focalLength,
                 bitDepth = detectedBitDepth,
@@ -442,6 +464,7 @@ object DngDecoder {
                 rotationDegrees = rot,
                 sourceLabel = "$compTag (LinearRaw)",
                 iso = iso,
+                exposureTimeNs = exposureNs,
                 apertureFNumber = aperture,
                 focalLengthMm = focalLength,
                 bitDepth = detectedBitDepth,
@@ -628,7 +651,7 @@ object DngDecoder {
     }
 
     private fun readIfd(buf: ByteBuffer, offset: Int): IfdInfo? {
-        if (offset < 0 || offset + 2 > buf.capacity()) return null
+        if (offset < 0 || offset.toLong() + 2L > buf.capacity()) return null
         val count = buf.getShort(offset).toInt() and 0xFFFF
         val info = IfdInfo()
         var pos = offset + 2
@@ -662,6 +685,21 @@ object DngDecoder {
                 325 -> info.tileByteCounts = readIntList(buf, type, num, valOrOffPos)
                 330 -> info.subIfdOffsets = readIntList(buf, type, num, valOrOffPos)
                 347 -> info.jpegTables = readByteList(buf, type, num, valOrOffPos)
+                270,272,305 -> if (type == 2 && num in 1..256) {
+                    val txt = readByteList(buf, type, num, valOrOffPos).toString(Charsets.US_ASCII)
+                    info.computational = info.computational || Hp5Reciprocity.markedComputational(txt) ||
+                        (tag == 305 && txt.startsWith("SilverLab "))
+                }
+                33421 -> if (type == 3 && num == 2) info.cfaDimensions = readIntList(buf,type,num,valOrOffPos)
+                33434 -> if (type == 5 && num == 1) {
+                    val at = buf.getInt(valOrOffPos)
+                    if (at >= 0 && at.toLong()+8L <= buf.capacity()) {
+                        val n = buf.getInt(at).toLong() and 0xffffffffL
+                        val d = buf.getInt(at+4).toLong() and 0xffffffffL
+                        if (n > 0L && d > 0L) info.exposureSeconds = n.toDouble() / d
+                    }
+                }
+                50706 -> if (type == 1 && num == 4) info.dngVersion = buf.get(valOrOffPos).toInt() == 1
                 33422 -> info.cfaPattern = readByteList(buf, type, num, valOrOffPos)
                 33437 -> info.apertureFNumber = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 34665 -> info.exifIfdOffset = readIntList(buf, type, num, valOrOffPos).firstOrNull()
@@ -682,6 +720,7 @@ object DngDecoder {
             }
             pos += 12
         }
+        if (pos.toLong()+4L <= buf.capacity()) info.nextIfdOffset = buf.getInt(pos)
         return info
     }
 

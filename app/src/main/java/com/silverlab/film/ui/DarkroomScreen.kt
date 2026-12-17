@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,8 @@ private val PanelBg = Color(0xFF16161A)
 @Composable
 fun DarkroomScreen(
     rawFrame: RawFrame,
+    hp5AssumedSeconds: Double?,
+    onHp5DurationChange: (Double?) -> Unit,
     developedBitmap: Bitmap?,
     settings: DevelopmentSettings,
     activeRecipeId: String?,
@@ -884,7 +888,9 @@ fun DarkroomScreen(
                                     stock = stock,
                                     favorite = stock in favorites,
                                     selected = stock.id == s.id,
-                                    onClick = { onSettingsChange(settings.copy(stock = stock, d76Minutes = settings.d76Minutes.takeIf { stock.profileId == "tmax100" })) }
+                                    onClick = { onSettingsChange(settings.copy(stock = stock,
+                                        d76Minutes = settings.d76Minutes.takeIf { stock.profileId == "tmax100" },
+                                        hp5Reciprocity = settings.hp5Reciprocity && stock.profileId == com.silverlab.film.raw.Hp5Reciprocity.PROFILE_ID)) }
                                 )
                             }
                         }
@@ -1121,6 +1127,11 @@ fun DarkroomScreen(
                             range = -2.5f..2.5f,
                             onValueChange = { onSettingsChange(settings.copy(exposureEv = it)) }
                         )
+                        if (settings.stock.profileId == com.silverlab.film.raw.Hp5Reciprocity.PROFILE_ID) {
+                            Hp5ReciprocityControls(
+                                rawFrame, settings, hp5AssumedSeconds, onHp5DurationChange, onSettingsChange
+                            )
+                        }
                         val d76 = settings.referenceD76Minutes
                         if (settings.stock.profileId == "tmax100") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1505,4 +1516,74 @@ private fun DarkroomSlider(
             )
         )
     }
+}
+
+@Composable
+private fun Hp5ReciprocityControls(
+    frame: RawFrame,
+    settings: DevelopmentSettings,
+    assumedSeconds: Double?,
+    changeDuration: (Double?) -> Unit,
+    changeSettings: (DevelopmentSettings) -> Unit
+) {
+    val tr: (String, String) -> String = { en, ru -> AppStrings.tr(en, ru) }
+    val law = com.silverlab.film.raw.Hp5Reciprocity
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("HP5+ long-exposure reciprocity (beta)", "HP5+ · длинная выдержка (β)"),
+            modifier = Modifier.weight(1f), color = MicroscopeCyan, fontSize = 11.sp)
+        Switch(checked = settings.activeHp5Reciprocity, onCheckedChange = {
+            if (!it) changeDuration(null)
+            changeSettings(settings.copy(hp5Reciprocity = it))
+        })
+    }
+    if (!settings.activeHp5Reciprocity) return
+    val shutter = frame.hp5Shutter
+    val measured = shutter.reportedSeconds
+    val solution = law.resolve(settings.stock.profileId, true, shutter, assumedSeconds)
+    val unit = tr("s", "с")
+    if (solution != null) {
+        val label = if (solution.assumed) tr("Assumed single RAW", "Задано: одиночный RAW") else tr("Actual Camera2 shutter", "Фактическая выдержка Camera2")
+        Text(String.format(Locale.US, "%s: %.3f %s → %.3f %s; %+.3f EV", label, solution.seconds, unit,
+            solution.equivalentSeconds, unit, solution.deltaEv), fontSize = 10.sp, color = MicroscopeCyan)
+    } else {
+        Text(tr("Inactive: no supported single-frame duration within the pilot range.",
+            "Не применяется: нет подтверждённого времени одиночного кадра в диапазоне модели."),
+            fontSize = 10.sp, color = Color.LightGray)
+    }
+    if (shutter.source == com.silverlab.film.raw.Hp5ShutterSource.IMPORTED_CFA_UNVERIFIED) {
+        Text(tr("Imported Bayer: EXIF alone does not establish a single exposure.",
+            "Импорт Bayer: EXIF сам по себе не доказывает, что снят один кадр."),
+            fontSize = 10.sp, color = Color.LightGray)
+        if (measured != null && law.equivalentDuration(measured) != null) {
+            TextButton(onClick = { changeDuration(measured) }) {
+                Text(String.format(Locale.US, "%s %.3f %s", tr("Confirm single shot using EXIF",
+                    "Подтвердить одиночный кадр по EXIF"), measured, unit), fontSize = 10.sp)
+            }
+        }
+        var manual by remember(frame) { mutableStateOf("") }
+        val parsed = manual.replace(',', '.').toDoubleOrNull()
+        val valid = parsed != null && law.equivalentDuration(parsed) != null
+        OutlinedTextField(value = manual, onValueChange = { if (it.length <= 10) manual = it }, singleLine = true,
+            label = { Text(tr("Assumed actual shutter (s)", "Заданная фактическая выдержка (с)"), fontSize = 10.sp) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+        Row {
+            TextButton(onClick = { changeDuration(parsed) }, enabled = valid) {
+                Text(tr("Use for this shot only", "Применить только к этому кадру"), fontSize = 10.sp)
+            }
+            if (assumedSeconds != null) TextButton(onClick = { changeDuration(null) }) {
+                Text(tr("Clear", "Сбросить"), fontSize = 10.sp)
+            }
+        }
+    }
+    var metered by remember { mutableStateOf("10") }
+    val recommendation = metered.replace(',', '.').toDoubleOrNull()?.let(law::recommendedDuration)
+    OutlinedTextField(value = metered, onValueChange = { if (it.length <= 8) metered = it },
+        label = { Text(tr("Metered shutter (s), for real film", "По экспонометру (с), для реальной плёнки"), fontSize = 10.sp) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+    val guidance = if (recommendation == null) tr("Enter a time above 0 and up to 60 s.","Введите время больше нуля и до 60 с.")
+        else String.format(Locale.US, "%s %.3f %s",tr("Recommended film shutter:", "Выдержка для плёнки:"),recommendation,unit)
+    Text(guidance, color = MicroscopeCyan, fontSize = 10.sp)
+    Text(tr("Meter guidance does not change this image. Pilot: metered up to 60 s, actual up to 213.49 s. Based on HARMAN; no film test yet.",
+        "Совет экспонометра не изменяет кадр. Диапазон пилота: по экспонометру до 60 с, фактически до 213,49 с. По HARMAN, без плёночной проверки."),
+        color = Color.LightGray, fontSize = 10.sp)
 }

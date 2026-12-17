@@ -59,6 +59,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         val s = r.settings
         if (s.d76Minutes != null && s.referenceD76Minutes == null) invalid()
         val version = when {
+            s.activeHp5Reciprocity -> 4
             s.referenceD76Minutes != null -> 3
             s.conservativeOptics || s.grainMode == GrainMode.RMS_48 -> 2
             else -> 1
@@ -77,6 +78,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
              ).apply {
                 if (version >= 2) put("conservativeOptics",s.conservativeOptics)
                 if (version == 3) put("d76Minutes",s.referenceD76Minutes)
+                if (version == 4) put("hp5Reciprocity",true)
             }
         )) + "\n"
     }
@@ -86,7 +88,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         val root = MiniJson.parse(text, maxDepth = 3) as? Map<*, *> ?: invalid()
         if (root["type"] != "SilverLab.recipe") invalid()
         val version = root["version"]
-        if (version != 1.0 && version != 2.0 && version != 3.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
+        if (version != 1.0 && version != 2.0 && version != 3.0 && version != 4.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
         val id = (root["id"] as? String)?.takeIf(::validId) ?: invalid()
         val name = name(root["name"] as? String ?: invalid())
         val color = (root["color"] as? String)?.takeIf(rgb::matches)?.uppercase(java.util.Locale.ROOT) ?: invalid()
@@ -103,6 +105,13 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         val lut = s["outputLutId"]?.let { it as? String ?: invalid() }
         if (lut != null && lut !in knownOutputLuts) unknown()
         val stock = FilmStocks.ALL.find { it.id == string("stock") } ?: unknown()
+        val hp5Reciprocity = if (version == 4.0) {
+            if (stock.profileId != com.silverlab.film.raw.Hp5Reciprocity.PROFILE_ID || !flag("hp5Reciprocity")) invalid()
+            true
+        } else {
+            if ("hp5Reciprocity" in s) invalid()
+            false
+        }
         val d76Minutes = if (version == 3.0) {
             if (stock.profileId != "tmax100") invalid()
             val value = s["d76Minutes"] as? Double ?: invalid()
@@ -125,7 +134,8 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
             watermarkEnabled = flag("watermarkEnabled"), inspectD65 = flag("inspectD65"),
             dateStampEnabled = flag("dateStampEnabled"), spectral81 = flag("spectral81"),
             conservativeOptics = if (version != 1.0) flag("conservativeOptics") else false,
-            d76Minutes = d76Minutes
+            d76Minutes = d76Minutes,
+            hp5Reciprocity = hp5Reciprocity
         ))
     }
 }

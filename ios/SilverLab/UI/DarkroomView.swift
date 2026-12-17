@@ -13,6 +13,9 @@ struct DarkroomView: View {
     @State private var previewError=false
     @State private var activeTab = 0
     @State private var grainZoom = 1
+    @State private var assumedHp5Seconds: Double?
+    @State private var manualHp5 = ""
+    @State private var meteredHp5 = "10"
     @State private var renderGeneration = 0
     private static let renderer = DispatchQueue(label: "org.silverlab.darkroom.render", qos: .userInitiated)
     @State private var saveBanner: String?
@@ -134,7 +137,13 @@ struct DarkroomView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(FilmStock.all) { st in
-                                Button { settings.stock = st; if st.profileId != "tmax100" {settings.d76Minutes=nil} } label: {
+                                Button {
+                                    settings.stock = st
+                                    if st.profileId != "tmax100" {settings.d76Minutes=nil}
+                                    if st.profileId != Hp5Reciprocity.profileID {
+                                        settings.hp5Reciprocity=false;assumedHp5Seconds=nil
+                                    }
+                                } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(st.name).font(.system(size: 11, weight: .bold, design: .monospaced))
                                             .foregroundColor(st.id == settings.stock.id ? amber : .white)
@@ -182,6 +191,7 @@ struct DarkroomView: View {
                     ScrollView {
                         VStack(spacing: 6) {
                             sliderRow(strings.tr("EXPOSURE EV", "ЭКСПОЗИЦИЯ"), value: $settings.exposureEv, range: -2.5...2.5)
+                            if settings.stock.profileId == Hp5Reciprocity.profileID { hp5Panel }
                             if settings.stock.profileId == "tmax100" {
                                 Toggle(strings.tr("D-76 reference negative (beta)", "Паспортный негатив D‑76 (β)"), isOn:Binding(
                                     get: {settings.referenceD76Minutes != nil},
@@ -241,6 +251,7 @@ struct DarkroomView: View {
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
         .onAppear { decodeAndRender() }
         .onChange(of: settings) { _, _ in renderCurrent() }
+        .onChange(of: assumedHp5Seconds) { _, _ in renderCurrent() }
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
     }
 
@@ -258,6 +269,7 @@ struct DarkroomView: View {
     private func renderCurrent() {
         guard let tex = linearTex else { return }
         let curSettings = settings
+        let hp5Time=assumedHp5Seconds
         let z = Float(grainZoom)
         let span = 1.0 / z
         let crop = SIMD4<Float>((1.0 - span) * 0.5, (1.0 - span) * 0.5, span, span)
@@ -265,25 +277,29 @@ struct DarkroomView: View {
         let generation = renderGeneration
         Self.renderer.async {
             guard DispatchQueue.main.sync(execute: { generation == self.renderGeneration }) else { return }
-            let img = MetalFilmEngine.shared.develop(linearTex: tex, settings: curSettings, cropRect: crop, mcSamples: z > 1 ? 8 : 3)
+            let img = MetalFilmEngine.shared.develop(linearTex:tex,settings:curSettings,cropRect:crop,mcSamples:z > 1 ? 8 : 3,
+                                                     hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:hp5Time)
             DispatchQueue.main.async { if generation == self.renderGeneration { self.developedImage = img;self.previewError = img == nil } }
         }
     }
 
     private func exportCurrent() {
         guard !isExporting else { return }
-        let snapshot=settings, input=capture
+        let snapshot=settings, input=capture, hp5Time=assumedHp5Seconds
+        let reciprocity=Hp5Reciprocity.resolve(profileID:snapshot.stock.profileId,enabled:snapshot.hp5Reciprocity,
+                                              shutter:input.hp5Shutter,assumed:hp5Time)
         isExporting=true
         saveBanner=strings.tr("Rendering full frame…","Проявка полного кадра…")
         Self.renderer.async {
-            guard let img=MetalFilmEngine.shared.renderExport(capture:input,settings:snapshot), let cg=img.cgImage else {
+            guard let img=MetalFilmEngine.shared.renderExport(capture:input,settings:snapshot,assumedHp5Seconds:hp5Time), let cg=img.cgImage else {
                 DispatchQueue.main.async {
                     isExporting=false
                     saveBanner=strings.tr("Export failed. Original unchanged.","Не удалось выполнить экспорт. Оригинал не изменён.")
                 }
                 return
             }
-            MetalFilmEngine.shared.exportToPhotos(image:img) { res in
+            MetalFilmEngine.shared.exportToPhotos(image:img,reportedShutter:snapshot.activeHp5Reciprocity ? input.reportedShutterSeconds:nil,
+                                                  reciprocity:reciprocity) { res in
                 isExporting=false
                 switch res {
                 case .success:
@@ -291,6 +307,62 @@ struct DarkroomView: View {
                 case .failure(let err):
                     saveBanner=strings.tr("Could not save: ","Не удалось сохранить: ")+err.localizedDescription
                 }
+            }
+        }
+    }
+
+    private var hp5Panel: some View {
+        VStack(alignment:.leading,spacing:6) {
+            Toggle(strings.tr("HP5+ long-exposure reciprocity (beta)","HP5+ · длинная выдержка (β)"),isOn:Binding(
+                get:{settings.activeHp5Reciprocity},
+                set:{settings.hp5Reciprocity=$0; if !$0 {assumedHp5Seconds=nil}}
+            )).font(.system(size:11,design:.monospaced)).tint(amber)
+            if settings.activeHp5Reciprocity {
+                let shutter=capture.hp5Shutter
+                let solution=Hp5Reciprocity.resolve(profileID:settings.stock.profileId,enabled:true,
+                                                     shutter:shutter,assumed:assumedHp5Seconds)
+                if let r=solution {
+                    let title=r.assumed ? strings.tr("Assumed single RAW","Задано: одиночный RAW")
+                        : strings.tr("Actual Bayer shutter","Фактическая выдержка Bayer")
+                    let time=String(format:"%.3f → %.3f",r.seconds,r.equivalentSeconds)
+                    let ev=String(format:"%+.3f EV",r.deltaEv)
+                    Text(title+": "+time+" "+strings.tr("s","с")+"; "+ev).font(.caption2).foregroundColor(cyan)
+                } else {
+                    Text(strings.tr("Inactive: no supported single-frame duration.",
+                                    "Не применяется: нет подтверждённого времени одиночного кадра.")).font(.caption2)
+                }
+                if shutter.source == .importedCfaUnverified {
+                    Text(strings.tr("Imported Bayer: EXIF alone does not establish a single exposure.",
+                        "Импорт Bayer: EXIF сам по себе не доказывает, что снят один кадр.")).font(.caption2)
+                    if let t=shutter.reportedSeconds,Hp5Reciprocity.equivalentDuration(t) != nil {
+                        Button(strings.tr("Confirm single shot using EXIF","Подтвердить одиночный кадр по EXIF")
+                               + " " + String(format:"%.3f",t)) {assumedHp5Seconds=t}
+                            .font(.caption2).foregroundColor(cyan)
+                    }
+                    let typed=manualHp5.replacingOccurrences(of:",",with:".")
+                    let actual=Double(typed)
+                    TextField(strings.tr("Assumed actual shutter (s)","Заданная фактическая выдержка (с)"),text:$manualHp5)
+                        .keyboardType(.decimalPad).font(.caption2).textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button(strings.tr("Use for this shot only","Применить только к этому кадру")) {assumedHp5Seconds=actual}
+                            .disabled(actual.flatMap{Hp5Reciprocity.equivalentDuration($0)}==nil)
+                        if assumedHp5Seconds != nil {
+                            Button(strings.tr("Clear","Сбросить")) {assumedHp5Seconds=nil}
+                        }
+                    }.font(.caption2)
+                }
+                TextField(strings.tr("Metered shutter (s), for real film","По экспонометру (с), для реальной плёнки"),text:$meteredHp5)
+                    .keyboardType(.decimalPad).font(.caption2).textFieldStyle(.roundedBorder)
+                let meter=Double(meteredHp5.replacingOccurrences(of:",",with:"."))
+                if let t=meter.flatMap({Hp5Reciprocity.recommendedDuration($0)}) {
+                    Text(strings.tr("Recommended film shutter:","Выдержка для плёнки:")+" "+String(format:"%.3f",t)+" "+strings.tr("s","с"))
+                        .font(.caption2).foregroundColor(cyan)
+                } else {
+                    Text(strings.tr("Enter a time above 0 and up to 60 s.","Введите время больше нуля и до 60 с.")).font(.caption2)
+                }
+                Text(strings.tr("Meter guidance does not change this image. Pilot: metered ≤60 s, actual ≤213.49 s. HARMAN; no film test yet.",
+                    "Совет экспонометра не меняет кадр. Пилот: по экспонометру ≤60 с, фактически ≤213,49 с. По HARMAN, без плёночной проверки."))
+                    .font(.caption2).foregroundColor(.secondary)
             }
         }
     }

@@ -64,7 +64,8 @@ data class ExportMetadata(
     val isCrop: Boolean = false,
     val cropZoom: Int = 1,
     val sourceDngName: String? = null,
-    val d76Minutes: Float? = null
+    val d76Minutes: Float? = null,
+    val hp5Reciprocity: com.silverlab.film.raw.Hp5Reciprocity.Actual? = null
 ) {
     /** Compact, greppable key=value string written into EXIF UserComment for bug reports & repro. */
     fun toExifUserComment(softwareTag: String): String = buildString {
@@ -73,6 +74,10 @@ data class ExportMetadata(
         append(" | scanner=").append(scannerId).append("(").append(paperLutMode).append(")")
         d76Minutes?.let {
             append(String.format(Locale.US, " | D76=%.2fmin,20C,small_tank,F-4016_p8,absolute_D", it))
+        }
+        hp5Reciprocity?.let {
+            append(String.format(Locale.US, " | HP5_rec_t=%.6fs,eq=%.6fs,dEV=%+.6f,source=%s",
+                it.seconds, it.equivalentSeconds, it.deltaEv, if (it.assumed) "assumed_single" else "native_bayer"))
         }
         if (!outputLutId.isNullOrBlank()) append(" | lut=").append(outputLutId)
         if (!recipeId.isNullOrBlank()) append(" | recipe=").append(recipeId)

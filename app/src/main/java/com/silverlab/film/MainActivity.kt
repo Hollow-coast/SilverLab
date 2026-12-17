@@ -180,6 +180,8 @@ private fun SilverLabApp(
     var rollExportStatus by remember { mutableStateOf<String?>(null) }
 
     var currentRawFrame by remember { mutableStateOf<RawFrame?>(null) }
+    // Imported EXIF may be user-confirmed for this frame only. Never put this in a recipe.
+    var hp5AssumedSeconds by remember(currentRawFrame) { mutableStateOf<Double?>(null) }
     var developedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var developedTargetViewport by remember { mutableIntStateOf(0) }
     // True when developedBitmap is the settled high-sample render for the current settings.
@@ -292,9 +294,10 @@ private fun SilverLabApp(
         } catch (_: Exception) {
         }
     }
-    LaunchedEffect(currentRawFrame, devSettings, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger) {
+    LaunchedEffect(currentRawFrame, devSettings, hp5AssumedSeconds, microscopeZoom, microscopeCenter, auto3dMonteCarlo, manual3dTrigger) {
         val frame = currentRawFrame ?: return@LaunchedEffect
         val myEpoch = renderEpoch.incrementAndGet()
+        val hp5Duration = hp5AssumedSeconds
 
         isDeveloping = true
         is3dComplete = false
@@ -320,6 +323,7 @@ private fun SilverLabApp(
                     gpuEngine.develop(
                         frame = frame,
                         settings = devSettings,
+                        hp5AssumedSeconds = hp5Duration,
                         maxDimension = previewMaxDim,
                         cropUvRect = floatArrayOf(minX, minY, span, span),
                         targetViewportWidth = vpW,
@@ -331,6 +335,7 @@ private fun SilverLabApp(
                     gpuEngine.develop(
                         frame = frame,
                         settings = devSettings,
+                        hp5AssumedSeconds = hp5Duration,
                         maxDimension = previewMaxDim,
                         monteCarloRays = previewRays,
                         isCancelled = { renderEpoch.get() != myEpoch }
@@ -355,6 +360,8 @@ private fun SilverLabApp(
             // watermark stays on the fast ~40ms preview and defers full HQ 3D until Export!
             val currentHqParamKey = listOf(
                 frame,
+                devSettings.activeHp5Reciprocity,
+                hp5Duration,
                 devSettings.grainScale,
                 devSettings.grainMode,
                 devSettings.filmFormat,
@@ -390,6 +397,7 @@ private fun SilverLabApp(
                         gpuEngine.develop(
                             frame = frame,
                             settings = devSettings,
+                        hp5AssumedSeconds = hp5Duration,
                             maxDimension = tier.exportMaxDim,
                             cropUvRect = floatArrayOf(minX, minY, span, span),
                             targetViewportWidth = vpW,
@@ -413,6 +421,7 @@ private fun SilverLabApp(
                         gpuEngine.develop(
                             frame = frame,
                             settings = devSettings,
+                        hp5AssumedSeconds = hp5Duration,
                             maxDimension = tier.exportMaxDim,
                             monteCarloRays = rays,
                             useVulkanUltraLab = useVk,
@@ -497,6 +506,8 @@ private fun SilverLabApp(
         DarkroomScreen(
             activeCustomName = activeCustomName,
             rawFrame = activeFrame,
+            hp5AssumedSeconds = hp5AssumedSeconds,
+            onHp5DurationChange = { hp5AssumedSeconds = it },
             developedBitmap = developedBitmap,
             settings = devSettings,
             activeRecipeId = activeRecipeId,
@@ -542,6 +553,9 @@ private fun SilverLabApp(
                     errorMessage = null
                     try {
                         val exportSettings = devSettings
+                        val shutterOverride = hp5AssumedSeconds
+                        val reciprocity = com.silverlab.film.raw.Hp5Reciprocity.resolve(exportSettings.stock.profileId,
+                            exportSettings.hp5Reciprocity, activeFrame.hp5Shutter, shutterOverride)
                         val d76 = exportSettings.referenceD76Minutes
                         val reference = d76 != null
                         var bitmapToSave: Bitmap? = null
@@ -611,7 +625,8 @@ private fun SilverLabApp(
                                 isCrop = isCrop,
                                 cropZoom = cropZoom,
                                 sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/'),
-                                d76Minutes = d76
+                                d76Minutes = d76,
+                                hp5Reciprocity = reciprocity
                             )
                         }
                         if (format.isHiBit) {
@@ -642,6 +657,7 @@ private fun SilverLabApp(
                                                     gpuEngine.develop(
                                                         frame = activeFrame,
                                                         settings = exportSettings,
+                                                        hp5AssumedSeconds = shutterOverride,
                                                         maxDimension = saveDim,
                                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                                         targetViewportWidth = cropVpW,
@@ -679,7 +695,7 @@ private fun SilverLabApp(
                             saveStatus = com.silverlab.film.ui.AppStrings.savedMsg(samplesB, filename)
                             return@launch
                         }
-                        if (!reference && developedIsFinal && existing != null &&
+                        if (!reference && !exportSettings.activeHp5Reciprocity && developedIsFinal && existing != null &&
                             developedTargetViewport == expectedViewport &&
                             (isCrop || maxOf(existing.width, existing.height) >=
                                 minOf(saveDim, maxOf(activeFrame.width, activeFrame.height)))) {
@@ -699,6 +715,7 @@ private fun SilverLabApp(
                                     gpuEngine.develop(
                                         frame = activeFrame,
                                         settings = exportSettings,
+                                                        hp5AssumedSeconds = shutterOverride,
                                         maxDimension = saveDim,
                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                         targetViewportWidth = cropVpW,

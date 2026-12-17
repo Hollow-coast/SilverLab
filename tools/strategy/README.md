@@ -34,3 +34,5 @@ The simulator smoke launches the installed app with a Debug-only switch, imports
 
 
 See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its native GLES/Metal validation.
+
+[HP5+ long-exposure reciprocity](HP5.md): primary source, shutter evidence and reproducible metadata tests.

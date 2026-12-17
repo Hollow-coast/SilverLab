@@ -11,6 +11,7 @@
 		A10000020000000000000001 /* FilmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000020000000000000001 /* FilmModels.swift */; };
 		A10000030000000000000001 /* AssetLoaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* AssetLoaders.swift */; };
 		A10000120000000000000001 /* ReferenceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000120000000000000001 /* ReferenceCatalog.swift */; };
+		A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000001 /* Hp5Reciprocity.swift */; };
 		A10000040000000000000001 /* MetalFilmEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* MetalFilmEngine.swift */; };
 		A10000050000000000000001 /* FilmEmulsion.metal in Sources */ = {isa = PBXBuildFile; fileRef = F10000050000000000000001 /* FilmEmulsion.metal */; };
 		A10000060000000000000001 /* RawCameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000060000000000000001 /* RawCameraManager.swift */; };
@@ -26,6 +27,7 @@
 		F10000020000000000000001 /* FilmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Models/FilmModels.swift; sourceTree = "<group>"; };
 		F10000030000000000000001 /* AssetLoaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/AssetLoaders.swift; sourceTree = "<group>"; };
 		F10000120000000000000001 /* ReferenceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/ReferenceCatalog.swift; sourceTree = "<group>"; };
+		F10000130000000000000001 /* Hp5Reciprocity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Hp5Reciprocity.swift; sourceTree = "<group>"; };
 		F10000040000000000000001 /* MetalFilmEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/MetalFilmEngine.swift; sourceTree = "<group>"; };
 		F10000050000000000000001 /* FilmEmulsion.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = SilverLab/Engine/FilmEmulsion.metal; sourceTree = "<group>"; };
 		F10000060000000000000001 /* RawCameraManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Camera/RawCameraManager.swift; sourceTree = "<group>"; };
@@ -54,6 +56,7 @@
 				F10000020000000000000001 /* FilmModels.swift */,
 				F10000030000000000000001 /* AssetLoaders.swift */,
 				F10000120000000000000001 /* ReferenceCatalog.swift */,
+				F10000130000000000000001 /* Hp5Reciprocity.swift */,
 				F10000040000000000000001 /* MetalFilmEngine.swift */,
 				F10000050000000000000001 /* FilmEmulsion.metal */,
 				F10000060000000000000001 /* RawCameraManager.swift */,
@@ -143,6 +146,7 @@
 				A10000020000000000000001 /* FilmModels.swift in Sources */,
 				A10000030000000000000001 /* AssetLoaders.swift in Sources */,
 				A10000120000000000000001 /* ReferenceCatalog.swift in Sources */,
+				A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */,
 				A10000040000000000000001 /* MetalFilmEngine.swift in Sources */,
 				A10000050000000000000001 /* FilmEmulsion.metal in Sources */,
 				A10000060000000000000001 /* RawCameraManager.swift in Sources */,

@@ -59,7 +59,7 @@ The experimental model estimates one possible spectrum from RGB. It integrates d
 
 ## Source preview: film grain and optics (unreleased)
 
-Android and iOS Darkroom now offer a 48 µm aperture-referenced grain model for zero-push T-Max 100 and Velvia 50, plus an independent energy-conserving optical scattering option. Both are off by default. The film MTF summary only reports crossings inside the manufacturer’s measured band. iOS Files and Photos imports distinguish RAW from raster; export renders the full frame with current settings, not the zoomed preview (up to 4096 px / 12 MP). [Model assumptions, source data and tests](tools/strategy/README.md). The T-Max 100/D-76 reference negative uses Kodak curves at 6, 7.5 and 10 minutes, without a print LUT or legacy push. [D-76 method and validation](tools/strategy/D76.md).
+Android and iOS Darkroom now offer a 48 µm aperture-referenced grain model for zero-push T-Max 100 and Velvia 50, plus an independent energy-conserving optical scattering option. Both are off by default. The film MTF summary only reports crossings inside the manufacturer’s measured band. iOS Files and Photos imports distinguish RAW from raster; export renders the full frame with current settings, not the zoomed preview (up to 4096 px / 12 MP). [Model assumptions, source data and tests](tools/strategy/README.md). The T-Max 100/D-76 reference negative uses Kodak curves at 6, 7.5 and 10 minutes, without a print LUT or legacy push. [D-76 method and validation](tools/strategy/D76.md). HP5+ can optionally model long-exposure reciprocity loss for a verified or explicitly assumed single Bayer exposure. [Metering and HP5 validation](tools/strategy/HP5.md).
 
 
 ## Screenshots

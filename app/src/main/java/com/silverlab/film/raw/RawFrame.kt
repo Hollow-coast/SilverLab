@@ -77,7 +77,8 @@ data class RawFrame(
      * FilmGpuEngine.develop on top of the visible user exposureEv; 0 for manual/imported frames.
      */
     val autoExposureEv: Float = 0f,
-    val sensorNoise: SensorNoise? = null
+    val sensorNoise: SensorNoise? = null,
+    val hp5Shutter: Hp5Shutter = Hp5Shutter.UNKNOWN
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null
