@@ -95,6 +95,8 @@ class FilmGpuEngine {
     // Buffer B: denoised linear (pass 1.5) + inline turbidity source for pass 3
     private var bufBTex = 0
     private var bufBFbo = 0
+    private var rawLinearIs16 = false
+    private var denoisedLinearIs16 = false
     private var linearWidth = 0
     private var linearHeight = 0
 
@@ -102,6 +104,7 @@ class FilmGpuEngine {
     private var halationFboA = 0
     private var halationTexB = 0
     private var halationFboB = 0
+    private var halationIs16 = false
     private var halWidth = 0
     private var halHeight = 0
 
@@ -119,9 +122,8 @@ class FilmGpuEngine {
     private var lutOutH = 0
     private var lutOutIs16 = false
 
-    // Roadmap 1.2: 16-bit read-back capability for RGBA16F export targets.
-    // 0 = fallback to RGBA8 read-back, 1 = GL_FLOAT, 2 = GL_HALF_FLOAT.
-    private var read16Mode = 0
+    // A null readback capability allows ordinary rendering/JPEG, not a promoted PNG16/TIFF16.
+    private var read16Mode: HiBitExportPrecision.Readback? = null
 
     // v3.4: sampled-profile 1D curve LUT (512x4 RGBA16F) and optional paper LUT pair (3D textures)
     private var spectralTex = 0
@@ -173,8 +175,34 @@ class FilmGpuEngine {
         on16BitStrip: Rgb16StripSink? = null,
         hp5AssumedSeconds: Double? = null
     ): DevelopResult? {
+        try {
+            return developFrame(frame, settings, maxDimension, cropUvRect, targetViewportWidth, targetViewportHeight,
+                monteCarloRays, useVulkanUltraLab, isCancelled, onProgress, output16Bit, on16BitStrip, hp5AssumedSeconds)
+        } catch (e: HiBitExportException) {
+            if (e.reason == HiBitExportException.Reason.GL_FAILURE) {
+                // A failed GPU operation may have invalidated cached data. Rebuild on retry.
+                cachedFrameRef = null
+                cachedChromaDenoise = -1f
+            }
+            throw e
+        } finally {
+            if (output16Bit && isInitialized) GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        }
+    }
+
+    private fun developFrame(
+        frame: RawFrame, settings: DevelopmentSettings, maxDimension: Int, cropUvRect: FloatArray,
+        targetViewportWidth: Int, targetViewportHeight: Int, monteCarloRays: Int, useVulkanUltraLab: Boolean,
+        isCancelled: (() -> Boolean)?, onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?,
+        output16Bit: Boolean, on16BitStrip: Rgb16StripSink?, hp5AssumedSeconds: Double?
+    ): DevelopResult? {
         lastGrainBackend = GrainBackend.NONE
         ensureEglAndShaders()
+        if (output16Bit) {
+            check(on16BitStrip != null) { "16-bit export requires a row sink" }
+            HiBitExportPrecision.requireTarget(hdrInternalFormat == GLES30.GL_RGBA16F, "render capability")
+            HiBitExportPrecision.requireReadback(read16Mode)
+        }
 
         // v0.39.2: apply the capture-time RAW-to-liveview exposure match on top of the user's EV.
         val referenceD76 = settings.referenceD76Minutes != null
@@ -190,6 +218,7 @@ class FilmGpuEngine {
         val safeMaxDim = maxDimension.coerceIn(64, maxTextureSize)
         val needReupload = cachedFrameRef !== frame || cachedMaxDim != safeMaxDim
         if (needReupload) {
+            cachedFrameRef = null
             uploadAndLinearizeFrame(frame, safeMaxDim)
             cachedFrameRef = frame
             cachedMaxDim = safeMaxDim
@@ -197,6 +226,12 @@ class FilmGpuEngine {
         }
 
         if (isCancelled?.invoke() == true) return null
+        if (output16Bit) {
+            val usesLegacyHalation = !effSettings.conservativeOptics &&
+                effSettings.stock.halationStrength * effSettings.halationScale != 0f
+            HiBitExportPrecision.requireInputs(rawLinearIs16, denoisedLinearIs16, halationIs16, referenceD76, usesLegacyHalation)
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "linear source preparation")
+        }
 
         // F-01: pass 1.5 always reads the untouched raw linear buffer A, so changing the
         // chroma-denoise strength simply recomputes the denoised buffer B.
@@ -207,7 +242,8 @@ class FilmGpuEngine {
         } else {
             effSettings.chromaDenoise
         }
-        if (needReupload || kotlin.math.abs(cachedChromaDenoise - effectiveDenoise) > 0.005f) {
+        if ((!output16Bit || !referenceD76) &&
+            (needReupload || kotlin.math.abs(cachedChromaDenoise - effectiveDenoise) > 0.005f)) {
             runChromaDenoise(effectiveDenoise, frame)
             cachedChromaDenoise = effectiveDenoise
         }
@@ -221,6 +257,10 @@ class FilmGpuEngine {
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
         ensureFinalFbo(renderW, renderH, output16Bit)
+        if (output16Bit) {
+            HiBitExportPrecision.requireTarget(finalIs16, "final image")
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "emulsion input passes")
+        }
 
         val grainMat = if (referenceD76) null else effSettings.tableGrain()
         val field = GrainField.build(if (referenceD76) effSettings.copy(grainScale = 0f) else effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
@@ -228,7 +268,7 @@ class FilmGpuEngine {
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
             buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,
-                field, effectiveRays, isCancelled, hp5Ev) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
+                field, effectiveRays, isCancelled, hp5Ev, output16Bit) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
         } else 0
         lastGrainBackend = when {
             grainMat != null -> GrainBackend.TABLE
@@ -297,6 +337,7 @@ class FilmGpuEngine {
         field: GrainField, rayCount: Int,
         isCancelled: (() -> Boolean)?,
         hp5Ev: Float,
+        strictHighBit: Boolean,
         onProgress: ((Float) -> Unit)?
     ): Int {
         if (w <= 0 || h <= 0 || bufBFbo == 0 || hdrInternalFormat != GLES30.GL_RGBA16F) return 0
@@ -316,16 +357,22 @@ class FilmGpuEngine {
 
         // A separate density target preserves the cached raw and denoised buffers.
         val target = try {
-            createFbo(w, h, hdrInternalFormat, hdrFormat, hdrType)
+            createFboChecked(w, h, hdrInternalFormat, hdrFormat, hdrType)
         } catch (failure: RuntimeException) {
             Log.w(TAG, "Vulkan density allocation failed", failure)
+            return 0
+        }
+        if (strictHighBit && !target.isHalfFloat) {
+            // Vulkan grain is optional: preflight the actual density target, otherwise use GLES.
+            GLES30.glDeleteFramebuffers(1, intArrayOf(target.fbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(target.tex), 0)
             return 0
         }
         val ids = IntArray(1)
         var complete = false
         try {
             renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, null,
-                isCancelled = isCancelled, onProgress = null, densityTarget = target.first, hp5Ev = hp5Ev)
+                isCancelled = isCancelled, onProgress = null, densityTarget = target.fbo, hp5Ev = hp5Ev)
             GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
             GLES30.glGenTextures(1, ids, 0)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -357,8 +404,8 @@ class FilmGpuEngine {
         } finally {
             if (!complete) GLES30.glDeleteTextures(1, ids, 0)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            GLES30.glDeleteFramebuffers(1, intArrayOf(target.first), 0)
-            GLES30.glDeleteTextures(1, intArrayOf(target.second), 0)
+            GLES30.glDeleteFramebuffers(1, intArrayOf(target.fbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(target.tex), 0)
         }
     }
 
@@ -743,12 +790,11 @@ class FilmGpuEngine {
 
     /**
      * Roadmap 1.2: probes whether an RGBA16F framebuffer can be read back with 16-bit precision.
-     * GLES 3.0 only guarantees RGBA/UNSIGNED_BYTE read-back; float buffers may require
-     * GL_FLOAT or GL_HALF_FLOAT. If neither works we fall back to RGBA8 read-back (8-bit precision
-     * promoted into a 16-bit container) instead of failing the export.
+     * GLES 3.0 may only support RGBA/UNSIGNED_BYTE reads on some drivers. If neither higher
+     * precision read is verified, JPEG/preview still work but PNG16/TIFF16 must not be written.
      */
     private fun probe16BitReadback() {
-        read16Mode = 0
+        read16Mode = null
         if (hdrInternalFormat != GLES30.GL_RGBA16F) return
         val tex = IntArray(1)
         val fbo = IntArray(1)
@@ -766,28 +812,27 @@ class FilmGpuEngine {
         )
         if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
             GLES30.glViewport(0, 0, 2, 2)
-            GLES30.glClearColor(0.5f, 0.25f, 0.75f, 1f)
+            val rgb = HiBitExportPrecision.probeRgb
+            GLES30.glClearColor(rgb[0], rgb[1], rgb[2], 1f)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             GLES30.glFinish()
 
             val floatBuf = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
-            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { /* drain */ }
-            GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, floatBuf)
-            val errFloat = GLES30.glGetError()
+            val errBeforeFloat = GLES30.glGetError()
+            if (errBeforeFloat == GLES30.GL_NO_ERROR) {
+                GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, floatBuf)
+            }
+            val errFloat = if (errBeforeFloat == GLES30.GL_NO_ERROR) GLES30.glGetError() else errBeforeFloat
             if (errFloat == GLES30.GL_NO_ERROR) {
                 floatBuf.rewind()
                 val r = floatBuf.float
                 val g = floatBuf.float
                 val b = floatBuf.float
-                if (kotlin.math.abs(r - 0.5f) < 0.02f && kotlin.math.abs(g - 0.25f) < 0.02f &&
-                    kotlin.math.abs(b - 0.75f) < 0.02f
-                ) {
-                    read16Mode = 1
-                }
+                if (HiBitExportPrecision.matchesProbe(r, g, b)) read16Mode = HiBitExportPrecision.Readback.FLOAT
             }
-            if (read16Mode == 0) {
+            if (read16Mode == null && errBeforeFloat == GLES30.GL_NO_ERROR &&
+                GLES30.glGetError() == GLES30.GL_NO_ERROR) {
                 val halfBuf = ByteBuffer.allocateDirect(4 * 2).order(ByteOrder.nativeOrder())
-                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { /* drain */ }
                 GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, halfBuf)
                 val errHalf = GLES30.glGetError()
                 if (errHalf == GLES30.GL_NO_ERROR) {
@@ -795,18 +840,14 @@ class FilmGpuEngine {
                     val r = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
                     val g = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
                     val b = Rgb16Pack.halfToFloat(halfBuf.short.toInt() and 0xFFFF)
-                    if (kotlin.math.abs(r - 0.5f) < 0.02f && kotlin.math.abs(g - 0.25f) < 0.02f &&
-                        kotlin.math.abs(b - 0.75f) < 0.02f
-                    ) {
-                        read16Mode = 2
-                    }
+                    if (HiBitExportPrecision.matchesProbe(r, g, b)) read16Mode = HiBitExportPrecision.Readback.HALF
                 }
             }
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glDeleteFramebuffers(1, fbo, 0)
         GLES30.glDeleteTextures(1, tex, 0)
-        Log.i(TAG, "16-bit RGBA16F read-back mode=$read16Mode (1=float, 2=half, 0=8-bit fallback)")
+        Log.i(TAG, "16-bit RGBA16F read-back mode=$read16Mode (null=no print-master export)")
     }
 
     private fun loc(prog: Int, name: String): Int {
@@ -847,6 +888,7 @@ class FilmGpuEngine {
         if (finalFbo != 0 && finalW == w && finalH == h && finalIs16 == want16) return
         if (finalFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(finalFbo), 0)
         if (finalTex != 0) GLES30.glDeleteTextures(1, intArrayOf(finalTex), 0)
+        finalFbo = 0; finalTex = 0; finalIs16 = false
         val fin = if (want16) {
             createFboChecked(w, h, GLES30.GL_RGBA16F, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT)
         } else {
@@ -864,6 +906,7 @@ class FilmGpuEngine {
         if (lutOutFbo != 0 && lutOutW == w && lutOutH == h && lutOutIs16 == want16) return
         if (lutOutFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(lutOutFbo), 0)
         if (lutOutTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lutOutTex), 0)
+        lutOutFbo = 0; lutOutTex = 0; lutOutIs16 = false
         val out = if (want16) {
             createFboChecked(w, h, GLES30.GL_RGBA16F, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT)
         } else {
@@ -980,20 +1023,23 @@ class FilmGpuEngine {
         halWidth = (linearWidth / 4).coerceAtLeast(32)
         halHeight = (linearHeight / 4).coerceAtLeast(32)
 
-        val rawLinPair = createFbo(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
-        bufAFbo = rawLinPair.first
-        bufATex = rawLinPair.second
+        val rawLin = createFboChecked(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
+        bufAFbo = rawLin.fbo
+        bufATex = rawLin.tex
+        rawLinearIs16 = rawLin.isHalfFloat
 
-        val linPair = createFbo(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
-        bufBFbo = linPair.first
-        bufBTex = linPair.second
+        val lin = createFboChecked(linearWidth, linearHeight, hdrInternalFormat, hdrFormat, hdrType)
+        bufBFbo = lin.fbo
+        bufBTex = lin.tex
+        denoisedLinearIs16 = lin.isHalfFloat
 
-        val halA = createFbo(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
-        halationFboA = halA.first
-        halationTexA = halA.second
-        val halB = createFbo(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
-        halationFboB = halB.first
-        halationTexB = halB.second
+        val halA = createFboChecked(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
+        halationFboA = halA.fbo
+        halationTexA = halA.tex
+        val halB = createFboChecked(halWidth, halHeight, hdrInternalFormat, hdrFormat, hdrType)
+        halationFboB = halB.fbo
+        halationTexB = halB.tex
+        halationIs16 = halA.isHalfFloat && halB.isHalfFloat
 
         if (frame.isPureBayer && frame.bayerData != null) {
             val rawTexIds = IntArray(1)
@@ -1557,6 +1603,7 @@ class FilmGpuEngine {
                     lut3dRenderer.uploadLutIfNeeded(activeCacheKey, activeLut)
                 }
                 ensureLutOutFbo(renderW, renderH, hdrOutput)
+                if (hdrOutput) HiBitExportPrecision.requireTarget(lutOutIs16, "active output LUT/table")
                 lut3dRenderer.render(
                     inputTexId = finalTex,
                     targetFbo = lutOutFbo,
@@ -1572,9 +1619,7 @@ class FilmGpuEngine {
             }
         }
 
-        // Roadmap 1.2: stream 16-bit sRGB rows from the current render target (finalFbo or lutOutFbo)
-        // before the 8-bit preview bitmap read-back. Uses RGBA16F + float/half read-back when the
-        // driver supports it; otherwise promotes the RGBA8 target (8-bit precision in a 16-bit file).
+        // A master reads checked half/float RGB before the separate 8-bit preview readback.
         if (hdrOutput && on16BitStrip != null) {
             readFramebuffer16BitRows(renderW, renderH, on16BitStrip)
         }
@@ -1595,12 +1640,9 @@ class FilmGpuEngine {
             finalFbo != 0 && bound[0] == finalFbo -> finalIs16
             else -> false
         }
-        val mode = if (srcIs16) read16Mode else 0
-        val bytesPerRow = when (mode) {
-            1 -> srcW * 4 * 4
-            2 -> srcW * 4 * 2
-            else -> srcW * 4
-        }
+        HiBitExportPrecision.requireTarget(srcIs16, "bound readback target")
+        val mode = HiBitExportPrecision.requireReadback(read16Mode)
+        val bytesPerRow = srcW * mode.bytesPerPixel
         val stripRows = (8 * 1024 * 1024 / bytesPerRow.coerceAtLeast(1)).coerceIn(1, 256).coerceAtMost(srcH)
         val buf = ByteBuffer.allocateDirect(stripRows * bytesPerRow).order(ByteOrder.nativeOrder())
         val out = ByteArray(stripRows * srcW * 6)
@@ -1612,16 +1654,17 @@ class FilmGpuEngine {
             val sh = minOf(stripRows, glTop)
             glTop -= sh
             buf.rewind()
-            when (mode) {
-                1 -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_FLOAT, buf)
-                2 -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, buf)
-                else -> GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            val readType = when (mode) {
+                HiBitExportPrecision.Readback.FLOAT -> GLES30.GL_FLOAT
+                HiBitExportPrecision.Readback.HALF -> GLES30.GL_HALF_FLOAT
+            }
+            HiBitExportPrecision.readStrip(glTop, { GLES30.glGetError() }) {
+                GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, readType, buf)
             }
             buf.rewind()
             when (mode) {
-                1 -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, sh, out)
-                2 -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, sh, out)
-                else -> Rgb16Pack.rgba8ToRgb16Be(buf, srcW, sh, out)
+                HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, sh, out)
+                HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, sh, out)
             }
             Rgb16Pack.reverseRowsInPlace(out, rowBytes, sh)
             sink.onStrip(out, srcW, srcH, sh)
@@ -1700,6 +1743,7 @@ class FilmGpuEngine {
         bufATex = 0; bufBTex = 0; halationTexA = 0; halationTexB = 0; finalTex = 0; lutOutTex = 0
         finalW = 0; finalH = 0; lutOutW = 0; lutOutH = 0
         finalIs16 = false; lutOutIs16 = false
+        rawLinearIs16 = false; denoisedLinearIs16 = false; halationIs16 = false
     }
 
     private fun buildProgram(vertSrc: String, fragSrc: String): Int {

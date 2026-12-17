@@ -71,28 +71,6 @@ internal object Rgb16Pack {
         }
     }
 
-    /** Converts an RGBA8 strip (4 bytes per pixel) into RGB16 big-endian bytes (value * 257). */
-    fun rgba8ToRgb16Be(src: ByteBuffer, width: Int, rows: Int, dst: ByteArray) {
-        val need = width * rows * 6
-        require(dst.size >= need) { "dst too small: ${dst.size} < $need" }
-        val bb = src.duplicate().order(ByteOrder.nativeOrder())
-        bb.rewind()
-        var p = 0
-        val pixels = width * rows
-        for (i in 0 until pixels) {
-            val r = (bb.get().toInt() and 0xFF) * 257
-            val g = (bb.get().toInt() and 0xFF) * 257
-            val b = (bb.get().toInt() and 0xFF) * 257
-            bb.get() // skip alpha
-            dst[p++] = (r ushr 8).toByte()
-            dst[p++] = r.toByte()
-            dst[p++] = (g ushr 8).toByte()
-            dst[p++] = g.toByte()
-            dst[p++] = (b ushr 8).toByte()
-            dst[p++] = b.toByte()
-        }
-    }
-
     /**
      * Reverses the order of [rows] rows of [rowBytes] bytes each inside [buf] (in place).
      * GL reads rows bottom-up while PNG/TIFF expect the top row first.

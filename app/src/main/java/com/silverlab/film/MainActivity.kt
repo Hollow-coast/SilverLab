@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.silverlab.film.camera.RawCameraController
 import com.silverlab.film.engine.FilmGpuEngine
+import com.silverlab.film.engine.HiBitExportException
 import com.silverlab.film.engine.effectiveGrainMode
 import com.silverlab.film.engine.FilmProfileRepository
 import com.silverlab.film.engine.LatentProfileRepository
@@ -778,6 +779,11 @@ private fun SilverLabApp(
                             )
                         }
                         saveStatus = com.silverlab.film.ui.AppStrings.savedMsg(samplesB, filename)
+                    } catch (e: HiBitExportException) {
+                        android.util.Log.w("SilverLabExport", e.message.orEmpty())
+                        saveStatus = com.silverlab.film.ui.AppStrings.exportHiBitUnavailable(
+                            e.reason == HiBitExportException.Reason.GL_FAILURE
+                        )
                     } catch (e: Exception) {
                         saveStatus = "Save failed: ${e.message}"
                     }

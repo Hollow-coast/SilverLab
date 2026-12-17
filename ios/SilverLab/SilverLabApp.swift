@@ -74,6 +74,11 @@ struct SilverLabApp: App {
                               let afterLoupe=engine.renderExport(capture:capture,settings:probe)?.pngData(),
                               png==afterLoupe else { throw RawCaptureData.ImportError.unsupported }
                         try png.write(to:folder.appendingPathComponent("sl-result.png"),options:.atomic)
+                        // Verify the 8-bit renderer and the real Photos JPEG encoder without writing to Photos.
+                        guard cg.bitsPerComponent == 8,
+                              let jpeg=engine.jpegForExport(image:full,reportedShutter:nil,reciprocity:nil)
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try jpeg.write(to:folder.appendingPathComponent("sl-export.jpg"),options:.atomic)
                         var off=probe; off.grainScale=0
                         guard let control=engine.renderExport(capture:capture,settings:off)?.pngData()
                             else { throw RawCaptureData.ImportError.unsupported }

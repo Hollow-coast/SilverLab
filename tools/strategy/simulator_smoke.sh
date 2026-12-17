@@ -46,6 +46,37 @@ if [[ -f "$docs/sl-c05-noise.txt" ]]; then cp "$docs/sl-c05-noise.txt" "$out/c05
 case "$status" in
   IMPORTED_RENDERED)
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
+    cp "$docs/sl-export.jpg" "$out"
+    python3 - "$out/sl-result.png" "$out/sl-export.jpg" <<'PY_CHECK' | tee "$out/export-format.txt"
+from pathlib import Path
+import struct, sys
+
+png = Path(sys.argv[1]).read_bytes()
+assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
+png_w, png_h, png_depth = struct.unpack_from(">IIB", png, 16)
+assert (png_w, png_h, png_depth) == (1728, 256, 8)
+jpg = Path(sys.argv[2]).read_bytes()
+assert jpg[:2] == b"\xff\xd8"
+at = 2
+while at < len(jpg):
+    assert jpg[at] == 0xff, "missing JPEG marker"
+    while jpg[at] == 0xff:
+        at += 1
+    tag = jpg[at]
+    at += 1
+    size = struct.unpack_from(">H", jpg, at)[0]
+    assert 2 <= size <= len(jpg) - at
+    if tag in (0xc0, 0xc1, 0xc2):
+        depth, height, width = struct.unpack_from(">BHH", jpg, at + 2)
+        assert (width, height, depth) == (1728, 256, 8)
+        break
+    assert tag not in (0xda, 0xd9), "missing JPEG frame precision"
+    at += size
+else:
+    raise AssertionError("missing JPEG frame")
+print("Darkroom render PNG verification artifact: 1728x256 PNG 8-bit")
+print("Production Photos encoder (before saving): 1728x256 JPEG 8-bit")
+PY_CHECK
     swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-d76-6.png" "$out/sl-d76-10.png" "D-76: 6 vs 10 min" | tee "$out/d76-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-hp5-off.png" "$out/sl-hp5-on.png" "HP5: base vs confirmed 10 s" 384 256 | tee "$out/hp5-pixels.txt"

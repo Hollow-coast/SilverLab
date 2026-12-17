@@ -81,6 +81,15 @@ object AppStrings {
     val exportTiff16 get() = tr("TIFF 16-bit (print master)", "TIFF 16 бит (мастер для печати)")
     val exportHiBitNote get() = tr("print master • no watermark/date", "мастер для печати • без водяного знака и даты")
 
+    fun exportHiBitUnavailable(retryable: Boolean): String =
+        if (retryable) tr(
+            "16-bit export failed on the GPU. No file was saved. Try again or choose JPEG.",
+            "Не удалось сохранить 16 бит: ошибка GPU. Файл не сохранён. Повторите попытку или выберите JPEG."
+        ) else tr(
+            "16-bit export isn't available on this GPU for this frame. No file was saved. Choose JPEG instead.",
+            "GPU не может сохранить этот кадр в 16 бит. Файл не сохранён. Выберите JPEG."
+        )
+
     // Contact sheet export
     val exportSheet get() = tr("SHEET", "ЛИСТ")
     val exportSheetBusy get() = tr("Exporting contact sheet…", "Сохранение контакт-листа…")

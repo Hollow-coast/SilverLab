@@ -41,20 +41,6 @@ class HiBitFormatsTest {
     }
 
     @Test
-    fun packConvertsRgba8ToBigEndianRgb16() {
-        val src = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
-        src.put(0, 0x12).put(1, 0x34).put(2, 0x56).put(3, 0xFF.toByte()) // pixel 0
-        src.put(4, 0xFF.toByte()).put(5, 0x00).put(6, 0x80.toByte()).put(7, 0xFF.toByte()) // pixel 1
-        val dst = ByteArray(2 * 6)
-        Rgb16Pack.rgba8ToRgb16Be(src, 2, 1, dst)
-        // byte * 257: 0x12 -> 0x1212, 0x34 -> 0x3434, 0x56 -> 0x5656
-        assertEquals(
-            listOf(0x12, 0x12, 0x34, 0x34, 0x56, 0x56, 0xFF, 0xFF, 0x00, 0x00, 0x80, 0x80),
-            dst.map { it.toInt() and 0xFF }
-        )
-    }
-
-    @Test
     fun packConvertsFloatRgbaToBigEndianRgb16AndFlipsRows() {
         val floats = floatArrayOf(
             // row 0 (bottom in GL): black

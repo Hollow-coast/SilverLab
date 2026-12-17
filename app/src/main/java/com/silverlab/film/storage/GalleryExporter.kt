@@ -302,18 +302,20 @@ object GalleryExporter {
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             values.put(MediaStore.Images.Media.DATE_TAKEN, now.time)
-            resolver.update(inserted, values, null, null)
+            check(resolver.update(inserted, values, null, null) == 1) {
+                "Could not publish the 16-bit image"
+            }
             uri = null
             return displayName
-        } catch (e: Exception) {
-            try {
-                if (uri != null) context.contentResolver.delete(uri, null, null)
-            } catch (_: Exception) {
-            }
-            throw e
         } finally {
-            sink.abort()
-            tempFile.delete()
+            try {
+                uri?.let { context.contentResolver.delete(it, null, null) }
+            } catch (cleanupError: Exception) {
+                android.util.Log.w("SilverLabExport", "Could not delete pending print master", cleanupError)
+            } finally {
+                sink.abort()
+                tempFile.delete()
+            }
         }
     }
 
