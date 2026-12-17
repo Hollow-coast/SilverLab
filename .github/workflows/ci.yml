@@ -55,6 +55,9 @@ jobs:
       - name: Validate paired native Bayer PTC on synthetic data
         run: python3 -m unittest discover -s tools/strategy -p test_ptc.py -q
 
+      - name: Validate Callier density and geometry controls
+        run: python3 -m unittest discover -s tools/strategy -p test_callier.py -q
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 

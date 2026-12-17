@@ -38,3 +38,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [HP5+ long-exposure reciprocity](HP5.md): primary source, shutter evidence and reproducible metadata tests.
 
 [C05 paired native Bayer photon-transfer pilot](PTC.md): sample protocol, command-line fit and source diagnostics.
+
+[C06 paired Callier measurement](CALLIER.md): collect the same HP5+ patches in two geometries; reproduce only with linear ROI data. No app preset.
