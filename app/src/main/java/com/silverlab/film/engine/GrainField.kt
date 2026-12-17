@@ -7,8 +7,15 @@ import kotlin.math.abs
 val DevelopmentSettings.scanSpectrumAvailable: Boolean
     get() = chemicalPushStops == 0f && stock.id in listOf("kodak_vision3_250d","kodak_vision3_500t")
 
+val DevelopmentSettings.rms48Available: Boolean
+    get() = ReferenceMeasurements.rms48(FilmProfileRepository.profileFor(stock), stock, chemicalPushStops) != null
+
 val DevelopmentSettings.effectiveGrainMode: GrainMode
-    get() = if (grainMode == GrainMode.SCAN_16 && !scanSpectrumAvailable) GrainMode.PHYSICAL else grainMode
+    get() = when {
+        grainMode == GrainMode.SCAN_16 && !scanSpectrumAvailable -> GrainMode.PHYSICAL
+        grainMode == GrainMode.RMS_48 && !rms48Available -> GrainMode.PHYSICAL
+        else -> grainMode
+    }
 
 /** GPU ABI shared by the GLES fragment and Vulkan compute paths. */
 class GrainField private constructor(val grid: FloatArray, val model: FloatArray, val mono: Boolean) {
@@ -21,7 +28,20 @@ class GrainField private constructor(val grid: FloatArray, val model: FloatArray
                 abs(push - 2f) < 0.0001f
             val clumping = (stock.crystalClumping + Sensitometry.PUSH_CLUMPING_PER_STOP * push).coerceIn(0.05f, 0.95f)
             val gateUm = 1000f * s.filmFormat.shortSideMm
-            val scan = s.effectiveGrainMode == GrainMode.SCAN_16
+            val scan = s.grainMode == GrainMode.SCAN_16 && s.scanSpectrumAvailable
+            val rms = if(s.grainMode==GrainMode.RMS_48) ReferenceMeasurements.rms48(profile,stock,push) else null
+            if (rms != null && profile != null) {
+                val c=profile.curveForChannel(if(stock.isMonochrome) 0 else 1)
+                val range=c.densityMax-c.densityMin
+                val reference=(if(stock.isReversal) 1f-(1f-c.densityMin)/range else 1f/range)
+                if (range.isFinite() && range > 0f && reference in 0.001f..0.999f) {
+                    val pixelUm=gateUm/minOf(width,height)
+                    val grid=floatArrayOf(crop[0]*width*pixelUm,crop[1]*height*pixelUm,
+                        crop[2]*width*pixelUm/outputWidth,crop[3]*height*pixelUm/outputHeight)
+                    val amplitude=if(tableActive || s.grainScale<=0.02f) 0f else rms*s.grainScale/range
+                    return GrainField(grid,floatArrayOf(amplitude,reference,0f,-3f),stock.isMonochrome)
+                }
+            }
             // Estimated sampling pitch from a 12.5 mm wide gate at 4096 pixels.
             // The analytic stocks retain the reference 35mm cell spacing at 100%.
             // Intensity never changes the lattice, even at preview resolutions.

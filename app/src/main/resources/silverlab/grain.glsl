@@ -360,12 +360,69 @@ vec3 grainResidual(vec3 delta) {
     return floor(delta * 4096.0 + 0.5) / 4096.0;
 }
 
+// BEGIN GENERATED RMS48 — regenerate with tools/strategy/grain48.py
+const vec4 rms48Wave[32] = vec4[32](
+    vec4(0.090318655, 0.061380494, 0.000000000, 1.597614001),
+    vec4(-0.317704739, 0.218792606, 4.550367999, 1.118329800),
+    vec4(0.035457677, 0.149905793, 0.429940275, 1.597614001),
+    vec4(0.410742418, 0.057275493, 0.205087441, 1.118329800),
+    vec4(-0.054086179, 0.096837440, 3.875809497, 1.597614001),
+    vec4(0.150547413, 0.182178510, 5.158921137, 1.118329800),
+    vec4(-0.147861127, 0.048967085, 4.054422360, 1.597614001),
+    vec4(-0.013527638, 0.264950490, 0.562313166, 1.118329800),
+    vec4(0.102760982, 0.046115683, 0.965778863, 1.597614001),
+    vec4(-0.209573449, 0.206558853, 5.264819450, 1.118329800),
+    vec4(0.062386380, 0.144589811, 0.893064314, 1.597614001),
+    vec4(-0.323004209, 0.011802831, 0.416884067, 1.118329800),
+    vec4(-0.037518253, 0.108020453, 3.836278711, 1.597614001),
+    vec4(0.268201840, 0.228253893, 4.868062939, 1.118329800),
+    vec4(-0.140092353, 0.075603460, 3.512236750, 1.597614001),
+    vec4(0.047164285, 0.378214546, 6.051985451, 1.118329800),
+    vec4(0.112551172, 0.028350035, 6.204123735, 1.597614001),
+    vec4(-0.237473379, 0.334355136, 3.968651603, 1.118329800),
+    vec4(0.088505661, 0.134379560, 5.628754361, 1.597614001),
+    vec4(-0.226554714, 0.048667393, 4.901246702, 1.118329800),
+    vec4(-0.018673716, 0.116293281, 1.786128627, 1.597614001),
+    vec4(0.224917001, 0.131791737, 2.566585442, 1.118329800),
+    vec4(-0.127472638, 0.100980707, 0.959431841, 1.597614001),
+    vec4(0.085357757, 0.276784291, 3.247853130, 1.118329800),
+    vec4(0.119192402, 0.008558102, 3.148664002, 1.597614001),
+    vec4(-0.136426316, 0.287923126, 0.661864457, 1.118329800),
+    vec4(0.112917677, 0.119403202, 2.070639803, 1.597614001),
+    vec4(-0.321909562, 0.131072807, 1.091804732, 1.118329800),
+    vec4(0.001922367, 0.121200250, 4.008544552, 1.597614001),
+    vec4(0.353061154, 0.130863496, 4.537673955, 1.118329800),
+    vec4(-0.110213195, 0.124207965, 2.679192941, 1.597614001),
+    vec4(0.185164460, 0.360750254, 4.716286817, 1.118329800)
+);
+float rms48Sinc(float x) { return abs(x) < 0.0001 ? 1.0 : sin(x) / x; }
+// Analytic integral of each plane wave over the *output pixel* in film µm.
+float rms48Field(vec2 center, vec2 footprint) {
+    float sum = 0.0;
+    for (int i = 0; i < 32; ++i) {
+        vec4 w = rms48Wave[i];
+        vec2 halfWidth = 0.5 * w.xy * footprint;
+        sum += w.w * sin(dot(w.xy, center) + w.z) * rms48Sinc(halfWidth.x) * rms48Sinc(halfWidth.y);
+    }
+    return sum;
+}
+float rms48Residual(float normD, float reference, float amplitude, vec2 center, vec2 footprint) {
+    float d = clamp(normD, 0.0, 1.0);
+    // The datasheet constrains one density only. The bounded envelope is modeled.
+    float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
+    return amplitude * envelope * rms48Field(center, footprint);
+}
+// END GENERATED RMS48
+
 // grid.xy is the crop origin and grid.zw the pixel footprint in film cells.
 // model = amplitude, clumping, Dmin, density span (positive only for measured HP5).
 vec3 grainDelta(vec3 normD, vec2 pixel, vec4 grid, vec4 model, int rays, bool mono) {
     vec2 center = grid.xy + pixel * grid.zw;
     // Negative fourth component selects a scanner spectrum. The green layer
     // controls the density envelope. The scan does not identify chroma NPS.
+    if (model.w == -3.0) {
+        return vec3(rms48Residual(normD.g, model.y, model.x, center, grid.zw));
+    }
     if (model.w < 0.0) {
         float d = clamp(normD.g,0.0,1.0);
         return vec3(model.x * sqrt(d*(1.0-d)) * scanField(center,grid.zw,int(-model.w)-1));

@@ -9,7 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 enum class GrainMode(val label: String) {
     PHYSICAL("PHYSICAL"),
     TABLE("TABLE"),
-    SCAN_16("SCAN 16")
+    SCAN_16("SCAN 16"),
+    RMS_48("RMS 48 µm")
 }
 
 /**

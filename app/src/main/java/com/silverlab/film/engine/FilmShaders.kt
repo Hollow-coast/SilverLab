@@ -435,6 +435,9 @@ void main() {
      *  - Film-balance gains from the RAW scene illuminant vs the stock's datasheet balance CCT are
      *    applied before the spectral matrix and H&D curve, attenuated by scanner auto-white-balance.
      */
+    private val OPTICS_GLSL = checkNotNull(FilmShaders::class.java.getResourceAsStream("/silverlab/optics.glsl"))
+        .bufferedReader().use { it.readText() }
+
     private val GRAIN_GLSL = checkNotNull(FilmShaders::class.java.getResourceAsStream("/silverlab/grain.glsl"))
         .bufferedReader().use { it.readText() }
 
@@ -460,6 +463,7 @@ uniform float uChemicalPush;
 uniform float uGrainScale;
 uniform float uFormatScale;      // gate short side / 24 mm; larger gates show finer grain
 uniform float uHalationScale;
+uniform int uConservativeOptics;
 uniform float uPrintContrast;
 uniform mat3 uScanNetD;
 uniform int uInspectD65;
@@ -525,6 +529,7 @@ uniform vec4 uGrainGrid;
 uniform vec4 uGrainModel;
 uniform int uDensityOnly;
 $GRAIN_GLSL
+$OPTICS_GLSL
 
 /**
  * Anchored Hurter-Driffield (H&D) normalized density curve [0..1] (H = 0 strictly -> 0.0).
@@ -731,6 +736,11 @@ void main() {
     vec2 filmTexel = 1.0 / max(uFullFilmSize, vec2(1.0));
     vec4 turbidCenter = sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel, mtfScale);
     vec3 linScattered = turbidCenter.rgb * expMult;
+    if (uConservativeOptics == 1) {
+        vec2 uvPerUm = filmTexel * (shortSide / (24000.0 * formatScale));
+        linScattered = slOpticalTransfer(uTurbidTex,filmUvBase,uvPerUm,uHalationTint,
+            uHalationStrength*uHalationScale)*expMult;
+    }
 
     // v3.7: Optional Vintage 35mm Lens Simulation (cos^4 vignetting + corner softness + lateral CA)
     if (uVintageLens == 1) {
@@ -773,9 +783,11 @@ void main() {
     vec3 lin = max(linScattered * eberhardGain, vec3(0.0));
 
     // Add anti-halation base reflection (warms surrounding emulsion without tinting the lamp core)
+    if (uConservativeOptics == 0) {
     vec3 halationGlow = texture(uHalationTex, filmUvBase).rgb * uHalationTint * uHalationStrength * uHalationScale * 0.90;
     vec3 coreWarmth = halationGlow.rrr * vec3(0.0, 0.22, 0.08) * smoothstep(0.9, 2.5, centerLuma);
     lin += halationGlow + coreWarmth;
+    }
 
     // Film balance: a tungsten stock shot in daylight keeps its blue sensitivity, a daylight stock
     // shot under tungsten keeps its warm cast, attenuated by the lab scanner's auto-white-balance.

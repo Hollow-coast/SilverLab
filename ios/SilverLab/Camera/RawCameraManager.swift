@@ -20,6 +20,9 @@ final class RawCameraManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") { return }
+        #endif
         checkPermissionAndConfigure()
     }
 

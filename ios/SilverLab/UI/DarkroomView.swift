@@ -10,9 +10,13 @@ struct DarkroomView: View {
     @State private var linearTex: MTLTexture?
     @State private var developedImage: UIImage?
     @State private var isDeveloping = false
+    @State private var previewError=false
     @State private var activeTab = 0
     @State private var grainZoom = 1
+    @State private var renderGeneration = 0
+    private static let renderer = DispatchQueue(label: "org.silverlab.darkroom.render", qos: .userInitiated)
     @State private var saveBanner: String?
+    @State private var isExporting=false
 
     private let amber = Color(red: 0.91, green: 0.55, blue: 0.31)
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
@@ -30,14 +34,15 @@ struct DarkroomView: View {
                     Text("\(settings.stock.name) → \(settings.scanner.name)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(amber).lineLimit(1)
-                    Text(capture.label)
+                    Text(capture.label + strings.tr(" · Export ≤4096 px / 12 MP", " · Экспорт ≤4096 px / 12 Мп"))
                         .font(.system(size: 9, design: .monospaced)).foregroundColor(.gray)
                 }
                 Spacer()
                 Button { exportCurrent() } label: {
                     Image(systemName: "square.and.arrow.down").foregroundColor(amber).font(.title3)
                 }
-                .disabled(developedImage == nil)
+                .disabled(isExporting || linearTex == nil)
+                .accessibilityLabel(strings.tr("Save full frame, up to 4096 px and 12 MP","Сохранить полный кадр, до 4096 пикселей и 12 Мп"))
             }
             .padding(.horizontal, 12)
 
@@ -49,6 +54,10 @@ struct DarkroomView: View {
                         .resizable()
                         .scaledToFit()
                         .cornerRadius(12)
+                } else if previewError {
+                    Text(strings.tr("Preview unavailable. This device needs a supported image decoder and Metal GPU.",
+                                    "Предпросмотр недоступен. Нужны поддерживаемый декодер и Metal GPU."))
+                        .font(.caption).foregroundColor(.white).padding()
                 } else {
                     ProgressView().tint(amber)
                 }
@@ -109,6 +118,14 @@ struct DarkroomView: View {
                         }
                     }
                 } else if activeTab == 1 {
+                    if let meta=ReferenceCatalog.shared.entry(settings.stock.profileId), let label=meta.mtfSummary {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(strings.tr("Film reference · ", "Паспорт плёнки · ") + label)
+                            if let range=meta.mtfRange {
+                                Text(strings.tr("— = no crossing within "+range+" cy/mm","— = нет пересечения в диапазоне "+range+" цикл/мм"))
+                            }
+                        }.font(.system(size: 10, design: .monospaced)).foregroundColor(cyan)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(FilmStock.all) { st in
@@ -157,7 +174,20 @@ struct DarkroomView: View {
                         VStack(spacing: 6) {
                             sliderRow(strings.tr("EXPOSURE EV", "ЭКСПОЗИЦИЯ"), value: $settings.exposureEv, range: -2.5...2.5)
                             sliderRow(strings.tr("TANK PUSH / PULL", "ПУШ / ПУЛЛ В БАЧКЕ"), value: $settings.chemicalPushStops, range: -1.5...3.0)
-                            sliderRow(strings.tr("GRAIN SCALE", "РАЗМЕР ЗЕРНА"), value: $settings.grainScale, range: 0...2.0)
+                            if ReferenceCatalog.shared.entry(settings.stock.profileId)?.rms48 != nil && settings.chemicalPushStops == 0 {
+                                Toggle(strings.tr("48 µm reference grain", "Зерно по паспорту 48 мкм"), isOn: Binding(
+                                    get: { settings.grainMode == .rms48 },
+                                    set: { settings.grainMode = $0 ? .rms48 : .physical }
+                                )).font(.system(size: 11, design: .monospaced)).tint(amber)
+                            }
+                            if settings.grainMode == .rms48 && settings.chemicalPushStops == 0 && ReferenceCatalog.shared.entry(settings.stock.profileId)?.rms48 != nil {
+                                Text(strings.tr("48 µm aperture RMS at one density. Texture and exposure response are modeled.",
+                                       "Паспортная RMS на апертуре 48 мкм в одной точке. Рисунок и отклик по плотности моделируются."))
+                                    .font(.caption2).foregroundColor(.secondary)
+                            }
+                            sliderRow(strings.tr("GRAIN STRENGTH", "ИНТЕНСИВНОСТЬ ЗЕРНА"), value: $settings.grainScale, range: 0...2.0)
+                            Toggle(strings.tr("Conserve optical energy (beta)", "Сохранение энергии света (β)"), isOn:$settings.conservativeOptics)
+                                .font(.system(size: 11, design: .monospaced)).tint(amber)
                             sliderRow(strings.tr("HALATION", "ГАЛЯЦИЯ"), value: $settings.halationScale, range: 0...2.0)
                             sliderRow(strings.tr("CONTRAST", "КОНТРАСТ"), value: $settings.printContrast, range: 0.65...1.45)
                             Toggle(strings.tr("VINTAGE 35MM LENS (COS⁴ + CA)", "ВИНТАЖНЫЙ 35ММ ОБЪЕКТИВ"), isOn: $settings.vintageLensEnabled)
@@ -184,6 +214,7 @@ struct DarkroomView: View {
             let tex = MetalFilmEngine.shared.decodeLinearTexture(from: capture, maxDim: 1600)
             DispatchQueue.main.async {
                 self.linearTex = tex
+                self.previewError = tex == nil
                 self.renderCurrent()
             }
         }
@@ -195,21 +226,36 @@ struct DarkroomView: View {
         let z = Float(grainZoom)
         let span = 1.0 / z
         let crop = SIMD4<Float>((1.0 - span) * 0.5, (1.0 - span) * 0.5, span, span)
-        DispatchQueue.global(qos: .userInitiated).async {
+        renderGeneration += 1
+        let generation = renderGeneration
+        Self.renderer.async {
+            guard DispatchQueue.main.sync(execute: { generation == self.renderGeneration }) else { return }
             let img = MetalFilmEngine.shared.develop(linearTex: tex, settings: curSettings, cropRect: crop, mcSamples: z > 1 ? 8 : 3)
-            DispatchQueue.main.async { self.developedImage = img }
+            DispatchQueue.main.async { if generation == self.renderGeneration { self.developedImage = img;self.previewError = img == nil } }
         }
     }
 
     private func exportCurrent() {
-        guard let img = developedImage else { return }
-        MetalFilmEngine.shared.exportToPhotos(image: img) { res in
-            switch res {
-            case .success(let msg):
-                saveBanner = msg
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { saveBanner = nil }
-            case .failure(let err):
-                saveBanner = "Error: \(err.localizedDescription)"
+        guard !isExporting else { return }
+        let snapshot=settings, input=capture
+        isExporting=true
+        saveBanner=strings.tr("Rendering full frame…","Проявка полного кадра…")
+        Self.renderer.async {
+            guard let img=MetalFilmEngine.shared.renderExport(capture:input,settings:snapshot), let cg=img.cgImage else {
+                DispatchQueue.main.async {
+                    isExporting=false
+                    saveBanner=strings.tr("Export failed. Original unchanged.","Не удалось выполнить экспорт. Оригинал не изменён.")
+                }
+                return
+            }
+            MetalFilmEngine.shared.exportToPhotos(image:img) { res in
+                isExporting=false
+                switch res {
+                case .success:
+                    saveBanner=strings.tr("Saved to Photos","Сохранено в Фото")+" · "+String(cg.width)+"×"+String(cg.height)
+                case .failure(let err):
+                    saveBanner=strings.tr("Could not save: ","Не удалось сохранить: ")+err.localizedDescription
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ enum FilmFormat: String, CaseIterable, Identifiable {
 enum GrainMode: String, CaseIterable, Identifiable {
     case physical = "PHYSICAL"
     case table = "TABLE"
+    case rms48 = "RMS 48 µm"
     var id: String { rawValue }
 }
 
@@ -149,10 +150,37 @@ struct FilmStock: Identifiable, Equatable {
         halationStrength: 0.12, halationThreshold: 0.88, halationTint: SIMD3(1.0, 1.0, 1.0), dyeSaturation: 0.0
     )
 
+    static let kodakEktar100 = FilmStock(
+        id: "kodak_ektar_100", profileId: "ektar100", name: "Kodak Ektar 100", process: "C-41",
+        isoRating: 100, isMonochrome: false, isReversal: false, balanceCct: 5500,
+        gamma: SIMD3(0.70, 0.73, 0.76), dMin: SIMD3(0.23, 0.57, 0.85), dMax: SIMD3(2.80, 3.00, 3.20),
+        toeSoftness: 0.22, shoulderSoftness: 0.34, dirCouplerStrength: 0.38,
+        rmsGranularity: 8, crystalRadius: 0.78, grainStrength: 0.065023, crystalClumping: 0.30,
+        halationStrength: 0.16, halationThreshold: 0.88, halationTint: SIMD3(1.00, 0.36, 0.10), dyeSaturation: 1.22
+    )
+
+    static let fujiVelvia50 = FilmStock(
+        id: "fuji_velvia_50", profileId: "velvia50", name: "Fujifilm Velvia 50", process: "E-6 Slide",
+        isoRating: 50, isMonochrome: false, isReversal: true, balanceCct: 5500,
+        gamma: SIMD3(0.93, 0.95, 0.98), dMin: SIMD3(0.10, 0.11, 0.12), dMax: SIMD3(3.35, 3.45, 3.55),
+        toeSoftness: 0.16, shoulderSoftness: 0.22, dirCouplerStrength: 0.42,
+        rmsGranularity: 9, crystalRadius: 0.68, grainStrength: 0.060653, crystalClumping: 0.26,
+        halationStrength: 0.10, halationThreshold: 0.90, halationTint: SIMD3(1.00, 0.38, 0.14), dyeSaturation: 1.28
+    )
+
+    static let kodakTmax100 = FilmStock(
+        id: "kodak_tmax_100", profileId: "tmax100", name: "Kodak T-Max 100", process: "B&W D-76",
+        isoRating: 100, isMonochrome: true, isReversal: false, balanceCct: 5500,
+        gamma: SIMD3(0.66, 0.66, 0.66), dMin: SIMD3(0.12, 0.12, 0.12), dMax: SIMD3(2.35, 2.35, 2.35),
+        toeSoftness: 0.28, shoulderSoftness: 0.38, dirCouplerStrength: 0.18,
+        rmsGranularity: 8, crystalRadius: 0.86, grainStrength: 0.044199, crystalClumping: 0.36,
+        halationStrength: 0.18, halationThreshold: 0.88, halationTint: SIMD3(0.92, 0.92, 0.92), dyeSaturation: 0.00
+    )
+
     static let all: [FilmStock] = [
-        kodakPortra400, kodakPortra160, kodakGold200, cinestill800T,
-        kodakVision3_500T, kodakEktachromeE100, fujiSuperia400,
-        kodakTriX400, ilfordHP5, fujiAcros100
+        kodakPortra400, kodakEktar100, kodakVision3_500T, fujiVelvia50, ilfordHP5, kodakTmax100,
+        kodakPortra160, kodakGold200, cinestill800T, kodakEktachromeE100, fujiSuperia400,
+        kodakTriX400, fujiAcros100
     ]
 }
 
@@ -216,6 +244,7 @@ struct DevelopmentSettings: Equatable {
     var chemicalPushStops: Float = 0.0
     var grainScale: Float = 0.85
     var halationScale: Float = 0.80
+    var conservativeOptics=false
     var printContrast: Float = 1.05
     var viewAsNegative: Bool = false
     var scannerWb: Float = 0.38

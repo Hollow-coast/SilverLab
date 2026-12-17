@@ -44,6 +44,18 @@ class CustomRecipesTest {
             assertEquals(r, codec.decode(codec.encode(r)))
         }
     }
+    @Test fun measuredModeAndConservativeOpticsRoundTripWithoutMigratingOldRecipes() {
+        for ((mode,optics) in listOf(GrainMode.RMS_48 to false,GrainMode.RMS_48 to true,GrainMode.SCAN_16 to true)) {
+            val r=data.copy(settings=settings.copy(stock=FilmStocks.KODAK_TMAX_100,grainMode=mode,conservativeOptics=optics))
+            val encoded=codec.encode(r)
+            assertEquals(2,(MiniJson.parse(encoded) as Map<*,*>)["version"].let { (it as Number).toInt() })
+            assertEquals(r,codec.decode(encoded))
+        }
+        refused { codec.decode(modified { _, s -> s["grainMode"]=GrainMode.RMS_48.name }) }
+        val old=codec.encode(data)
+        assertFalse(old.contains("conservativeOptics"))
+        assertFalse(codec.decode(old).settings.conservativeOptics)
+    }
     @Test fun fileRoundTripSurvivesRestartEditAndRemoval() {
         val created = store().create("  Night Film  ", "#aabbcc", settings)
         val reopened = store().inventory().recipes.single()

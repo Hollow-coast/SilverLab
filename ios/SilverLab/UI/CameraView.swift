@@ -1,5 +1,6 @@
 import AVFoundation
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct CameraPreviewRepresentable: UIViewRepresentable {
@@ -29,6 +30,8 @@ struct CameraView: View {
     @State private var selectedTab = 0
     @State private var showDiagnostics = false
     @State private var pickedPhoto: PhotosPickerItem?
+    @State private var pickFile=false
+    @State private var importFailed=false
 
     private let amber = Color(red: 0.91, green: 0.55, blue: 0.31)
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
@@ -162,7 +165,7 @@ struct CameraView: View {
 
             // Bottom Shutter Bar
             HStack {
-                PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                PhotosPicker(selection: $pickedPhoto, matching: .images, preferredItemEncoding: .current) {
                     VStack(spacing: 3) {
                         Image(systemName: "photo.on.rectangle")
                             .font(.system(size: 20))
@@ -175,12 +178,11 @@ struct CameraView: View {
                 .onChange(of: pickedPhoto) { _, item in
                     guard let item = item else { return }
                     Task {
-                        if let data = try? await item.loadTransferable(type: Data.self),
-                           let img = UIImage(data: data) {
-                            await MainActor.run {
-                                onCaptured(RawCaptureData(dngData: nil, fallbackImage: img, label: "Imported Photo"))
-                            }
-                        }
+                        do {
+                            guard let data=try await item.loadTransferable(type:Data.self) else { throw RawCaptureData.ImportError.unsupported }
+                            let capture=try await Task.detached { try RawCaptureData.imported(data) }.value
+                            await MainActor.run { onCaptured(capture) }
+                        } catch { await MainActor.run { importFailed=true } }
                     }
                 }
 
@@ -199,12 +201,29 @@ struct CameraView: View {
                 .disabled(camera.isCapturing)
 
                 Spacer()
-                Color.clear.frame(width: 48, height: 48)
+                Button { pickFile=true } label: {
+                    VStack(spacing:3) {
+                        Image(systemName:"folder").font(.system(size:20))
+                        Text(strings.tr("FILES","ФАЙЛЫ")).font(.system(size:9,design:.monospaced))
+                    }.foregroundColor(.gray)
+                }
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 8)
         }
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
+        .fileImporter(isPresented:$pickFile,allowedContentTypes:[.image,.rawImage]) { result in
+            guard case .success(let url)=result else { return }
+            Task {
+                do {
+                    let capture=try await Task.detached { try RawCaptureData.importedFile(url) }.value
+                    await MainActor.run { onCaptured(capture) }
+                } catch { await MainActor.run { importFailed=true } }
+            }
+        }
+        .alert(strings.tr("Cannot open this image","Не удалось открыть изображение"),isPresented:$importFailed) {
+            Button("OK",role:.cancel){}
+        } message: { Text(strings.tr("Choose a supported image under 160 MiB (RAW: up to 60 MP).","Выберите изображение до 160 МиБ (RAW: до 60 Мп).")) }
         .alert("SilverLab 0.40.1 — iOS Metal Diagnostics", isPresented: $showDiagnostics) {
             Button("OK", role: .cancel) {}
         } message: {

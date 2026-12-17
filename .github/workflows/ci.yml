@@ -138,3 +138,31 @@ jobs:
           path: app/build/outputs/apk/release/*unsigned*.apk
           retention-days: 7
           if-no-files-found: error
+
+  ios-smoke:
+    name: iOS Simulator • import and Darkroom
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify generated shared shader sources
+        run: |
+          python3 tools/strategy/grain48.py --check
+          python3 tools/strategy/optics.py --check
+      - name: Select available Xcode and exercise a disposable iPhone
+        shell: bash
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes
+          bash tools/strategy/simulator_smoke.sh "$RUNNER_TEMP/silverlab-ios-smoke"
+      - name: Keep synthetic evidence, never personal photos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilverLab-ios-simulator-${{ github.sha }}
+          path: ${{ runner.temp }}/silverlab-ios-smoke/
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,0 +1,49 @@
+#!/bin/bash
+# Uses an installed iOS runtime, creates/deletes only its own disposable simulator.
+# Output directory must be new or empty. No user photos, accounts, signing or uploads.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+out="${1:?pass an empty output directory}"
+mkdir -p "$out"; out="$(cd "$out" && pwd)"
+test -z "$(ls -A "$out")" || { echo "Output directory is not empty" >&2; exit 1; }
+d="$(mktemp -d)"; udid=""
+cleanup(){ if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" >/dev/null || true; fi; rm -rf "$d"; }
+trap cleanup EXIT
+xcrun simctl list devices available -j >"$d/devices.json"
+read -r runtime devtype < <(python3 - "$d/devices.json" <<'PY'
+import json,re,sys
+all=json.load(open(sys.argv[1]))['devices']
+for key in sorted((k for k in all if 'SimRuntime.iOS-' in k),key=lambda k:tuple(map(int,re.findall(r'\d+',k))),reverse=True):
+    for dev in all[key]:
+        if dev.get("isAvailable") and dev.get("name","").startswith("iPhone") and dev.get("deviceTypeIdentifier"):
+            print(key,dev["deviceTypeIdentifier"]); sys.exit(0)
+sys.exit("No supported iPhone simulator/runtime installed")
+PY
+)
+udid="$(xcrun simctl create "SilverLab-Scientific-Smoke-$$" "$devtype" "$runtime")"
+xcrun simctl boot "$udid"
+xcodebuild -project ios/SilverLab.xcodeproj -scheme SilverLab -configuration Debug -destination "id=$udid" -derivedDataPath "$d/build" CODE_SIGNING_ALLOWED=NO build
+xcrun simctl bootstatus "$udid" -b
+bid=com.silverlab.film.ios
+xcrun simctl install "$udid" "$d/build/Build/Products/Debug-iphonesimulator/SilverLab.app"
+docs="$(xcrun simctl get_app_container "$udid" "$bid" data)/Documents"
+mkdir -p "$docs"
+python3 - "$docs/sl-fixture.png" <<'PY'
+import sys,zlib,struct
+def chunk(name,data): return struct.pack('>I',len(data))+name+data+struct.pack('>I',zlib.crc32(name+data))
+w,h=1728,256
+data=b''.join(b'\0'+bytes(min(230,28+118*x//w+64*((x//40+y//40)%2)+18*c) for x in range(w) for c in range(3)) for y in range(h))
+open(sys.argv[1],'wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
+PY
+xcrun simctl launch "$udid" "$bid" --silverlab-smoke
+for ((i=0;i<100;i++)); do test -s "$docs/sl-result.txt" && break; sleep 1; done
+xcrun simctl io "$udid" screenshot "$out/darkroom.png"
+cp "$docs/sl-result.txt" "$out/status.txt"
+status="$(cat "$out/status.txt")"
+case "$status" in
+  IMPORTED_RENDERED) cp "$docs/sl-result.png" "$docs/sl-control.png" "$out"; swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt";;
+  IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
+  *) echo "iOS import/render did not pass: $status" >&2; exit 1;;
+esac
+printf '%s\n%s\n%s\n' "$runtime" "$devtype" "$status" | tee "$out/runtime.txt"
+

@@ -9,8 +9,9 @@ var src = try String(contentsOfFile:"app/src/main/resources/silverlab/grain.glsl
 src=src.replacingOccurrences(of:" = float[22](",with:" = {")
     .replacingOccurrences(of:" = vec4[22](",with:" = {")
     .replacingOccurrences(of:" = vec2[9](",with:" = {")
-for name in ["HP5_SIGMA","HP5_TAPS","SCAN_CDF"] {
-    let start=src.range(of:"const "+(name=="HP5_SIGMA" ? "float" : (name=="HP5_TAPS" ? "vec4" : "vec2"))+" "+name)!.upperBound
+    .replacingOccurrences(of:" = vec4[32](",with:" = {")
+for name in ["HP5_SIGMA","HP5_TAPS","SCAN_CDF","rms48Wave"] {
+    let start=src.range(of:"const "+(name=="HP5_SIGMA" ? "float" : (name=="SCAN_CDF" ? "vec2" : "vec4"))+" "+name)!.upperBound
     let close=src.range(of:");",range:start..<src.endIndex)!
     src.replaceSubrange(close,with:"};")
 }

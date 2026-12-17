@@ -43,6 +43,8 @@ import com.silverlab.film.engine.FilmStocks
 import com.silverlab.film.engine.GrainMode
 import com.silverlab.film.engine.scanSpectrumAvailable
 import com.silverlab.film.engine.effectiveGrainMode
+import com.silverlab.film.engine.rms48Available
+import com.silverlab.film.engine.ReferenceMeasurements
 import com.silverlab.film.engine.ScanCalibration
 import com.silverlab.film.engine.LabRecipe
 import com.silverlab.film.engine.LabRecipes
@@ -806,6 +808,13 @@ fun DarkroomScreen(
                             Spacer(Modifier.height(2.dp))
                             val sampledStatus = FilmProfileRepository.statusLabel(s)
                             val physical = FilmProfileRepository.profileFor(s)?.physical
+                            ReferenceMeasurements.mtfSummary(physical)?.let { summary ->
+                                Text(AppStrings.tr("Film reference · ", "Паспорт плёнки · ") + summary,
+                                    color = MicroscopeCyan, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                val band=ReferenceMeasurements.mtfRange(physical)
+                                Text(AppStrings.tr("— = no crossing within $band cy/mm", "— = нет пересечения в диапазоне $band цикл/мм"),
+                                    color = Color.LightGray, fontSize = 9.sp)
+                            }
                             if (physical?.spectrum != null) {
                                 val it8 = settings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(settings)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1137,7 +1146,7 @@ fun DarkroomScreen(
                         ) {
                             val hasLatentGrain = LatentProfileRepository.profileForStock(settings.stock)?.hasGrainTable == true
                             Text(
-                                text = if (settings.scanSpectrumAvailable) AppStrings.tr("GRAIN", "ЗЕРНО") else AppStrings.slGrainMode(hasLatentGrain),
+                                text = if (settings.scanSpectrumAvailable || settings.rms48Available) AppStrings.tr("GRAIN", "ЗЕРНО") else AppStrings.slGrainMode(hasLatentGrain),
                                 color = Color(0xFF9A9AA6),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp
@@ -1145,6 +1154,7 @@ fun DarkroomScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 GrainMode.entries.forEach { gm ->
                                     if (gm == GrainMode.SCAN_16 && !settings.scanSpectrumAvailable) return@forEach
+                                    if (gm == GrainMode.RMS_48 && !settings.rms48Available) return@forEach
                                     val active = settings.effectiveGrainMode == gm
                                     Box(
                                         modifier = Modifier
@@ -1161,6 +1171,7 @@ fun DarkroomScreen(
                                         Text(
                                             text = when (gm) {
                                                 GrainMode.PHYSICAL -> AppStrings.tr("PHYSICAL", "ФИЗИКА")
+                                                GrainMode.RMS_48 -> "RMS 48 µm"
                                                 GrainMode.SCAN_16 -> AppStrings.tr("SCAN 16", "СКАН 16")
                                                 GrainMode.TABLE -> AppStrings.tr("TABLE", "ТАБЛИЦА")
                                             },
@@ -1172,6 +1183,11 @@ fun DarkroomScreen(
                                     }
                                 }
                             }
+                        }
+                        if(settings.effectiveGrainMode==GrainMode.RMS_48) {
+                            Text(AppStrings.tr("48 µm aperture RMS at one density. Texture and exposure response are modeled.",
+                                "Паспортная RMS на апертуре 48 мкм в одной точке. Рисунок и отклик по плотности моделируются."),
+                                color = Color.LightGray, fontSize = 10.sp)
                         }
                         Row(
                             modifier = Modifier
@@ -1356,6 +1372,12 @@ fun DarkroomScreen(
                                     )
                                 }
                             }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(AppStrings.tr("Conserve optical energy (beta)", "Сохранение энергии света (β)"),
+                                color = MicroscopeCyan, modifier = Modifier.weight(1f), fontSize = 11.sp)
+                            Switch(checked = settings.conservativeOptics,
+                                onCheckedChange = { onSettingsChange(settings.copy(conservativeOptics = it)) })
                         }
                         DarkroomSlider(
                             label = AppStrings.slHalation,

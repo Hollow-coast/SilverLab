@@ -3,11 +3,50 @@ import CoreImage.CIFilterBuiltins
 import Metal
 import Photos
 import UIKit
+import ImageIO
+import UniformTypeIdentifiers
 
 struct RawCaptureData {
     let dngData: Data?
     let fallbackImage: UIImage?
     let label: String
+
+    enum ImportError: Error { case unsupported, tooLarge }
+    static let maxImportBytes = 160 * 1024 * 1024
+
+    /// A Photos original or Files document follows exactly the same route.
+    /// Detect DNG by content, not filename; never silently develop its embedded JPEG.
+    static func imported(_ bytes: Data) throws -> RawCaptureData {
+        guard !bytes.isEmpty, bytes.count <= maxImportBytes else { throw ImportError.tooLarge }
+        guard let source=CGImageSourceCreateWithData(bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              let type=CGImageSourceGetType(source),
+              let info=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let w=(info[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h=(info[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              w>0, h>0, w<=32768, h<=32768, Int64(w)*Int64(h)<=200_000_000 else { throw ImportError.unsupported }
+        if info[kCGImagePropertyDNGDictionary] != nil || UTType(type as String)?.conforms(to:.rawImage)==true {
+            guard Int64(w)*Int64(h)<=60_000_000, CIRAWFilter(imageData:bytes,identifierHint:type as String) != nil else { throw ImportError.unsupported }
+            return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW")
+        }
+        // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
+        let longest=max(w,h)
+        let limit=min(longest,MetalFilmEngine.exportMaxDimension,
+                      Int((Double(longest)*sqrt(Double(MetalFilmEngine.exportMaxPixels)/(Double(w)*Double(h)))).rounded(.down)))
+        let opts:[CFString:Any]=[kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:max(1,limit),
+            kCGImageSourceShouldCacheImmediately:true]
+        guard let cg=CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary) else { throw ImportError.unsupported }
+        return RawCaptureData(dngData:nil,fallbackImage:UIImage(cgImage:cg),label:"Imported Photo")
+    }
+
+    static func importedFile(_ url:URL) throws -> RawCaptureData {
+        let scoped=url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard url.isFileURL,
+              let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size>0, size<=maxImportBytes else { throw ImportError.tooLarge }
+        return try imported(Data(contentsOf:url))
+    }
 }
 
 /// Apple Metal compute engine mirroring Android FilmGpuEngine + Lut3DRenderer (v0.38).
@@ -67,6 +106,8 @@ final class MetalFilmEngine {
         var viewAsNegative: Int32
         var vintageLens: Int32
         var mcSamples: Int32
+        var rms48: Float
+        var conservativeOptics: Int32
         var gamma: SIMD3<Float>
         var dMin: SIMD3<Float>
         var dMax: SIMD3<Float>
@@ -106,12 +147,28 @@ final class MetalFilmEngine {
         }
     }
 
+    // 12 MP bounds the multiple live full-frame textures + readback; not a tiled exporter.
+    static let exportMaxDimension=4096
+    static let exportMaxPixels=12_000_000
+    /// Never saves a preview/loupe or the settings used for an earlier frame.
+    func renderExport(capture:RawCaptureData,settings:DevelopmentSettings) -> UIImage? {
+        autoreleasepool {
+            guard let source=decodeLinearTexture(from:capture,maxDim:Self.exportMaxDimension,maxPixels:Self.exportMaxPixels) else { return nil }
+            return develop(linearTex:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4)
+        }
+    }
+
     /// Decodes a Bayer RAW / ProRAW DNG into a linear RGBA16F Metal texture with ISP smoothing disabled.
-    func decodeLinearTexture(from capture: RawCaptureData, maxDim: Int) -> MTLTexture? {
+    func decodeLinearTexture(from capture: RawCaptureData, maxDim: Int, maxPixels: Int = 12_000_000) -> MTLTexture? {
         guard let dev = device, let ctx = ciContext else { return nil }
         var ciImage: CIImage?
 
         if let dng = capture.dngData, let rawFilter = CIRAWFilter(imageData: dng, identifierHint: nil) {
+            let native=rawFilter.nativeSize
+            guard native.width.isFinite,native.height.isFinite,native.width>0,native.height>0,
+                  native.width*native.height<=60_000_000 else { return nil }
+            rawFilter.scaleFactor=Float(min(1,CGFloat(maxDim)/max(native.width,native.height),
+                                             sqrt(CGFloat(maxPixels)/(native.width*native.height))))
             rawFilter.isDraftModeEnabled = false
             rawFilter.boostAmount = 0.0
             rawFilter.boostShadowAmount = 0.0
@@ -126,12 +183,14 @@ final class MetalFilmEngine {
 
         guard var img = ciImage else { return nil }
         let ext = img.extent
-        let scale = min(1.0, CGFloat(maxDim) / max(ext.width, ext.height))
-        if scale < 0.999 {
+        guard ext.width.isFinite,ext.height.isFinite,ext.width>0,ext.height>0,maxDim>0,maxPixels>0 else {return nil}
+        let scale = min(1.0, CGFloat(maxDim) / max(ext.width, ext.height),
+                        sqrt(CGFloat(maxPixels)/(ext.width*ext.height)))
+        if scale < 1 {
             img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        let w = max(Int(img.extent.width.rounded()), 16)
-        let h = max(Int(img.extent.height.rounded()), 16)
+        let w = max(Int(img.extent.width.rounded(.down)), 1)
+        let h = max(Int(img.extent.height.rounded(.down)), 1)
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite]
@@ -142,6 +201,7 @@ final class MetalFilmEngine {
         ctx.render(img, to: tex, commandBuffer: cmd, bounds: CGRect(x: img.extent.minX, y: img.extent.minY, width: CGFloat(w), height: CGFloat(h)), colorSpace: linCS)
         cmd.commit()
         cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { return nil }
         return tex
     }
 
@@ -195,6 +255,9 @@ final class MetalFilmEngine {
             viewAsNegative: settings.viewAsNegative ? 1 : 0,
             vintageLens: settings.vintageLensEnabled ? 1 : 0,
             mcSamples: Int32(mcSamples),
+            rms48: settings.grainMode == .rms48 && settings.chemicalPushStops == 0 ?
+                (ReferenceCatalog.shared.entry(s.profileId)?.rms48 ?? 0) : 0,
+            conservativeOptics: settings.conservativeOptics ? 1 : 0,
             gamma: s.gamma,
             dMin: s.dMin,
             dMax: s.dMax,
@@ -243,6 +306,7 @@ final class MetalFilmEngine {
 
         cmd.commit()
         cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { return nil }
         return textureToUIImage(finalTex)
     }
 

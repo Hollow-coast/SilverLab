@@ -57,6 +57,11 @@ The experimental model estimates one possible spectrum from RGB. It integrates d
 
 ---
 
+## Source preview: film grain and optics (unreleased)
+
+Android and iOS Darkroom now offer a 48 µm aperture-referenced grain model for zero-push T-Max 100 and Velvia 50, plus an independent energy-conserving optical scattering option. Both are off by default. The film MTF summary only reports crossings inside the manufacturer’s measured band. iOS Files and Photos imports distinguish RAW from raster; export renders the full frame with current settings, not the zoomed preview (up to 4096 px / 12 MP). [Model assumptions, source data and tests](tools/strategy/README.md).
+
+
 ## Screenshots
 
 <div align="center">

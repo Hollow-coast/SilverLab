@@ -57,8 +57,9 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
     private fun unknown(): Nothing = throw RecipeProblem(RecipeProblem.Kind.CATALOGUE)
     fun encode(r: CustomRecipe): String {
         val s = r.settings
+        val v2 = s.conservativeOptics || s.grainMode == GrainMode.RMS_48
         return MiniJson.stringify(linkedMapOf(
-            "type" to "SilverLab.recipe", "version" to 1, "id" to r.id,
+            "type" to "SilverLab.recipe", "version" to (if (v2) 2 else 1), "id" to r.id,
             "name" to name(r.name), "color" to r.color, "settings" to linkedMapOf(
                 "stock" to s.stock.id, "scanner" to s.scanner.id, "exposureEv" to s.exposureEv,
                 "chemicalPushStops" to s.chemicalPushStops, "grainScale" to s.grainScale,
@@ -68,7 +69,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
                 "vintageLensEnabled" to s.vintageLensEnabled, "ultraLabVulkan" to s.ultraLabVulkan,
                 "watermarkEnabled" to s.watermarkEnabled, "inspectD65" to s.inspectD65,
                 "dateStampEnabled" to s.dateStampEnabled, "spectral81" to s.spectral81
-            )
+            ).apply { if (v2) put("conservativeOptics",s.conservativeOptics) }
         )) + "\n"
     }
 
@@ -76,7 +77,8 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         if (text.length > MAX_BYTES || text.toByteArray().size > MAX_BYTES) throw RecipeProblem(RecipeProblem.Kind.TOO_LARGE)
         val root = MiniJson.parse(text, maxDepth = 3) as? Map<*, *> ?: invalid()
         if (root["type"] != "SilverLab.recipe") invalid()
-        if (root["version"] != 1.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
+        val version = root["version"]
+        if (version != 1.0 && version != 2.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
         val id = (root["id"] as? String)?.takeIf(::validId) ?: invalid()
         val name = name(root["name"] as? String ?: invalid())
         val color = (root["color"] as? String)?.takeIf(rgb::matches)?.uppercase(java.util.Locale.ROOT) ?: invalid()
@@ -88,6 +90,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
             if (!value.isFinite() || value.toFloat() !in min.toFloat()..max.toFloat()) invalid()
             return value.toFloat()
         }
+        if (version == 1.0 && ("conservativeOptics" in s || string("grainMode") == GrainMode.RMS_48.name)) invalid()
         if ("outputLutId" !in s) invalid()
         val lut = s["outputLutId"]?.let { it as? String ?: invalid() }
         if (lut != null && lut !in knownOutputLuts) unknown()
@@ -102,7 +105,8 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
             grainMode = GrainMode.entries.find { it.name == string("grainMode") } ?: unknown(), ultraHdrEnabled = flag("ultraHdrEnabled"),
             vintageLensEnabled = flag("vintageLensEnabled"), ultraLabVulkan = flag("ultraLabVulkan"),
             watermarkEnabled = flag("watermarkEnabled"), inspectD65 = flag("inspectD65"),
-            dateStampEnabled = flag("dateStampEnabled"), spectral81 = flag("spectral81")
+            dateStampEnabled = flag("dateStampEnabled"), spectral81 = flag("spectral81"),
+            conservativeOptics = if (version == 2.0) flag("conservativeOptics") else false
         ))
     }
 }

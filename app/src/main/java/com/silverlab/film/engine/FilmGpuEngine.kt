@@ -211,7 +211,7 @@ class FilmGpuEngine {
 
         val useVkUltra = useVulkanUltraLab && VulkanComputeBridge.probe()
         // Backend choice must not change the optical transfer function.
-        renderHalation(effSettings)
+        if (!effSettings.conservativeOptics) renderHalation(effSettings)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
@@ -1391,6 +1391,7 @@ class FilmGpuEngine {
         GLES30.glUniform1f(loc(p, "uChemicalPush"), settings.chemicalPushStops)
         GLES30.glUniform1f(loc(p, "uGrainScale"), settings.grainScale)
         GLES30.glUniform1f(loc(p, "uFormatScale"), settings.filmFormat.grainCellsScale)
+        GLES30.glUniform1i(loc(p, "uConservativeOptics"), if (settings.conservativeOptics) 1 else 0)
         GLES30.glUniform1f(loc(p, "uHalationScale"), settings.halationScale)
         GLES30.glUniform1f(loc(p, "uPrintContrast"), settings.printContrast)
         GLES30.glUniform1i(loc(p, "uViewAsNegative"), if (settings.viewAsNegative) 1 else 0)

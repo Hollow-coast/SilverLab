@@ -92,7 +92,8 @@ data class DevelopmentSettings(
     // v0.40.0: optional 1990s 35mm glowing orange quartz date stamp ('26 12 16)
     val inspectD65: Boolean = false, // optional base-relative IT8 negative inspection
     val dateStampEnabled: Boolean = false,
-    val spectral81: Boolean = false
+    val spectral81: Boolean = false,
+    val conservativeOptics: Boolean = false
 )
 
 object FilmStocks {

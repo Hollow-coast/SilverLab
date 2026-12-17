@@ -27,6 +27,8 @@ struct EmulsionParams {
     int viewAsNegative;
     int vintageLens;
     int mcSamples;
+    float rms48; // manufacturer SD in optical density; zero selects the legacy field
+    int conservativeOptics;
     float3 gamma;
     float3 dMin;
     float3 dMax;
@@ -180,6 +182,100 @@ static inline float sampleGrainCount(float2 pos, float normD, float sigmaR, uint
     return hit;
 }
 
+// BEGIN GENERATED OPTICS — tools/strategy/optics.py
+float2 slMirror(float2 p) { return 1.0 - abs(fract(0.5*p)*2.0-1.0); }
+float3 slOptRead(texture2d<float, access::sample> t, float2 at) {
+    constexpr sampler slLinear(coord::normalized, filter::linear, address::clamp_to_edge);
+    return t.sample(slLinear,slMirror(at)).rgb;
+}
+// Film-plane radii in µm and weights are MODEL parameters, not measured PSFs.
+float3 slOpticalTransfer(texture2d<float, access::sample> t, float2 uv, float2 uvPerUm, float3 tint, float strength) {
+    float3 center=slOptRead(t,uv);
+    float3 fraction=clamp(0.65*strength*tint,float3(0.0),float3(0.55));
+    if (max(fraction.r,max(fraction.g,fraction.b))<=0.0) return center;
+    float3 diffuse=float3(0.0);
+    {
+        float3 ring=float3(0.0);
+        float2 o0=uvPerUm*float2(12.0000000,0.0000000); ring+=slOptRead(t,uv+o0)+slOptRead(t,uv-o0);
+        float2 o1=uvPerUm*float2(8.4852814,8.4852814); ring+=slOptRead(t,uv+o1)+slOptRead(t,uv-o1);
+        float2 o2=uvPerUm*float2(0.0000000,12.0000000); ring+=slOptRead(t,uv+o2)+slOptRead(t,uv-o2);
+        float2 o3=uvPerUm*float2(-8.4852814,8.4852814); ring+=slOptRead(t,uv+o3)+slOptRead(t,uv-o3);
+        diffuse+=ring*(1.0/8.0)*float3(0.44,0.54,0.69);
+    }
+    {
+        float3 ring=float3(0.0);
+        float2 o0=uvPerUm*float2(43.4666622,11.6468570); ring+=slOptRead(t,uv+o0)+slOptRead(t,uv-o0);
+        float2 o1=uvPerUm*float2(22.5000000,38.9711432); ring+=slOptRead(t,uv+o1)+slOptRead(t,uv-o1);
+        float2 o2=uvPerUm*float2(-11.6468570,43.4666622); ring+=slOptRead(t,uv+o2)+slOptRead(t,uv-o2);
+        float2 o3=uvPerUm*float2(-38.9711432,22.5000000); ring+=slOptRead(t,uv+o3)+slOptRead(t,uv-o3);
+        diffuse+=ring*(1.0/8.0)*float3(0.34,0.33,0.23);
+    }
+    {
+        float3 ring=float3(0.0);
+        float2 o0=uvPerUm*float2(112.5833025,65.0000000); ring+=slOptRead(t,uv+o0)+slOptRead(t,uv-o0);
+        float2 o1=uvPerUm*float2(33.6464759,125.5703574); ring+=slOptRead(t,uv+o1)+slOptRead(t,uv-o1);
+        float2 o2=uvPerUm*float2(-65.0000000,112.5833025); ring+=slOptRead(t,uv+o2)+slOptRead(t,uv-o2);
+        float2 o3=uvPerUm*float2(-125.5703574,33.6464759); ring+=slOptRead(t,uv+o3)+slOptRead(t,uv-o3);
+        diffuse+=ring*(1.0/8.0)*float3(0.22,0.13,0.08);
+    }
+    return mix(center,diffuse,fraction);
+}
+// END GENERATED OPTICS
+
+// BEGIN GENERATED RMS48 — regenerate with tools/strategy/grain48.py
+constant float4 rms48Wave[32] = {
+    float4(0.090318655, 0.061380494, 0.000000000, 1.597614001),
+    float4(-0.317704739, 0.218792606, 4.550367999, 1.118329800),
+    float4(0.035457677, 0.149905793, 0.429940275, 1.597614001),
+    float4(0.410742418, 0.057275493, 0.205087441, 1.118329800),
+    float4(-0.054086179, 0.096837440, 3.875809497, 1.597614001),
+    float4(0.150547413, 0.182178510, 5.158921137, 1.118329800),
+    float4(-0.147861127, 0.048967085, 4.054422360, 1.597614001),
+    float4(-0.013527638, 0.264950490, 0.562313166, 1.118329800),
+    float4(0.102760982, 0.046115683, 0.965778863, 1.597614001),
+    float4(-0.209573449, 0.206558853, 5.264819450, 1.118329800),
+    float4(0.062386380, 0.144589811, 0.893064314, 1.597614001),
+    float4(-0.323004209, 0.011802831, 0.416884067, 1.118329800),
+    float4(-0.037518253, 0.108020453, 3.836278711, 1.597614001),
+    float4(0.268201840, 0.228253893, 4.868062939, 1.118329800),
+    float4(-0.140092353, 0.075603460, 3.512236750, 1.597614001),
+    float4(0.047164285, 0.378214546, 6.051985451, 1.118329800),
+    float4(0.112551172, 0.028350035, 6.204123735, 1.597614001),
+    float4(-0.237473379, 0.334355136, 3.968651603, 1.118329800),
+    float4(0.088505661, 0.134379560, 5.628754361, 1.597614001),
+    float4(-0.226554714, 0.048667393, 4.901246702, 1.118329800),
+    float4(-0.018673716, 0.116293281, 1.786128627, 1.597614001),
+    float4(0.224917001, 0.131791737, 2.566585442, 1.118329800),
+    float4(-0.127472638, 0.100980707, 0.959431841, 1.597614001),
+    float4(0.085357757, 0.276784291, 3.247853130, 1.118329800),
+    float4(0.119192402, 0.008558102, 3.148664002, 1.597614001),
+    float4(-0.136426316, 0.287923126, 0.661864457, 1.118329800),
+    float4(0.112917677, 0.119403202, 2.070639803, 1.597614001),
+    float4(-0.321909562, 0.131072807, 1.091804732, 1.118329800),
+    float4(0.001922367, 0.121200250, 4.008544552, 1.597614001),
+    float4(0.353061154, 0.130863496, 4.537673955, 1.118329800),
+    float4(-0.110213195, 0.124207965, 2.679192941, 1.597614001),
+    float4(0.185164460, 0.360750254, 4.716286817, 1.118329800)
+};
+float rms48Sinc(float x) { return abs(x) < 0.0001 ? 1.0 : sin(x) / x; }
+// Analytic integral of each plane wave over the *output pixel* in film µm.
+float rms48Field(float2 center, float2 footprint) {
+    float sum = 0.0;
+    for (int i = 0; i < 32; ++i) {
+        float4 w = rms48Wave[i];
+        float2 halfWidth = 0.5 * w.xy * footprint;
+        sum += w.w * sin(dot(w.xy, center) + w.z) * rms48Sinc(halfWidth.x) * rms48Sinc(halfWidth.y);
+    }
+    return sum;
+}
+float rms48Residual(float normD, float reference, float amplitude, float2 center, float2 footprint) {
+    float d = clamp(normD, 0.0, 1.0);
+    // The datasheet constrains one density only. The bounded envelope is modeled.
+    float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
+    return amplitude * envelope * rms48Field(center, footprint);
+}
+// END GENERATED RMS48
+
 kernel void emulsionKernel(
     texture2d<float, access::sample> inLinear [[texture(0)]],
     texture2d<float, access::write> outSrgb [[texture(1)]],
@@ -211,6 +307,12 @@ kernel void emulsionKernel(
         mix(c0.b, r1.b, 0.10f)
     ) * expMult;
 
+    if (P.conservativeOptics != 0) {
+        float shortSide=float(min(inLinear.get_width(),inLinear.get_height()));
+        float2 uvPerUm=texel*(shortSide/(24000.0f*max(P.formatScale,0.25f)));
+        linScattered=slOpticalTransfer(inLinear,uv,uvPerUm,P.halationTint,P.halationStrength*P.halationScale)*expMult;
+    }
+
     // Optional Vintage 35mm Lens Simulation (cos^4 vignette + corner softness + lateral CA)
     if (P.vintageLens == 1) {
         float2 centered = (uv - 0.5f) * 2.0f;
@@ -238,7 +340,7 @@ kernel void emulsionKernel(
     }
 
     // 8-tap wide 630nm anti-halation base bounce
-    if (P.halationStrength * P.halationScale > 0.04f) {
+    if (P.conservativeOptics == 0 && P.halationStrength * P.halationScale > 0.04f) {
         float2 h1 = texel * 10.0f;
         float2 h2 = texel * 24.0f;
         float3 hSum =
@@ -281,7 +383,17 @@ kernel void emulsionKernel(
     }
 
     float3 developedD = normD;
-    if (P.grainScale > 0.02f) {
+    if (P.rms48 > 0.0f && P.grainScale > 0.02f && table[0] != 0.0f) {
+        float lo=table[11], span=table[14]-lo;
+        float ref=P.isReversal ? 1.0f-(1.0f-lo)/span : 1.0f/span;
+        if (span>0.0f && ref>=0.001f && ref<=0.999f) {
+            float shortSide=float(min(inLinear.get_width(),inLinear.get_height()));
+            float2 frame=float2(inLinear.get_width(),inLinear.get_height())*(24000.0f*P.formatScale/shortSide);
+            float2 footprint=frame*P.cropRect.zw/float2(outW,outH);
+            float delta=rms48Residual(normD.g,ref,P.rms48*P.grainScale/span,uv*frame,footprint);
+            developedD=saturate(normD+delta);
+        }
+    } else if (P.grainScale > 0.02f) {
         float shortSide = float(min(inLinear.get_width(), inLinear.get_height()));
         float2 aspect = float2(inLinear.get_width(), inLinear.get_height()) / max(shortSide, 1.0f);
         float cells = 2800.0f * max(P.formatScale, 0.25f) / max(P.crystalRadius, 0.05f);
