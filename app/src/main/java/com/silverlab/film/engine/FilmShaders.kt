@@ -219,6 +219,7 @@ precision highp float;
 uniform sampler2D uRawLinearTex;
 uniform vec2 uTexelSize;
 uniform float uStrength;
+uniform vec2 uSensorNoise;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -237,6 +238,12 @@ void main() {
     vec2 chrCenter = vec2(cP.r - yCenter, cP.b - yCenter);
 
     float shadowBoost = mix(1.6, 0.75, smoothstep(0.08, 0.55, yCenter));
+    // Delta-method standard deviation in the filter's sqrt domain.
+    if (any(greaterThan(uSensorNoise, vec2(0.0)))) {
+        float x = clamp(yCenter*yCenter, 0.0001, 1.0);
+        float sigma = 0.5 * sqrt(uSensorNoise.x + uSensorNoise.y / x);
+        shadowBoost *= clamp(sigma / 0.015, 0.2, 1.5);
+    }
     float sigmaY = 0.065 * shadowBoost;
 
     vec2 accumChr = chrCenter;
@@ -422,18 +429,15 @@ void main() {
     /**
      * Pass 3: Stochastic 3D Boolean Poisson grain model + H&D sensitometry + scanner/paper stage.
      *
-     * Grain model (v3.3, unbiased):
-     *  - The emulsion volume is a Boolean Poisson process of silver-halide grains (B&W) or dye clouds
-     *    (colour, independent per R/G/B channel) evaluated by sub-pixel Monte-Carlo rays.
-     *  - The trace's own expected density E[grainD] is computed analytically (clamped Poisson mean +
-     *    truncated Poisson expectation) and subtracted, so the developed density is the calibrated
-     *    H&D density PLUS a zero-mean fluctuation: E[developedD] = normD for every grain setting.
-     *  - The grain lattice is anchored to the selected film gate short side (24 mm for 35 mm ->
-     *    ~2800 cells at grainScale = 1, i.e. ~8.6 um cells); 6x6 / 4x5 produce proportionally finer
-     *    apparent grain, capped so a cell never falls below 1.25 output pixels.
+     * The shared grain field is indexed in film coordinates and integrated over a pixel.
+     * The analytic trace subtracts an approximate expectation. HP5 +2 uses a scan-derived
+     * second-order model with explicit density units. Neither guarantees zero bias at clipping.
      *  - Film-balance gains from the RAW scene illuminant vs the stock's datasheet balance CCT are
      *    applied before the spectral matrix and H&D curve, attenuated by scanner auto-white-balance.
      */
+    private val GRAIN_GLSL = checkNotNull(FilmShaders::class.java.getResourceAsStream("/silverlab/grain.glsl"))
+        .bufferedReader().use { it.readText() }
+
     val SILVER_EMULSION_FRAG = """#version 300 es
 precision highp float;
 precision highp int;
@@ -457,6 +461,12 @@ uniform float uGrainScale;
 uniform float uFormatScale;      // gate short side / 24 mm; larger gates show finer grain
 uniform float uHalationScale;
 uniform float uPrintContrast;
+uniform mat3 uScanNetD;
+uniform int uInspectD65;
+uniform int uUse81;
+uniform int uUseDyes;
+uniform int uSpectralPrint;
+uniform highp sampler2D uDyeTex;
 uniform int uViewAsNegative;
 
 // v3.4 sampled film profile / sampled paper LUT stage
@@ -470,6 +480,7 @@ uniform vec3 uC2InLo;
 uniform vec3 uC2InHi;
 uniform float uC1N;
 uniform float uC2N;
+uniform vec3 uCurveMin, uCurveMax, uPaperMidLogE;
 uniform vec3 uPaperDensityScale;
 uniform vec3 uPaperPrinterBias;
 uniform vec3 uPaperFloor;
@@ -503,246 +514,17 @@ uniform vec3 uPaperWhite;
 uniform float uScannerSat;
 uniform float uScannerAcutance;
 uniform int uVintageLens; // v3.7: 1 = 35mm Summicron/Planar cos^4 vignette + corner softness + lateral CA
-uniform int uHasVkGrainDir; // v0.39.1: 1 = 32-64 ray Sobol/R2 3D AgX + shared-memory DIR Eberhard precomputed in Vulkan FP16
-uniform sampler2D uVkGrainDirTex;
+uniform int uHasVkGrainDir; // Vulkan density residual at output resolution
+uniform highp sampler2D uVkGrainDirTex;
 
 in vec2 vUv;
 out vec4 fragColor;
 
-const int GRAIN_K_MAX = 7;          // max grains sampled per lattice cell (inverse-CDF truncation)
-const float GRAIN_K_MAX_F = 7.0;
-const float GRAIN_MU_MAX = 5.0;     // Poisson mean clamp per cell (keeps the sampler bounded)
-const float MONO_R0 = 0.28;         // mean crystal radius in cell units
-const float MONO_STRATA_AREA = 0.78;
-const float DYE_R0 = 0.31;          // mean dye-cloud radius in cell units
-const float DYE_KAPPA = 0.65;       // dye-cloud peak optical density
-const float DYE_EIN_KAPPA = 0.5578; // integral_0^1 (1 - exp(-kappa s)) / s ds
 const float SHOULDER_KNEE = ${Sensitometry.SHOULDER_KNEE}; // shared with Sensitometry (F-06)
-
-// ============================================================================
-// Exact 32-bit Integer PCG Spatial PRNG (artifact-free at any zoom / resolution)
-// ============================================================================
-uint pcgHash(uint v) {
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-uint cellSeed(ivec2 cell, uint stratumSalt) {
-    uint ux = uint(cell.x + 65536);
-    uint uy = uint(cell.y + 65536);
-    return pcgHash(ux ^ (pcgHash(uy) + 0x9E3779B9u + (stratumSalt << 6u)));
-}
-
-float uintToUnitFloat(uint h) {
-    return float(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
-}
-
-/**
- * Exact inverse-CDF Poisson(mu) variate, truncated at K_MAX = 7 grains per cell and stratum.
- */
-int samplePoisson(float mu, uint uRand) {
-    if (mu <= 1e-4) return 0;
-    float u = uintToUnitFloat(uRand);
-    float p = exp(-mu);
-    float cdf = p;
-    if (u <= cdf) return 0;
-    for (int k = 1; k <= 6; k++) {
-        p *= mu / float(k);
-        cdf += p;
-        if (u <= cdf) return k;
-    }
-    return GRAIN_K_MAX;
-}
-
-/** Exact expectation of samplePoisson(mu): E[min(Poisson(mu), 7)]. */
-float expectedGrainCount(float mu) {
-    float p = exp(-mu);
-    float cdf = p;
-    float ek = 0.0;
-    for (int k = 1; k <= 6; k++) {
-        p *= mu / float(k);
-        cdf += p;
-        ek += float(k) * p;
-    }
-    ek += GRAIN_K_MAX_F * max(1.0 - cdf, 0.0);
-    return ek;
-}
-
-float monoTauPerDensity(float normD, float sigmaR, float clumping) {
-    float u = clamp(normD * 0.988, 0.0, 0.988);
-    float tauTotal = -log(1.0 - u);
-    float wFast = clamp(0.28 + 0.30 * clumping, 0.15, 0.60);
-    float wSlow = clamp(0.38 - 0.22 * clumping, 0.12, 0.50);
-    float wMed = 1.0 - wFast - wSlow;
-    float A = 3.14159265 * MONO_R0 * MONO_R0 * exp(sigmaR * sigmaR) * MONO_STRATA_AREA;
-    float mu0 = clamp(wFast * tauTotal / A, 0.0, GRAIN_MU_MAX);
-    float mu1 = clamp(wMed * tauTotal / A, 0.0, GRAIN_MU_MAX);
-    float mu2 = clamp(wSlow * tauTotal / A, 0.0, GRAIN_MU_MAX);
-    return (expectedGrainCount(mu0) + expectedGrainCount(mu1) + expectedGrainCount(mu2)) * A;
-}
-
-/**
- * Expected developed density of traceSilverHalideBooleanRay() and a variance-restoring gain
- * (compensates the variance lost where mu hits GRAIN_MU_MAX, mean stays exact).
- */
-float expectedMonoGrainD(float normD, float sigmaR, float clumping, out float gain) {
-    float u = clamp(normD * 0.988, 0.0, 0.988);
-    float tauTotal = -log(1.0 - u);
-    float tauTraced = monoTauPerDensity(normD, sigmaR, clumping);
-    float c = 0.983 - 0.47 * sigmaR; // calibrated against the Boolean trace (see unit tests / audit)
-    gain = sqrt(clamp(tauTotal / max(tauTraced, 1e-4), 1.0, 2.6));
-    return 1.0 - exp(-c * tauTraced);
-}
-
-float dyeAreaPerGrain(float sigmaR) {
-    return 3.14159265 * DYE_R0 * DYE_R0 * exp(sigmaR * sigmaR) * DYE_EIN_KAPPA;
-}
-
-/**
- * Expected developed dye density of traceColorDyeCloudRay() per channel, plus variance gain.
- */
-vec3 expectedColorGrainD(vec3 normD, float sigmaR, float clumping, out vec3 gain) {
-    vec3 u = clamp(normD * 0.988, vec3(0.0), vec3(0.988));
-    vec3 tauTotal = -log(vec3(1.0) - u);
-    float wFast = clamp(0.36 + 0.28 * clumping, 0.20, 0.68);
-    float A = dyeAreaPerGrain(sigmaR);
-    vec3 muF = clamp((tauTotal * wFast) / A, vec3(0.0), vec3(GRAIN_MU_MAX));
-    vec3 muS = clamp((tauTotal * (1.0 - wFast)) / A, vec3(0.0), vec3(GRAIN_MU_MAX));
-    vec3 eK = vec3(expectedGrainCount(muF.r), expectedGrainCount(muF.g), expectedGrainCount(muF.b))
-            + vec3(expectedGrainCount(muS.r), expectedGrainCount(muS.g), expectedGrainCount(muS.b));
-    vec3 tauTraced = eK * A;
-    float c = 1.072 - 0.56 * sigmaR; // calibrated against the Boolean trace
-    gain = sqrt(clamp(tauTotal / max(tauTraced, vec3(1e-4)), vec3(1.0), vec3(2.6)));
-    return 1.0 - exp(-c * tauTraced);
-}
-
-/**
- * Monte-Carlo ray through a 3D multi-strata Boolean Poisson silver-halide emulsion (B&W).
- * Returns ray transmittance T in [0, 1] across 3 stacked depth strata (fast / medium / slow).
- */
-float traceSilverHalideBooleanRay(vec2 basePos, float normD, float sigmaR, float clumping) {
-    float u = clamp(normD * 0.988, 0.0, 0.988);
-    if (u <= 1e-4) return 1.0;
-
-    float tauTotal = -log(1.0 - u);
-    float wFast = clamp(0.28 + 0.30 * clumping, 0.15, 0.60);
-    float wSlow = clamp(0.38 - 0.22 * clumping, 0.12, 0.50);
-    float wMed  = 1.0 - wFast - wSlow;
-    vec3 stratumTau = vec3(wFast, wMed, wSlow) * tauTotal;
-    const vec3 stratumFreq = vec3(0.72, 1.12, 1.68);
-
-    float meanCrystalArea = 3.14159265 * MONO_R0 * MONO_R0 * exp(sigmaR * sigmaR) * MONO_STRATA_AREA;
-    float rayTrans = 1.0;
-
-    for (int z = 0; z < 3; z++) {
-        float tauZ = (z == 0) ? stratumTau.x : ((z == 1) ? stratumTau.y : stratumTau.z);
-        float mu = clamp(tauZ / meanCrystalArea, 0.0, GRAIN_MU_MAX);
-        if (mu <= 1e-4) continue;
-
-        float freq = (z == 0) ? stratumFreq.x : ((z == 1) ? stratumFreq.y : stratumFreq.z);
-        vec2 p = basePos * freq;
-        ivec2 baseCell = ivec2(floor(p));
-        uint zSalt = uint(z * 31 + 7);
-
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                ivec2 c = baseCell + ivec2(dx, dy);
-                uint rng = cellSeed(c, zSalt);
-                int kGrains = samplePoisson(mu, rng);
-
-                for (int g = 0; g < GRAIN_K_MAX; g++) {
-                    if (g >= kGrains) break;
-                    rng = pcgHash(rng + 0x9E3779B9u);
-                    float cx = float(c.x) + uintToUnitFloat(rng);
-                    rng = pcgHash(rng);
-                    float cy = float(c.y) + uintToUnitFloat(rng);
-
-                    rng = pcgHash(rng);
-                    float u1 = uintToUnitFloat(rng);
-                    float u2 = uintToUnitFloat(pcgHash(rng ^ 0xA5A5A5A5u));
-                    float zNorm = (u1 + u2 - 1.0) * 1.732;
-                    float radius = MONO_R0 * exp(sigmaR * zNorm - 0.5 * sigmaR * sigmaR);
-                    float r2 = radius * radius;
-
-                    vec2 diff = p - vec2(cx, cy);
-                    float distSq = dot(diff, diff);
-                    if (distSq < r2 * 1.35) {
-                        // Soft-edged occlusion: 1.0 at the core, 0.0 at 1.16 R (smoothstep with edge1 < edge0
-                        // is implemented explicitly as 1 - smoothstep so behaviour is defined on every GPU).
-                        float occ = 1.0 - smoothstep(r2 * 0.30, r2 * 1.35, distSq);
-                        rayTrans *= (1.0 - 0.88 * occ);
-                        if (rayTrans < 0.02) return 0.0;
-                    }
-                }
-            }
-        }
-    }
-    return rayTrans;
-}
-
-/**
- * Optical depth accumulated along one ray by the dye clouds of ONE colour channel in ONE sub-layer.
- * Each channel has its own cell salt, i.e. independent cloud positions (genuine chroma grain, B-13).
- */
-float dyeChannelDepth(vec2 basePos, float freq, float mu, float sigmaR, uint salt) {
-    if (mu <= 1e-4) return 0.0;
-    vec2 p = basePos * freq;
-    ivec2 baseCell = ivec2(floor(p));
-    float depth = 0.0;
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            ivec2 c = baseCell + ivec2(dx, dy);
-            uint rng = cellSeed(c, salt);
-            int kGrains = samplePoisson(mu, rng);
-            for (int g = 0; g < GRAIN_K_MAX; g++) {
-                if (g >= kGrains) break;
-                rng = pcgHash(rng + 0x9E3779B9u);
-                float cx = float(c.x) + uintToUnitFloat(rng);
-                rng = pcgHash(rng);
-                float cy = float(c.y) + uintToUnitFloat(rng);
-                rng = pcgHash(rng);
-                float u1 = uintToUnitFloat(rng);
-                float u2 = uintToUnitFloat(pcgHash(rng ^ 0x5A5A5A5Au));
-                float zNorm = (u1 + u2 - 1.0) * 1.732;
-                float radius = DYE_R0 * exp(sigmaR * zNorm - 0.5 * sigmaR * sigmaR);
-                float invR2 = 1.0 / max(radius * radius, 0.005);
-                vec2 diff = p - vec2(cx, cy);
-                float distSq = dot(diff, diff);
-                if (distSq < radius * radius * 5.0) {
-                    depth += DYE_KAPPA * exp(-distSq * invR2);
-                }
-            }
-        }
-    }
-    return depth;
-}
-
-/**
- * Monte-Carlo ray through the C-41 / ECN-2 / E-6 colour emulsion volume.
- * Two dye sub-layers per channel (fast upper + slow lower); R, G and B clouds are statistically
- * independent. Cloud positions are drawn from independent hashes per channel and sub-layer.
- */
-vec3 traceColorDyeCloudRay(vec2 basePos, vec3 normD, float sigmaR, float clumping) {
-    vec3 u = clamp(normD * 0.988, vec3(0.0), vec3(0.988));
-    vec3 tauTotal = -log(vec3(1.0) - u);
-    float wFast = clamp(0.36 + 0.28 * clumping, 0.20, 0.68);
-    float A = dyeAreaPerGrain(sigmaR);
-    vec3 muFast = clamp((tauTotal * wFast) / A, vec3(0.0), vec3(GRAIN_MU_MAX));
-    vec3 muSlow = clamp((tauTotal * (1.0 - wFast)) / A, vec3(0.0), vec3(GRAIN_MU_MAX));
-
-    vec3 depth = vec3(0.0);
-    // Fast upper sub-layer: freq 0.78, salts 19 / 230 / 441 for R / G / B
-    depth.r += dyeChannelDepth(basePos, 0.78, muFast.r, sigmaR, 19u);
-    depth.g += dyeChannelDepth(basePos, 0.78, muFast.g, sigmaR, 230u);
-    depth.b += dyeChannelDepth(basePos, 0.78, muFast.b, sigmaR, 441u);
-    // Slow lower sub-layer: freq 1.46, salts 72 / 283 / 494 for R / G / B
-    depth.r += dyeChannelDepth(basePos, 1.46, muSlow.r, sigmaR, 72u);
-    depth.g += dyeChannelDepth(basePos, 1.46, muSlow.g, sigmaR, 283u);
-    depth.b += dyeChannelDepth(basePos, 1.46, muSlow.b, sigmaR, 494u);
-
-    return exp(-depth);
-}
+uniform vec4 uGrainGrid;
+uniform vec4 uGrainModel;
+uniform int uDensityOnly;
+$GRAIN_GLSL
 
 /**
  * Anchored Hurter-Driffield (H&D) normalized density curve [0..1] (H = 0 strictly -> 0.0).
@@ -765,7 +547,7 @@ vec3 hdNormalizedDensity(vec3 H, vec3 effGamma) {
 /**
  * v3.4: sampled characteristic-curve lookup from the 1D LUT texture (row = layer R/G/B).
  * x = log10(H / 0.18) over [-4, +4]; texelFetch + manual linear interpolation (NEAREST filtering).
- * Push/pull scales the normalized sampled density exactly like the analytic path's gamma scale.
+ * Negative push/pull scales log H around H=1. Slides scale normalized density.
  */
 float sampledCurveRaw(float H, int row) {
     float x = (log2(max(H, 1e-9)) + 2.473931188332412) / 3.321928094887362;
@@ -782,27 +564,32 @@ float sampledCurveDensity(float H, int row) {
     return clamp(sampledCurveRaw(H, row) * uPushScale, 0.0, 1.0);
 }
 
-/**
- * v0.39.2: sampled Fotufilm profiles are normalised over the full 24-decade curve (dmin..dmax),
- * so raw normalized density only spans ~0.07..0.65 in the useful exposure range. Anchoring the
- * negative curve at its H=1 white point restores Dmin at H->0, a neutral white at H=1 and the
- * calibrated slope; push is applied to the print slope (geScalar) instead of the raw density.
- * Reversal stocks keep the un-anchored sampledCurveDensity because their (1 - dn) formula is
- * already calibrated on the raw normalization.
- */
-float sampledAnchoredDensity(float H, int row) {
-    float dw = (row == 0) ? uDWhiteRaw.r : ((row == 1) ? uDWhiteRaw.g : uDWhiteRaw.b);
-    return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
+float sampledNegativeDensity(float H, int row) {
+    return sampledCurveRaw(pow(max(H, 0.0), uPushScale), row);
 }
 
 /** v0.40.0: calibrated optical paper/print stage: C1 (physical density above base -> paper log
  *  exposure + enlarger CMY printer-light bias) then C2 (paper log exposure -> linear print RGB).
  *  SLL1 cubes store Blue on the fastest axis (u) and Red on the slowest axis (w), so we sample .bgr. */
-vec3 lookupPaperLut(vec3 anchoredD) {
-    vec3 aboveBase = clamp(anchoredD, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
+vec3 transmittedLight(vec3 amount) {
+    vec3 light = vec3(0.0);
+    for (int i = 0; i < 81; ++i) {
+        vec4 spectrum = texelFetch(uDyeTex, ivec2(i,0), 0);
+        float D = max(spectrum.a + dot(spectrum.rgb, amount), 0.0);
+        light += texelFetch(uDyeTex, ivec2(i,1), 0).rgb * pow(10.0, -D);
+    }
+    return light;
+}
+
+vec3 lookupPaperLut(vec3 developedDensity) {
+    vec3 aboveBase = clamp(developedDensity, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
     vec3 t1 = clamp((aboveBase - uC1InLo) / max(uC1InHi - uC1InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
     t1 = (t1 * (uC1N - 1.0) + 0.5) / max(uC1N, 1.0);
-    vec3 logE = texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias;
+    // Optical integration replaces C1. Receiver gains already include mid-grey timing.
+    vec3 offset = uSpectralPrint == 1
+        ? log(max(transmittedLight(aboveBase), vec3(1e-12))) / log(10.0)
+        : texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias - uPaperMidLogE;
+    vec3 logE = uPaperMidLogE + uPrintContrast * offset;
     vec3 t2 = clamp((logE - uC2InLo) / max(uC2InHi - uC2InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
     t2 = (t2 * (uC2N - 1.0) + 0.5) / max(uC2N, 1.0);
     vec3 rawPrint = max(texture(uPaperLutC2, t2.bgr).rgb, vec3(0.0));
@@ -888,7 +675,7 @@ vec3 emulsionLayerDensity(vec3 H, vec3 effGamma) {
     if (uHasSampledProfile == 1) {
         return (uIsReversal == 1)
             ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
-            : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
+            : vec3(sampledNegativeDensity(H.r, 0), sampledNegativeDensity(H.g, 1), sampledNegativeDensity(H.b, 2));
     }
     return hdNormalizedDensity(H, effGamma);
 }
@@ -925,7 +712,6 @@ vec3 dyeUnmixDensity(vec3 d) {
 
 void main() {
     vec2 filmUvBase = clamp(uCropRect.xy + vUv * uCropRect.zw, vec2(0.0), vec2(1.0));
-    vec2 pixelUvStep = uCropRect.zw / max(uViewportSize, vec2(1.0));
 
     // Exposure = light reaching the film only. Push/pull acts in the developer tank (gamma, Dmin,
     // Dmax, grain) and no longer adds exposure stops (B-09).
@@ -935,9 +721,6 @@ void main() {
     vec3 effGamma = uGamma * max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE});
     vec3 effDMin = uDMin + vec3(${Sensitometry.PUSH_DMIN_PER_STOP} * max(uChemicalPush, 0.0));
     vec3 effDMax = uDMax + vec3(${Sensitometry.PUSH_DMAX_PER_STOP} * uChemicalPush);
-    float effClumping = clamp(uCrystalClumping + ${Sensitometry.PUSH_CLUMPING_PER_STOP} * uChemicalPush, 0.05, 0.95);
-    float sigmaR = clamp(0.18 + 0.22 * effClumping, 0.12, 0.44);
-    float pushScale = max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE});
 
     // Sample depth-scattered emulsion exposure + chemical activity field (alpha).
     // v0.40.0: physical micron-anchored MTF (13.5 um red scattering relative to 24mm * uFormatScale
@@ -998,101 +781,36 @@ void main() {
     // shot under tungsten keeps its warm cast, attenuated by the lab scanner's auto-white-balance.
     lin = max(lin * uFilmBalance, vec3(0.0));
 
-    // Physical grain lattice: anchored to the film gate short side (24 mm for 35 mm full frame)
-    // grainScale = 1.0) and capped so cells stay >= 1.25 output pixels (no aliasing in previews).
-    vec2 aspect = uFullFilmSize / max(shortSide, 1.0);
-    float grainScaleClamped = max(uGrainScale, 0.0);
-    float cropSpan = max(uCropRect.z, uCropRect.w);
-    float cellsPhysical = 2800.0 * formatScale / max(uCrystalRadius * max(grainScaleClamped, 0.05), 0.05);
-    float cellsNyquist = 0.80 * min(uOutputSize.x, uOutputSize.y) / max(cropSpan, 0.01);
-    float cellsAcross = min(cellsPhysical, cellsNyquist);
-
-    int mcCount = max(uMonteCarloSamples, 1);
-    vec3 developedD;
-
+    vec3 normD;
     if (uIsMonochrome == 1) {
-        vec3 specWeights = vec3(uSpectralMatrix[0][0], uSpectralMatrix[1][0], uSpectralMatrix[2][0]);
-        float H = max(dot(lin, specWeights), 0.0);
-        float normD = (uHasSampledProfile == 1)
-            ? ((uIsReversal == 1) ? sampledCurveDensity(H, 0) : sampledAnchoredDensity(H, 0))
-            : hdNormalizedDensity(vec3(H), effGamma).r;
-
-        if (uHasVkGrainDir == 1) {
-            vec4 vkGd = texture(uVkGrainDirTex, filmUvBase);
-            developedD = vec3(clamp(normD + vkGd.r + vkGd.a, 0.0, 1.0));
-        } else if (grainScaleClamped <= 0.02) {
-            developedD = vec3(normD);
-        } else {
-            float gain;
-            float meanGrainD = expectedMonoGrainD(normD, sigmaR, effClumping, gain);
-            float transSum = 0.0;
-            uvec2 pixId = uvec2(max(gl_FragCoord.xy, vec2(0.0)));
-            uint rayRng = pcgHash(pixId.x ^ (pcgHash(pixId.y) + 0x9E3779B9u));
-
-            for (int s = 0; s < 24; s++) {
-                if (s >= mcCount) break;
-                // Stratified R2 quasi-random sub-pixel scanner aperture jitter
-                vec2 r2Jitter = fract(vec2(0.754877666 * float(s + 1), 0.569840291 * float(s + 1)) +
-                    vec2(uintToUnitFloat(rayRng), uintToUnitFloat(pcgHash(rayRng)))) - vec2(0.5);
-                vec2 sampleUv = clamp(filmUvBase + r2Jitter * pixelUvStep, vec2(0.0), vec2(1.0));
-                vec2 emulsionPos = sampleUv * aspect * cellsAcross;
-
-                transSum += traceSilverHalideBooleanRay(emulsionPos, normD, sigmaR, effClumping);
-            }
-            float grainD = 1.0 - transSum / float(mcCount);
-            float rayNorm = clamp(sqrt(float(mcCount) / 16.0), 0.35, 1.0);
-            float amp = clamp(uGrainStrength * ${Sensitometry.GRAIN_AMP_GAIN_MONO} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP}), 0.0, ${Sensitometry.GRAIN_AMP_CAP_MONO});
-            // Zero-mean fluctuation normalized to 16-ray RMS so Preview and HQ match in grain intensity.
-            developedD = vec3(clamp(normD + amp * rayNorm * gain * (grainD - meanGrainD), 0.0, 1.0));
-        }
+        vec3 weights = vec3(uSpectralMatrix[0][0], uSpectralMatrix[1][0], uSpectralMatrix[2][0]);
+        float H = max(dot(lin, weights), 0.0);
+        normD = vec3(emulsionLayerDensity(vec3(H), effGamma).r);
     } else {
-        // v3.7: Blend 10-band physical spectral reconstruction (410..680nm) with per-stock matrix
-        vec3 specLin = mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
+        vec3 specLin = uUse81 == 1 ? lin : mix(lin, spectralEmulsionExposure(lin), ${Sensitometry.SPECTRAL_MIX});
         vec3 H = max(uSpectralMatrix * specLin, vec3(0.0));
-        vec3 normD = emulsionLayerDensity(H, effGamma);
-        // v0.41: exposure-domain interlayer interimage (DIR) inhibition, then re-evaluate H&D.
+        normD = emulsionLayerDensity(H, effGamma);
         normD = emulsionLayerDensity(interlayerInhibitedExposure(H, normD, uDirStrength), effGamma);
-
+    }
+    if (uDensityOnly == 1) {
+        fragColor = vec4(grainInput(normD), 1.0);
+        return;
+    }
+    vec3 developedD = normD;
+    if (uGrainModel.x > 0.0) {
+        vec3 delta;
         if (uHasVkGrainDir == 1) {
-            vec4 vkGd = texture(uVkGrainDirTex, filmUvBase);
-            developedD = clamp(normD + vkGd.rgb + vec3(vkGd.a), vec3(0.0), vec3(1.0));
-        } else if (grainScaleClamped <= 0.02) {
-            developedD = normD;
+            delta = texelFetch(uVkGrainDirTex, ivec2(gl_FragCoord.xy), 0).rgb;
         } else {
-            vec3 gain;
-            vec3 meanGrainD = expectedColorGrainD(normD, sigmaR, effClumping, gain);
-            vec3 transSum = vec3(0.0);
-            uvec2 pixId = uvec2(max(gl_FragCoord.xy, vec2(0.0)));
-            uint rayRng = pcgHash(pixId.x ^ (pcgHash(pixId.y) + 0x85EBCA6Bu));
-
-            for (int s = 0; s < 24; s++) {
-                if (s >= mcCount) break;
-                vec2 r2Jitter = fract(vec2(0.754877666 * float(s + 1), 0.569840291 * float(s + 1)) +
-                    vec2(uintToUnitFloat(rayRng), uintToUnitFloat(pcgHash(rayRng)))) - vec2(0.5);
-                vec2 sampleUv = clamp(filmUvBase + r2Jitter * pixelUvStep, vec2(0.0), vec2(1.0));
-                vec2 emulsionPos = sampleUv * aspect * cellsAcross;
-
-                transSum += traceColorDyeCloudRay(emulsionPos, normD, sigmaR, effClumping);
-            }
-            vec3 grainD = vec3(1.0) - transSum / float(mcCount);
-            float rayNorm = clamp(sqrt(float(mcCount) / 16.0), 0.35, 1.0);
-            float amp = clamp(uGrainStrength * ${Sensitometry.GRAIN_AMP_GAIN_COLOR} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP}), 0.0, ${Sensitometry.GRAIN_AMP_CAP_COLOR});
-            // v3.7: Real C-41/ECN-2 T-grain scans exhibit predominantly luminance grain (~70%) with
-            // subdued dye-cloud chroma fluctuation (~22-38%, tapering in deep shadows) rather than
-            // fully uncorrelated RGB confetti that mimics digital CMOS chroma noise.
-            vec3 rawFluct = gain * (grainD - meanGrainD) * rayNorm;
-            float lumaFluct = dot(rawFluct, vec3(0.2126, 0.7152, 0.0722));
-            vec3 chromaFluct = rawFluct - vec3(lumaFluct);
-            float chromaGrainKeep = mix(0.22, 0.38, smoothstep(0.08, 0.45, meanD));
-            vec3 naturalFluct = vec3(lumaFluct) + chromaFluct * chromaGrainKeep;
-            developedD = clamp(normD + amp * naturalFluct, vec3(0.0), vec3(1.0));
+            delta = grainResidual(grainDelta(grainInput(normD), gl_FragCoord.xy,
+                uGrainGrid, uGrainModel, uMonteCarloSamples, uIsMonochrome == 1));
         }
+        developedD = clamp(normD + delta, vec3(0.0), vec3(1.0));
     }
 
     // Stage 2: Light-table negative / slide inspection OR selected lab scanner / optical paper.
     vec3 outColor;
     float geScalar = ${Sensitometry.GAMMA_SCALE} * max(uPaperGamma * uPrintContrast, ${Sensitometry.PAPER_GAMMA_MIN});
-    if (uHasSampledProfile == 1 && uIsReversal == 0) geScalar *= uPushScale;
     float crush = clamp(uBlackCrush, 0.0, 0.6);
     float roll = clamp(uScannerShoulder, 0.0, 1.0);
     float lift = clamp(uShadowLift, 0.0, 0.25);
@@ -1103,19 +821,38 @@ void main() {
     }
 
     if (uViewAsNegative == 1) {
-        if (uIsMonochrome == 1) {
-            float physicalD = effDMin.r + developedD.r * (effDMax.r - effDMin.r) * 0.52;
-            outColor = linearToSrgb(vec3(pow(10.0, -physicalD)) * vec3(0.97, 0.98, 1.00));
+        vec3 lo = effDMin;
+        vec3 hi = effDMax;
+        if (uHasSampledProfile == 1) {
+            lo += uCurveMin - uDMin;
+            hi += uCurveMax - uDMax;
+        }
+        vec3 dye = developedD;
+        if (uIsReversal == 1) dye = vec3(1.0) - dye;
+        vec3 filmD = mix(lo, hi, dye);
+        if (uIsMonochrome == 1) filmD = filmD.rrr;
+        if (uUseDyes == 1) {
+            // Net channel densities approximate dye amounts. Add base exactly once.
+            vec3 amount = max(filmD - lo, vec3(0.0));
+            vec3 xyz = transmittedLight(amount);
+            vec3 rgb = mat3(3.2404542,-0.9692660,0.0556434,
+                           -1.5371385,1.8760108,-0.2040259,
+                           -0.4985314,0.0415560,1.0572252) * xyz;
+            outColor = linearToSrgb(max(rgb, vec3(0.0)));
+        } else if (uInspectD65 == 1) {
+            vec3 t = pow(vec3(10.0), -(uScanNetD * (filmD - lo)));
+            // Linear Rec.2020 transmission -> linear display sRGB, D65 white.
+            outColor = linearToSrgb(mat3(1.660491,-0.124550,-0.018151,
+                -0.587641,1.132900,-0.100579, -0.072850,-0.008349,1.118730) * t);
         } else {
-            vec3 filmD = (uIsReversal == 1)
-                ? (effDMin + (vec3(1.0) - developedD) * (effDMax - effDMin) * 0.46)
-                : (effDMin + developedD * (effDMax - effDMin) * 0.44);
             outColor = linearToSrgb(pow(vec3(10.0), -filmD));
         }
     } else if (uHasPaperLut == 1) {
         outColor = linearToSrgb(lookupPaperLut(developedD));
     } else if (uIsMonochrome == 1) {
-        float dMono = clamp(developedD.r, 0.0, 1.0);
+        float printD = developedD.r;
+        if (uHasSampledProfile == 1 && uIsReversal == 0) printD /= max(uDWhiteRaw.r, 1e-4);
+        float dMono = clamp(printD, 0.0, 1.0);
         float dWhite = (uHasSampledProfile == 1)
             ? ((uIsReversal == 1) ? 0.0 : 1.0)
             : hdNormalizedDensity(vec3(1.0), effGamma).r;
@@ -1131,7 +868,9 @@ void main() {
             : hdNormalizedDensity(vec3(1.0), effGamma);
         // v0.41: spectral dye unmix in optical-density domain (replaces the v0.40 print-light
         // matrix + highlight fade); saturated highlights converge to paper white naturally.
-        vec3 dUnmixed = dyeUnmixDensity(clamp(developedD, vec3(0.0), vec3(1.0)));
+        vec3 printD = developedD;
+        if (uHasSampledProfile == 1 && uIsReversal == 0) printD /= max(uDWhiteRaw, 1e-4);
+        vec3 dUnmixed = dyeUnmixDensity(clamp(printD, vec3(0.0), vec3(1.0)));
         vec3 p = densityToPrint(dUnmixed, dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
         p = max(uScannerMatrix * p, vec3(0.0));
 

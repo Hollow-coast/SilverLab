@@ -12,7 +12,7 @@
     "Sampled curves are log10 exposure relative to mid-grey (x=0 at 18% grey) vs diffuse density.",
     "Slopes are not stored; the runtime derives C1 Hermite tangents identically to Fotufilm.",
     "paperCurve is parametric in Fotufilm and is stored as six parameters, not as samples.",
-    "Portra 160 is not present in Fotufilm and intentionally has no SLFP profile (analytic fallback)."
+    "Portra 160 uses separate Kodak E-4051 measurements. Fotufilm attribution and licence apply only to Fotufilm data."
   ],
   "files": [
     {
@@ -394,6 +394,24 @@
       "grainSizeMm": 0.004,
       "grainStrength": 0.00709,
       "conversionDate": "2026-12-17"
+    },
+    {
+      "id": "portra160",
+      "asset": "portra160.slfp",
+      "sourceFile": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4051.pdf",
+      "sourceSha256": "1f3430cd8e1b4ad370d8bbf8c648f6f5871a9911dfd5794613e9bbf3bbf9cb82",
+      "sha256": "e9d5a3a693a28e7a26e489dd624c36446e6336cdd2400278a7a8a8b466f8526b",
+      "bytes": 10052,
+      "monochrome": false,
+      "reversal": false,
+      "curveCount": 3,
+      "sampleCounts": [
+        401,
+        401,
+        401
+      ],
+      "source": "Kodak E-4051, p. 4, Status M, daylight. Digitized numerical data.",
+      "license": "See original publication"
     }
   ]
 }

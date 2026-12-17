@@ -1,0 +1,10 @@
+SCAN 16 · Estimated scanner response from normalized luma power spectra.
+Source scans by Free Film Grain, 16 mm 250D and 500T, 4K.
+https://freefilmgrain.org/grain/16mm-250d/
+https://freefilmgrain.org/grain/16mm-500t/
+Only derived filter coefficients are distributed. Scanner pitch and density
+dependence are modeled. No exact emulsion batch or scanner attribution assumed.
+
+Kodak Portra 160 · Numerical daylight Status M curves digitized from Kodak
+publication E-4051 (revised 1-25), page 4, Log H Ref = -1.051.
+https://www.kodakprofessional.com/sites/default/files/2025-07/e4051.pdf

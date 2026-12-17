@@ -220,7 +220,7 @@ object VulkanComputeBridge {
 
     /**
      * Runs 512x512 2D Radix-2 FFT -> Physical Lorentzian Substrate PSF -> 2D IFFT in-place on
-     * an RGBA32F direct ByteBuffer. Used by FilmGpuEngine for 100% gamma/color-consistent HQ renders.
+     * an RGBA32F direct ByteBuffer. Experimental. The production paths share one optical pass.
      */
     fun runFftHalationInPlace(
         rgba512DirectBuf: ByteBuffer,
@@ -260,41 +260,22 @@ object VulkanComputeBridge {
     }
 
     /**
-     * Modules B & C: Runs tiled 32-64 ray Sobol/R2 3D multi-layer AgX crystal simulation +
-     * workgroup-shared DIR Eberhard developer exhaustion in native FP16 (`RGBA16F` -> `RGBA16F`),
-     * preserving 100.00% WYSIWYG gamma & color parity with `SILVER_EMULSION_FRAG`.
+     * Input is normalized post-DIR layer density. Output is a signed density residual.
+     * The shared FP32 grain kernel uses half-float storage only at the API boundary.
      */
     fun runUltraGrainDirField(
         inRgba16fDirectBuf: ByteBuffer,
         outRgba16fDirectBuf: ByteBuffer,
         width: Int,
         height: Int,
-        settings: DevelopmentSettings,
+        film: GrainField,
         rayCount: Int,
+        originY: Int,
         onProgress: ((Float) -> Unit)? = null
     ): Boolean {
         if (!probe() || !inRgba16fDirectBuf.isDirect || !outRgba16fDirectBuf.isDirect) return false
-        val stock = settings.stock
-        val intParams = intArrayOf(
-            rayCount.coerceIn(24, 64),
-            if (stock.isMonochrome) 1 else 0,
-            stock.isoRating
-        )
-        val expGain = 2.0f.pow(settings.exposureEv)
-        val gammaAvg = (stock.gammaR + stock.gammaG + stock.gammaB) / 3f
-        val dRangeAvg = ((stock.dMaxR - stock.dMinR) + (stock.dMaxG - stock.dMinG) + (stock.dMaxB - stock.dMinB)) / 3f
-        val cellsAcross = (2400f / stock.crystalRadius.coerceAtLeast(0.45f)) * settings.filmFormat.grainCellsScale
-
-        val floatParams = floatArrayOf(
-            expGain,
-            settings.chemicalPushStops,
-            stock.grainStrength * settings.grainScale,
-            cellsAcross,
-            stock.dirCouplerStrength,
-            stock.crystalClumping,
-            gammaAvg,
-            dRangeAvg
-        )
+        val intParams = intArrayOf(rayCount, if (film.mono) 1 else 0, originY)
+        val floatParams = film.grid + film.model
         val listener = if (onProgress != null) {
             object : ProgressListener {
                 override fun onProgress(fraction: Float) {
@@ -321,7 +302,7 @@ object VulkanComputeBridge {
         val ms = (System.nanoTime() - t0) / 1_000_000L
         if (ok) {
             lastGrainDirMs = ms
-            DebugLogExporter.log("Vulkan", "Ultra 3D Grain+DIR ${width}x${height} (${rayCount} Sobol/R2 rays, FP16=$supportsFp16) in ${ms}ms")
+            DebugLogExporter.log("Vulkan", "Vulkan grain ${width}x${height} (${rayCount} R2 rays, FP32) in ${ms}ms")
         }
         return ok
     }

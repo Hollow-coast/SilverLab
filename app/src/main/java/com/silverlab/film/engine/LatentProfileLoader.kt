@@ -8,7 +8,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class GrainMode(val label: String) {
     PHYSICAL("PHYSICAL"),
-    TABLE("TABLE")
+    TABLE("TABLE"),
+    SCAN_16("SCAN 16")
 }
 
 /**
@@ -50,22 +51,37 @@ data class LatentFilmProfile(
         return bestIdx
     }
 
-    /** Interpolates smoothly across the 7 EV exposure LUTs using tetrahedral interpolation per stop. */
+    private fun bracket(ev: Float): Triple<Int,Int,Float> {
+        val x = ev.coerceIn(exposureStops.first(), exposureStops.last())
+        val at = exposureStops.binarySearch(x)
+        if (at >= 0) return Triple(at, at, 0f)
+        val hi = -at - 1
+        val lo = hi - 1
+        return Triple(lo, hi, (x - exposureStops[lo]) / (exposureStops[hi] - exposureStops[lo]))
+    }
+
+    // Vertex interpolation commutes with the linear weights of each tetrahedron.
+    // Keep only the most recent blend for a live preview, never a cache per slider position.
+    @Volatile private var lastBlend: Pair<Float, Lut3D>? = null
+
+    fun lutAtEv(ev: Float): Lut3D {
+        val (lo, hi, t) = bracket(ev)
+        val a = exposureTables[lo]
+        if (lo == hi) return a
+        lastBlend?.let { if (it.first == ev) return it.second }
+        val b = exposureTables[hi].data
+        val result = a.copy(data = FloatArray(a.data.size) { i -> a.data[i] + t * (b[i] - a.data[i]) })
+        lastBlend = ev to result
+        return result
+    }
+
     fun sampleAtEv(r: Float, g: Float, b: Float, ev: Float): FloatArray {
         if (exposureTables.isEmpty()) return floatArrayOf(r, g, b)
-        val clamped = ev.coerceIn(exposureStops.first(), exposureStops.last())
-        val pos = clamped - exposureStops.first()
-        val i0 = pos.toInt().coerceIn(0, exposureTables.lastIndex)
-        val i1 = (i0 + 1).coerceAtMost(exposureTables.lastIndex)
-        val t = (pos - i0).coerceIn(0f, 1f)
-        val a = exposureTables[i0].sample(r, g, b)
-        if (i0 == i1 || t <= 1e-5f) return a
-        val c = exposureTables[i1].sample(r, g, b)
-        return floatArrayOf(
-            a[0] + (c[0] - a[0]) * t,
-            a[1] + (c[1] - a[1]) * t,
-            a[2] + (c[2] - a[2]) * t
-        )
+        val (lo, hi, t) = bracket(ev)
+        val a = exposureTables[lo].sample(r, g, b)
+        if (lo == hi) return a
+        val c = exposureTables[hi].sample(r, g, b)
+        return FloatArray(3) { a[it] + t * (c[it] - a[it]) }
     }
 
     /**
@@ -76,14 +92,15 @@ data class LatentFilmProfile(
         val gt = grainTables ?: return null
         if (!hasGrainTable) return null
         val n = grainGridSize
-        val stopIdx = tableIndexForEv(ev)
+        val (lo, hi, t) = bracket(ev)
         val ir = (r.coerceIn(0f, 1f) * (n - 1)).toInt().coerceIn(0, n - 1)
         val ig = (g.coerceIn(0f, 1f) * (n - 1)).toInt().coerceIn(0, n - 1)
         val ib = (b.coerceIn(0f, 1f) * (n - 1)).toInt().coerceIn(0, n - 1)
-        val cellIdx = (stopIdx * n * n * n) + ((ir * n + ig) * n + ib)
+        val cellIdx = (lo * n * n * n) + ((ir * n + ig) * n + ib)
         val base = cellIdx * 9
         if (base + 9 > gt.size) return null
-        return FloatArray(9) { k -> gt[base + k] }
+        val next = base + (hi - lo) * n * n * n * 9
+        return FloatArray(9) { k -> gt[base + k] + t * (gt[next + k] - gt[base + k]) }
     }
 
     companion object {
@@ -114,9 +131,10 @@ object LatentProfileLoader {
         val flags = buf.int
         val grainGrid = buf.int
         buf.int // reserved
-        require(lutSize in 2..65 && stopCount in 1..15) { "Invalid SLLT dims: N=$lutSize stops=$stopCount" }
+        require(lutSize in 2..65 && stopCount in 1..7) { "Invalid SLLT dims: N=$lutSize stops=$stopCount" }
 
         val stops = FloatArray(7) { buf.float }.copyOf(stopCount)
+        require(stops.all { it.isFinite() } && (1 until stops.size).all { stops[it] > stops[it - 1] })
         val redFastest = (flags and Lut3DLoader.FLAG_RED_FASTEST) != 0
 
         val perStopFloats = lutSize * lutSize * lutSize * 3
@@ -275,4 +293,14 @@ object LatentProfileRepository {
         dirOverride = null
         loaded = false
     }
+}
+
+
+/** Missing tables and light-table output retain physical grain. */
+fun DevelopmentSettings.tableGrain(): FloatArray? {
+    if (viewAsNegative || grainMode != GrainMode.TABLE || grainScale <= 0.02f) return null
+    val profile = if (outputLutId?.startsWith("latent:") == true)
+        LatentProfileRepository.profileForId(outputLutId.removePrefix("latent:"))
+    else LatentProfileRepository.profileForStock(stock)
+    return profile?.sampleGrainMatrix(0.5f, 0.5f, 0.5f, exposureEv)
 }

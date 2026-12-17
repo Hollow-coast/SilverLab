@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.silverlab.film.camera.RawCameraController
 import com.silverlab.film.engine.FilmGpuEngine
+import com.silverlab.film.engine.effectiveGrainMode
 import com.silverlab.film.engine.FilmProfileRepository
 import com.silverlab.film.engine.LatentProfileRepository
 import com.silverlab.film.engine.Lut3DRepository
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val tier = com.silverlab.film.engine.DeviceTier.detect(applicationContext)
         com.silverlab.film.engine.VulkanComputeBridge.probe()
-        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.40.1 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
+        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.41.0 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
         FilmProfileRepository.init(applicationContext)
         PaperLutRepository.init(applicationContext)
         Lut3DRepository.init(applicationContext)
@@ -396,11 +397,7 @@ private fun SilverLabApp(
                         )
                     } else {
                         val useVk = devSettings.ultraLabVulkan && com.silverlab.film.engine.VulkanComputeBridge.isAvailable
-                        val rays = if (useVk) {
-                            com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
-                        } else {
-                            tier.hqMonteCarloRays
-                        }
+                        val rays = tier.hqMonteCarloRays
                         usedRays = rays
                         gpuEngine.develop(
                             frame = frame,
@@ -507,7 +504,7 @@ private fun SilverLabApp(
                 activeRecipeId = recipe.id
                 devSettings = recipe.settings.copy(
                     viewAsNegative = devSettings.viewAsNegative,
-                    vintageLensEnabled = devSettings.vintageLensEnabled,
+                    vintageLensEnabled = if (recipe in LabRecipes.FOUNDATION) false else devSettings.vintageLensEnabled,
                     watermarkEnabled = devSettings.watermarkEnabled,
                     dateStampEnabled = devSettings.dateStampEnabled,
                     ultraLabVulkan = devSettings.ultraLabVulkan
@@ -546,13 +543,17 @@ private fun SilverLabApp(
                             )
                         } else null
                         val expectedViewport = if (isCrop) 1400 else 0
+                        val saveDim = if (isCrop) tier.exportMaxDim else
+                            tier.saveDimension(activeFrame.width, activeFrame.height)
                         val (cropVpW, cropVpH) = if (isCrop) microscopeViewportSize(activeFrame, 1400) else (0 to 0)
-                        val settlingSamples = if (isCrop) 24 else 16
+                        val settlingSamples = if (isCrop) minOf(24, tier.hqMonteCarloRays + 6) else tier.hqMonteCarloRays
                         var usedExportRays = lastExportRays
                         var usedExportVk = !isCrop && devSettings.ultraLabVulkan &&
                             com.silverlab.film.engine.VulkanComputeBridge.isAvailable
                         if (developedIsFinal && existing != null &&
-                            (!isCrop || developedTargetViewport == expectedViewport)) {
+                            developedTargetViewport == expectedViewport &&
+                            (isCrop || maxOf(existing.width, existing.height) >=
+                                minOf(saveDim, maxOf(activeFrame.width, activeFrame.height)))) {
                             // Final high-sample frame for these exact settings is already on screen
                             // (including an HQ microscope crop rendered with its cropUvRect).
                             bitmapToSave = existing
@@ -563,17 +564,13 @@ private fun SilverLabApp(
                             monteCarloProgress = 0
                             try {
                                 val t0 = System.nanoTime()
-                                val exportRays = if (usedExportVk) {
-                                    com.silverlab.film.engine.VulkanComputeBridge.thermalSafeRayCount(activity)
-                                } else {
-                                    settlingSamples
-                                }
+                                val exportRays = settlingSamples
                                 usedExportRays = exportRays
                                 val hiRes = withContext(glDispatcher) {
                                     gpuEngine.develop(
                                         frame = activeFrame,
                                         settings = devSettings,
-                                        maxDimension = 4096,
+                                        maxDimension = saveDim,
                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                         targetViewportWidth = cropVpW,
                                         targetViewportHeight = cropVpH,
@@ -614,18 +611,19 @@ private fun SilverLabApp(
                         }
 
                         val bmp = bitmapToSave ?: throw IllegalStateException("No frame to export")
+                        usedExportVk = gpuEngine.lastGrainBackend == FilmGpuEngine.GrainBackend.VULKAN
                         val gpuTag = when {
-                            usedExportVk && com.silverlab.film.engine.VulkanComputeBridge.supportsFp16 -> "VK_FP16"
                             usedExportVk -> "VK_FP32"
                             else -> "GLES3"
                         }
+                        val netD65 = devSettings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(devSettings)
                         val exportMeta = com.silverlab.film.storage.ExportMetadata(
                             stockId = devSettings.stock.id,
                             stockName = devSettings.stock.name,
                             process = devSettings.stock.process,
                             profileMode = com.silverlab.film.engine.FilmProfileRepository.statusLabel(devSettings.stock),
-                            scannerId = devSettings.scanner.id,
-                            scannerName = devSettings.scanner.name,
+                            scannerId = if (netD65) "a7r4_d65_net" else devSettings.scanner.id,
+                            scannerName = if (netD65) "A7R IV D65 net transmission" else devSettings.scanner.name,
                             paperLutMode = com.silverlab.film.engine.PaperLutRepository.stageLabel(devSettings.stock, devSettings.scanner),
                             outputLutId = devSettings.outputLutId,
                             recipeId = activeRecipeId,
@@ -634,7 +632,7 @@ private fun SilverLabApp(
                             chemicalPushStops = devSettings.chemicalPushStops,
                             printContrast = devSettings.printContrast,
                             grainScale = devSettings.grainScale,
-                            grainMode = devSettings.grainMode.name,
+                            grainMode = devSettings.effectiveGrainMode.name,
                             halationScale = devSettings.halationScale,
                             scannerWb = devSettings.scannerWb,
                             chromaDenoise = devSettings.chromaDenoise,
@@ -649,7 +647,7 @@ private fun SilverLabApp(
                             gpuBackend = gpuTag,
                             monteCarloRays = usedExportRays.coerceAtLeast(1),
                             developMs = lastDevelopMs,
-                            vkFftMs = if (usedExportVk) com.silverlab.film.engine.VulkanComputeBridge.lastFftMs else 0L,
+                            vkFftMs = 0L,
                             vkGrainMs = if (usedExportVk) com.silverlab.film.engine.VulkanComputeBridge.lastGrainDirMs else 0L,
                             isCrop = isCrop,
                             cropZoom = cropZoom,
@@ -756,7 +754,7 @@ private fun SilverLabApp(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SILVERLAB 0.40.1",
+                    text = "SILVERLAB 0.41.0",
                     color = Color(0xFFE88D4F),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 22.sp,

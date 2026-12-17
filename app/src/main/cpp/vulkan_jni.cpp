@@ -177,8 +177,8 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraGrainDirField(
     jobject outHalfDirectBuf,
     jint width,
     jint height,
-    jintArray intParams,     // [rayCount, isMonochrome, isoRating]
-    jfloatArray floatParams, // [expGain, pushPull, grainStr, cellsAcross, dirStr, clumping, gammaAvg, dRangeAvg]
+    jintArray intParams,     // [rayCount, isMonochrome, originY]
+    jfloatArray floatParams, // grid[4], model[4]
     jobject progressCallback
 ) {
     if (!inHalfDirectBuf || !outHalfDirectBuf || !intParams || !floatParams) return JNI_FALSE;
@@ -202,17 +202,11 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraGrainDirField(
     u.tileY = 0;
     u.rayCount = ip[0];
     u.isMonochrome = ip[1];
-    u.isoRating = ip[2];
-    u.pad0 = 0;
-
-    u.exposureGain = fp[0];
-    u.pushPullStops = fp[1];
-    u.grainStrength = fp[2];
-    u.cellsAcross = fp[3];
-    u.dirStrength = fp[4];
-    u.crystalClumping = fp[5];
-    u.gammaAvg = fp[6];
-    u.dRangeAvg = fp[7];
+    u.reserved[1] = ip[2];
+    for (int i = 0; i < 4; ++i) {
+        u.grid[i] = fp[i];
+        u.model[i] = fp[4+i];
+    }
 
     jmethodID onProgMethod = nullptr;
     if (progressCallback) {

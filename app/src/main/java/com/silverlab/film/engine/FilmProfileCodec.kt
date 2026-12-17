@@ -24,8 +24,10 @@ object FilmProfileCodec {
         buf.get(magic)
         require(String(magic, Charsets.US_ASCII) == MAGIC) { "Bad SLFP magic" }
         val version = buf.int
+        if (version == 2) return PhysicalProfileCodec.decode(bytes)
         require(version == VERSION) { "Unsupported SLFP version $version" }
         val flags = buf.int
+        require(flags in 0..3)
         val curveCount = buf.int
         val sampleCount = buf.int
         require(curveCount in 1..3) { "Unsupported curve count $curveCount" }
@@ -59,6 +61,10 @@ object FilmProfileCodec {
         require(paperParamCount in 0..64) { "Invalid paper param count" }
         require(buf.remaining() >= paperParamCount * 4) { "SLFP paper params truncated" }
         val paperParams = if (paperParamCount > 0) FloatArray(paperParamCount) { buf.float } else null
+        require(!buf.hasRemaining())
+        require(listOf(grainSizeRaw,grainStrengthRaw,paperMidDensityRaw).all { it.isFinite() })
+        require(listOfNotNull(sensitivity,dyeDensity,halation,minimumDensity,grainProfile,paperParams)
+            .all { a -> a.all { it.isFinite() } })
         return FilmProfileData(
             id = "unknown",
             curves = curves,
@@ -80,7 +86,16 @@ object FilmProfileCodec {
     }
 
     /** Decodes and assigns the profile id (the id is not stored inside the binary payload). */
-    fun decode(id: String, bytes: ByteArray): FilmProfileData = decode(bytes).copy(id = id)
+    fun decode(id: String, bytes: ByteArray): FilmProfileData {
+        val p = decode(bytes)
+        if (p.physical != null) {
+            require(p.id == id) { "SLFP2 stock mismatch" }
+            return p
+        }
+        return if (id == "portra160")
+            p.copy(id=id,source="Kodak E-4051 (1-25), Status M",licence="See Kodak E-4051")
+        else p.copy(id=id)
+    }
 
     /** Total encoded size for a profile with [curveCount] curves of [sampleCount] points. */
     fun expectedLength(curveCount: Int, sampleCount: Int, grainProfileCount: Int = 18, paperParams: Int = 6): Int =
@@ -95,10 +110,7 @@ object FilmProfileCodec {
  */
 object FilmProfileRepository {
     private const val DIR = "filmprofiles"
-    val KNOWN_IDS = listOf(
-        "portra400", "gold200", "trix400", "hp5plus400", "vision500t",
-        "cinestill800t", "ektachromee100", "superia400", "acros100"
-    )
+    val KNOWN_IDS = FilmStocks.ALL.mapNotNull { it.profileId }.distinct()
 
     @Volatile private var appContext: Context? = null
     @Volatile private var loaded = false
@@ -115,14 +127,23 @@ object FilmProfileRepository {
         if (loaded) return
         val ctx = appContext ?: return
         for (id in KNOWN_IDS) {
-            try {
-                val bytes = ctx.assets.open("$DIR/$id.slfp").use { it.readBytes() }
-                profiles[id] = FilmProfileCodec.decode(id, bytes)
-            } catch (_: Exception) {
-                missing += id
-            }
+            val p = loadBest(id) { path -> ctx.assets.open(path).use { it.readBytes() } }
+            if (p != null) profiles[id] = p else missing += id
         }
         loaded = true
+    }
+
+    internal fun loadBest(id: String, read: (String) -> ByteArray): FilmProfileData? {
+        for (name in listOf("$DIR/v2/$id.slfp2","$DIR/$id.slfp")) {
+            try {
+                val p = FilmProfileCodec.decode(id,read(name))
+                require((p.physical != null) == name.endsWith(".slfp2"))
+                return p
+            } catch (_: Exception) {
+                // Older installs and invalid containers fall back to v1, then analytic.
+            }
+        }
+        return null
     }
 
     /** Returns the decoded profile for [id], or null when unavailable (fallback to analytic). */

@@ -76,7 +76,8 @@ data class RawFrame(
      * luminance (camera OES stream is brighter than RAW on some phone HALs). Applied by
      * FilmGpuEngine.develop on top of the visible user exposureEv; 0 for manual/imported frames.
      */
-    val autoExposureEv: Float = 0f
+    val autoExposureEv: Float = 0f,
+    val sensorNoise: SensorNoise? = null
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null

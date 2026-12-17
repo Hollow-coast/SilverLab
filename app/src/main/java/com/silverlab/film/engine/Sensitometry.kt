@@ -48,9 +48,6 @@ object Sensitometry {
     const val GRAIN_AMP_CAP_COLOR = 0.88f
     /** Maps the density-domain grain amplitude to the live viewfinder's 8-bit preview output. */
     const val VIEWFINDER_GRAIN_OUTPUT_SCALE = 0.15f
-    const val MONO_DEVELOPED_D_SCALE = 0.52f
-    const val NEGATIVE_DEVELOPED_D_SCALE = 0.44f
-    const val REVERSAL_DEVELOPED_D_SCALE = 0.46f
     const val HALATION_WEIGHT_SOFTNESS = 0.45f
     const val HALATION_GAIN = 0.90f
     /**
@@ -104,7 +101,7 @@ object Sensitometry {
             val x = (logH + HD_PIVOT) * gamma
             return 1f / (1f + exp(-x * sf))
         }
-        val s0 = sig(toe)
+        val s0 = sig(0f) // sig already adds the toe offset, matching logZero in GLSL.
         val s = sig(H)
         return ((s - s0) / maxOf(1f - s0, 1e-4f)).coerceIn(0f, 1f)
     }
@@ -200,19 +197,10 @@ object Sensitometry {
         return floatArrayOf(glowR, glowG + core * 0.22f, glowB + core * 0.08f)
     }
 
-    /** Raw sampled curve density (normalised over the full 24-decade dmin..dmax curve). */
-    private fun sampledRaw(profile: FilmProfileData, channel: Int, H: Float): Float =
-        profile.normalizedDensity(channel, H)
-
-    /**
-     * v0.39.2 anchor for negative sampled profiles: raw sampled density divided by its H=1.0
-     * white point so H->0 reaches the Dmin floor, H=1 maps to white and contrast matches the
-     * analytic H&D curve. Mirrors sampledAnchoredDensity() in the GLSL shaders.
-     */
-    private fun sampledAnchored(profile: FilmProfileData, channel: Int, H: Float): Float {
-        val white = profile.whiteNormalizedDensity()[channel].coerceAtLeast(1e-4f)
-        return (sampledRaw(profile, channel, H) / white).coerceIn(0f, 1f)
-    }
+    // Approximate development by changing the slope in log H around H=1.
+    // Keep the entire normalized density range until the output stage.
+    private fun sampledNegative(profile: FilmProfileData, channel: Int, h: Float, scale: Float) =
+        profile.normalizedDensity(channel, h.coerceAtLeast(0f).pow(scale))
 
     /** JVM mirror of the shaders' 10-band spectral reconstruction (410..680 nm, 30 nm step). */
     fun spectralEmulsionExposure(lin: FloatArray): FloatArray {
@@ -305,7 +293,8 @@ object Sensitometry {
         push: Float = 0f,
         grainScale: Float = 0f,
         grainFluctuation: FloatArray? = null,
-        profile: FilmProfileData? = null
+        profile: FilmProfileData? = null,
+        spectral81: Boolean = false
     ): FloatArray {
         val gains = ColorScience.filmBalanceGains(sceneCct, stock.balanceCct, scannerWb)
         val mult = 2f.pow(exposureEv)
@@ -338,19 +327,20 @@ object Sensitometry {
         // the expectation model (the exact per-pixel gain is evaluated in the shader).
         val grainGain = 1.0f + 0.35f * sigmaR
 
+        val exposure81 = if (spectral81) profile?.physical?.spectrum?.exposure else null
         if (stock.isMonochrome) {
-            // Shader reads specWeights = vec3(uSpectralMatrix[0][0], [1][0], [2][0]) — column 0 of
-            // the row-major stock matrix equals row 0 for all identical-row B&W stocks.
-            val w0 = stock.spectralMatrix[0]
-            val w1 = stock.spectralMatrix[3]
-            val w2 = stock.spectralMatrix[6]
+            val weights = exposure81 ?: stock.spectralMatrix
+            // GLSL indexes [column][row]. toGlMat3 transposes row-major storage.
+            val w0 = weights[0]
+            val w1 = weights[1]
+            val w2 = weights[2]
             val H = maxOf(w0 * lin[0] + w1 * lin[1] + w2 * lin[2], 0f)
-            // v3.4: sampled film profile (1D LUT path); push/pull scales the normalized density.
+            // Sampled negatives use the same log-exposure slope as the GPU.
             var d = if (profile != null) {
                 if (stock.isReversal) {
                     (profile.normalizedDensity(0, H) * samplePushScale).coerceIn(0f, 1f)
                 } else {
-                    sampledAnchored(profile, 0, H)
+                    sampledNegative(profile, 0, H, samplePushScale)
                 }
             } else {
                 hdNormalizedDensity(H, effGamma[0], stock.toeSoftness, stock.shoulderSoftness)
@@ -361,14 +351,15 @@ object Sensitometry {
             return floatArrayOf(d, d, d)
         }
 
-        val rawH = mat3MulVec(stock.spectralMatrix, applySpectralMix(lin))
+        val rawH = if (exposure81 != null) mat3MulVec(exposure81, lin)
+            else mat3MulVec(stock.spectralMatrix, applySpectralMix(lin))
         val H = floatArrayOf(maxOf(rawH[0], 0f), maxOf(rawH[1], 0f), maxOf(rawH[2], 0f))
         fun curveDensity(exposure: FloatArray): FloatArray = FloatArray(3) { c ->
             if (profile != null) {
                 if (stock.isReversal) {
                     (profile.normalizedDensity(c, exposure[c]) * samplePushScale).coerceIn(0f, 1f)
                 } else {
-                    sampledAnchored(profile, c, exposure[c])
+                    sampledNegative(profile, c, exposure[c], samplePushScale)
                 }
             } else {
                 hdNormalizedDensity(exposure[c], effGamma[c], stock.toeSoftness, stock.shoulderSoftness)
@@ -405,10 +396,10 @@ object Sensitometry {
         printContrast: Float = 1f,
         viewAsNegative: Boolean = false,
         profile: FilmProfileData? = null,
-        paperLut: PaperLutPair? = null
+        paperLut: PaperLutPair? = null,
+        spectral81: Boolean = false
     ): FloatArray {
         val pushPos = maxOf(push, 0f)
-        val pushScale = maxOf(1f + PUSH_GAMMA_PER_STOP * push, PUSH_GAMMA_MIN_SCALE)
         val effDMin = floatArrayOf(
             stock.dMinR + PUSH_DMIN_PER_STOP * pushPos,
             stock.dMinG + PUSH_DMIN_PER_STOP * pushPos,
@@ -431,19 +422,13 @@ object Sensitometry {
         )
 
         if (viewAsNegative) {
-            if (stock.isMonochrome) {
-                val physicalD = effDMin[0] + d[0] * (effDMax[0] - effDMin[0]) * MONO_DEVELOPED_D_SCALE
-                val v = 10f.pow(-physicalD)
-                return floatArrayOf(v * 0.97f, v * 0.98f, v * 1.00f)
-            }
-            val scale = if (stock.isReversal) REVERSAL_DEVELOPED_D_SCALE else NEGATIVE_DEVELOPED_D_SCALE
             return FloatArray(3) { c ->
-                val filmD = if (stock.isReversal) {
-                    effDMin[c] + (1f - d[c]) * (effDMax[c] - effDMin[c]) * scale
-                } else {
-                    effDMin[c] + d[c] * (effDMax[c] - effDMin[c]) * scale
-                }
-                10f.pow(-filmD)
+                val layer = if (stock.isMonochrome) 0 else c
+                val curve = profile?.curveForChannel(layer)
+                val lo = curve?.let { it.densityMin + PUSH_DMIN_PER_STOP * pushPos } ?: effDMin[layer]
+                val hi = curve?.let { it.densityMax + PUSH_DMAX_PER_STOP * push } ?: effDMax[layer]
+                val dye = if (stock.isReversal) 1f - d[layer] else d[layer]
+                10f.pow(-(lo + dye * (hi - lo)))
             }
         }
 
@@ -452,8 +437,12 @@ object Sensitometry {
         if (paperLut != null) {
             val cal = paperLut.computeEnlargerCalibration(profile)
             val aboveBase = FloatArray(3) { c -> d[c].coerceIn(0f, 1f) * cal.densityScale[c] }
-            val rawLogE = paperLut.c1.sampleRgb(aboveBase[0], aboveBase[1], aboveBase[2])
-            val logE = FloatArray(3) { c -> rawLogE[c] + cal.printerBias[c] }
+            val spectral = if (spectral81) profile?.spectralPrint?.takeIf { it.scannerId == scanner.id } else null
+            val offset = spectral?.logExposure(aboveBase) ?: run {
+                val raw = paperLut.c1.sampleRgb(aboveBase[0], aboveBase[1], aboveBase[2])
+                FloatArray(3) { raw[it] + cal.printerBias[it] - cal.midLogE[it] }
+            }
+            val logE = FloatArray(3) { cal.midLogE[it] + printContrast*offset[it] }
             val lin = paperLut.c2.sampleRgb(logE[0], logE[1], logE[2])
             return FloatArray(3) { c ->
                 val v = (maxOf(lin[c], 0f) - cal.paperFloor[c]) / maxOf(1f - cal.paperFloor[c], 0.1f)
@@ -461,15 +450,16 @@ object Sensitometry {
             }
         }
 
-        var geScalar = GAMMA_SCALE * maxOf(scanner.paperGamma * printContrast, PAPER_GAMMA_MIN)
-        if (profile != null && !stock.isReversal) geScalar *= pushScale
-        var crush = scanner.blackPointCrush.coerceIn(0f, 0.6f)
-        val roll = scanner.shoulderRoll.coerceIn(0f, 1f)
-        var lift = scanner.shadowLift.coerceIn(0f, 0.25f)
-        if (stock.isReversal) {
-            crush *= REVERSAL_CRUSH_SCALE
-            lift = (lift + REVERSAL_BASE_LIFT).coerceIn(0f, 0.25f)
+        // Scanner white calibration belongs only to the analytic print.
+        if (profile != null && !stock.isReversal) {
+            val white = profile.whiteNormalizedDensity()
+            for (c in 0..2) d[c] = (d[c] / white[c].coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
         }
+        val geScalar = GAMMA_SCALE * maxOf(scanner.paperGamma * printContrast, PAPER_GAMMA_MIN)
+        // densityToPrint applies the E-6 base lift and crush adjustment once.
+        val crush = scanner.blackPointCrush.coerceIn(0f, 0.6f)
+        val roll = scanner.shoulderRoll.coerceIn(0f, 1f)
+        val lift = scanner.shadowLift.coerceIn(0f, 0.25f)
 
         if (stock.isMonochrome) {
             val dWhite = if (profile != null) {
@@ -536,7 +526,8 @@ object Sensitometry {
         grainFluctuation: FloatArray? = null,
         viewAsNegative: Boolean = false,
         profile: FilmProfileData? = null,
-        paperLut: PaperLutPair? = null
+        paperLut: PaperLutPair? = null,
+        spectral81: Boolean = false
     ): FloatArray {
         // Halation is added before film balance in the Darkroom shader (after scattering). Here the
         // contribution is computed in scene-linear exposure units, so divide out the EV multiplier
@@ -547,8 +538,8 @@ object Sensitometry {
             val undoEv = 2f.pow(-exposureEv)
             for (c in 0..2) lin[c] = maxOf(lin[c] + glow[c] * undoEv, 0f)
         }
-        val d = developedDensity(lin, stock, sceneCct, scannerWb, exposureEv, push, grainScale, grainFluctuation, profile)
-        val linearOut = stage2ToLinear(d, stock, scanner, exposureEv, push, printContrast, viewAsNegative, profile, paperLut)
+        val d = developedDensity(lin, stock, sceneCct, scannerWb, exposureEv, push, grainScale, grainFluctuation, profile, spectral81)
+        val linearOut = stage2ToLinear(d, stock, scanner, exposureEv, push, printContrast, viewAsNegative, profile, paperLut, spectral81)
         return floatArrayOf(
             linearToSrgb(linearOut[0]),
             linearToSrgb(linearOut[1]),
@@ -584,7 +575,7 @@ object Sensitometry {
             if (stock.isReversal) {
                 (profile.normalizedDensity(channel, h * gains[channel]) * pushScale).coerceIn(0f, 1f)
             } else {
-                sampledAnchored(profile, channel, h * gains[channel])
+                sampledNegative(profile, channel, h * gains[channel], pushScale)
             }
         } else {
             hdNormalizedDensity(h * gains[channel], effGamma, stock.toeSoftness, stock.shoulderSoftness)
@@ -602,15 +593,16 @@ object Sensitometry {
                 if (channel == 1) aboveBase else cal.densityScale[1] * 0.5f,
                 if (channel == 2) aboveBase else cal.densityScale[2] * 0.5f
             )
-            val logE = FloatArray(3) { c -> rawLogE[c] + cal.printerBias[c] }
+            val logE = FloatArray(3) { c -> cal.midLogE[c] + printContrast * (rawLogE[c] + cal.printerBias[c] - cal.midLogE[c]) }
             val lin = paperLut.c2.sampleRgb(logE[0], logE[1], logE[2])
             val v = (maxOf(lin[channel], 0f) - cal.paperFloor[channel]) / maxOf(1f - cal.paperFloor[channel], 0.1f)
             return linearToSrgb(v.coerceIn(0f, 1f))
         }
         val geBase = GAMMA_SCALE * maxOf(scanner.paperGamma * printContrast, PAPER_GAMMA_MIN)
-        val ge = if (profile != null && !stock.isReversal) geBase * pushScale else geBase
+        val printD = if (profile != null && !stock.isReversal)
+            dn / profile.whiteNormalizedDensity()[channel].coerceAtLeast(1e-4f) else dn
         val p = densityToPrint(
-            dn, dWhite, effDMin, effDMax, ge,
+            printD, dWhite, effDMin, effDMax, geBase,
             scanner.blackPointCrush, scanner.shoulderRoll, scanner.shadowLift, stock.isReversal
         )
         return linearToSrgb(p)

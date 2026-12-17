@@ -1006,48 +1006,34 @@ bool VulkanEngine::runUltraGrainDirField(
         return false;
     }
 
-    constexpr int TILE = 512;
-    const int tilesX = (width + TILE - 1) / TILE;
-    const int tilesY = (height + TILE - 1) / TILE;
-    const int totalTiles = tilesX * tilesY;
-    int doneTiles = 0;
-
-    VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-
-    for (int ty = 0; ty < tilesY; ++ty) {
-        for (int tx = 0; tx < tilesX; ++tx) {
-            const int originX = tx * TILE;
-            const int originY = ty * TILE;
-            const int tileW = std::min(TILE, width - originX);
-            const int tileH = std::min(TILE, height - originY);
-
-            GrainDirUniforms tileParams = baseParams;
-            tileParams.width = width;
-            tileParams.height = height;
-            tileParams.tileX = originX;
-            tileParams.tileY = originY;
-            std::memcpy(uboMapped, &tileParams, sizeof(tileParams));
-
-            vkResetCommandBuffer_(cmd, 0);
-            vkBeginCommandBuffer_(cmd, &cbbi);
-            vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeline_);
-            vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeLayout_, 0, 1, &ds, 0, nullptr);
-            vkCmdDispatch_(cmd, (tileW + 15) / 16, (tileH + 15) / 16, 1);
-            vkEndCommandBuffer_(cmd);
-
-            if (!submitAndWait(cmd)) {
-                vkUnmapMemory_(device_, uboMem);
-                LOGE("GrainDir tile (%d,%d) failed", tx, ty);
-                cleanup();
-                return false;
-            }
-            ++doneTiles;
-            if (progressCb) {
-                progressCb(static_cast<float>(doneTiles) / static_cast<float>(totalTiles));
-            }
-        }
-    }
+    // The host already bounds the input to a 16 MiB strip. Every invocation
+    // writes a distinct pixel and uses the absolute row offset in baseParams.
+    // Dispatch the strip once instead of serializing 512-wide tiles on a fence.
+    GrainDirUniforms params = baseParams;
+    params.width = width;
+    params.height = height;
+    params.tileX = params.tileY = 0;
+    std::memcpy(uboMapped, &params, sizeof(params));
     vkUnmapMemory_(device_, uboMem);
+
+    VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                  VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+    if (vkBeginCommandBuffer_(cmd, &cbbi) != VK_SUCCESS) {
+        cleanup();
+        return false;
+    }
+    vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeline_);
+    vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, grainDirPipeLayout_, 0, 1, &ds, 0, nullptr);
+    vkCmdDispatch_(cmd, (width + 15) / 16, (height + 15) / 16, 1);
+    VkMemoryBarrier visible{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier_(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                          0, 1, &visible, 0, nullptr, 0, nullptr);
+    if (vkEndCommandBuffer_(cmd) != VK_SUCCESS || !submitAndWait(cmd)) {
+        cleanup();
+        return false;
+    }
+    if (progressCb) progressCb(1.0f);
 
     {
         void* mapped = nullptr;

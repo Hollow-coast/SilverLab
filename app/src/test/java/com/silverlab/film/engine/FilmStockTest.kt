@@ -9,6 +9,21 @@ import org.junit.Test
 class FilmStockTest {
 
     @Test
+    fun foundationRecipesMatchFavorites() {
+        val favorites = FilmStocks.DARKROOM_FAVORITES
+        assertEquals(listOf("portra400","ektar100","vision500t","velvia50","hp5plus400","tmax100"),
+            favorites.map { it.profileId })
+        assertEquals(favorites, LabRecipes.FOUNDATION.map { it.settings.stock })
+        for (recipe in LabRecipes.FOUNDATION) with(recipe.settings) {
+            assertEquals(GrainMode.PHYSICAL, grainMode)
+            assertEquals(1f, grainScale, 0f)
+            assertEquals(0f, exposureEv, 0f)
+            assertEquals(0f, chemicalPushStops, 0f)
+            assertFalse(ultraHdrEnabled || vintageLensEnabled || outputLutId != null)
+        }
+    }
+
+    @Test
     fun identifiersAreUniqueAcrossCatalogues() {
         assertEquals(FilmStocks.ALL.size, FilmStocks.ALL.map { it.id }.distinct().size)
         assertEquals(ScannerProfiles.ALL.size, ScannerProfiles.ALL.map { it.id }.distinct().size)
@@ -24,8 +39,8 @@ class FilmStockTest {
             assertTrue("${s.id}: Dmax must exceed Dmin", s.dMaxR > s.dMinR && s.dMaxG > s.dMinG && s.dMaxB > s.dMinB)
             assertTrue("${s.id}: gamma", s.gammaR in 0.3f..1.2f && s.gammaG in 0.3f..1.2f && s.gammaB in 0.3f..1.2f)
             assertTrue("${s.id}: ISO", s.isoRating in 25..3200)
-            assertTrue("${s.id}: RMS", s.rmsGranularity in 5..30)
-            assertTrue("${s.id}: grainStrength", s.grainStrength in 0.02f..0.6f)
+            assertTrue("${s.id}: RMS", s.rmsGranularity in 4..30)
+            assertTrue("${s.id}: grainStrength", s.grainStrength in 0.01f..0.6f)
             assertTrue("${s.id}: crystalRadius", s.crystalRadius in 0.3f..2.5f)
             assertTrue("${s.id}: clumping", s.crystalClumping in 0f..1f)
             assertTrue("${s.id}: toe/shoulder", s.toeSoftness in 0f..1f && s.shoulderSoftness in 0f..1f)
@@ -115,5 +130,16 @@ class FilmStockTest {
         assertTrue(FilmFormat.HALF_FRAME.grainCellsScale < 1f)
         assertEquals(56f / 24f, FilmFormat.SQUARE_120.grainCellsScale, 1e-5f)
         assertTrue(FilmFormat.LARGE_45.grainCellsScale > FilmFormat.MEDIUM_67.grainCellsScale)
+    }
+
+    @Test fun diffuseGranularityReferences() {
+        val expected = mapOf("fuji_superia_200" to 4, "fuji_superia_400" to 4, "fuji_pro_400h" to 4,
+            "kodak_tmax_100" to 8, "kodak_trix_400" to 17, "fuji_provia_100f" to 8,
+            "fuji_velvia_50" to 9, "kodachrome_64" to 10, "kodak_ektachrome_e100" to 8)
+        for ((id,value) in expected) {
+            val stock = FilmStocks.ALL.single { it.id == id }
+            assertTrue(id, stock.rmsGranularity == value)
+            if (value == 4) assertTrue(id, stock.grainStrength in 0.01f..0.02f)
+        }
     }
 }

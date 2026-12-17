@@ -285,9 +285,9 @@ class GlViewfinderView(
         if (lutId.startsWith("latent:")) {
             val lp = LatentProfileRepository.profileForId(lutId.removePrefix("latent:"))
             if (lp != null) {
-                val idx = lp.tableIndexForEv(ds.exposureEv)
-                lut = lp.exposureTables[idx]
-                key = "latent:${lp.id}:$idx"
+                val ev = ds.exposureEv
+                lut = lp.lutAtEv(ev)
+                key = "latent:${lp.id}:$ev"
             }
         } else {
             lut = Lut3DRepository.lutForId(lutId)
@@ -370,6 +370,9 @@ class GlViewfinderView(
         // v3.4: sampled film profile (1D curve LUT) + optional sampled paper LUT stage
         val profile = FilmProfileRepository.profileFor(s)
         val hasSampled = ensureCurveLut(profile)
+        val scan = com.silverlab.film.engine.ScanCalibration.matrix(ds, profile)
+        GLES30.glUniform1i(loc("uInspectD65"), if (scan != null) 1 else 0)
+        if (scan != null) GLES30.glUniformMatrix3fv(loc("uScanNetD"), 1, false, toGlMat3(scan), 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveLutTex)
         GLES30.glUniform1i(loc("uCurveLut"), 2)
@@ -379,6 +382,8 @@ class GlViewfinderView(
         if (hasSampled && profile != null) {
             val wv = profile.whiteNormalizedDensity()
             GLES30.glUniform3f(loc("uDWhiteRaw"), wv[0], wv[1], wv[2])
+            GLES30.glUniform3fv(loc("uCurveMin"), 1, FloatArray(3) { profile.curveForChannel(it).densityMin }, 0)
+            GLES30.glUniform3fv(loc("uCurveMax"), 1, FloatArray(3) { profile.curveForChannel(it).densityMax }, 0)
         } else {
             GLES30.glUniform3f(loc("uDWhiteRaw"), 0f, 0f, 0f)
         }
@@ -403,6 +408,7 @@ class GlViewfinderView(
             GLES30.glUniform1f(loc("uC2N"), paperLutN2.toFloat())
             GLES30.glUniform3f(loc("uPaperDensityScale"), cal.densityScale[0], cal.densityScale[1], cal.densityScale[2])
             GLES30.glUniform3f(loc("uPaperPrinterBias"), cal.printerBias[0], cal.printerBias[1], cal.printerBias[2])
+            GLES30.glUniform3fv(loc("uPaperMidLogE"), 1, cal.midLogE, 0)
             GLES30.glUniform3f(loc("uPaperFloor"), cal.paperFloor[0], cal.paperFloor[1], cal.paperFloor[2])
         }
 
@@ -518,6 +524,8 @@ class GlViewfinderView(
 
             uniform int uIsMono;
             uniform int uIsReversal;
+            uniform mat3 uScanNetD;
+            uniform int uInspectD65;
             uniform int uViewAsNegative;
             uniform float uExposureEv;
             uniform vec3 uFilmBalance;
@@ -543,6 +551,7 @@ class GlViewfinderView(
             uniform vec3 uC2InHi;
             uniform float uC1N;
             uniform float uC2N;
+            uniform vec3 uCurveMin, uCurveMax, uPaperMidLogE;
             uniform vec3 uPaperDensityScale;
             uniform vec3 uPaperPrinterBias;
             uniform vec3 uPaperFloor;
@@ -581,16 +590,15 @@ class GlViewfinderView(
                 return clamp(sampledCurveRaw(H, row) * uPushScale, 0.0, 1.0);
             }
 
-            float sampledAnchoredDensity(float H, int row) {
-                float dw = (row == 0) ? uDWhiteRaw.r : ((row == 1) ? uDWhiteRaw.g : uDWhiteRaw.b);
-                return clamp(sampledCurveRaw(H, row) / max(dw, 1e-4), 0.0, 1.0);
+            float sampledNegativeDensity(float H, int row) {
+                return sampledCurveRaw(pow(max(H, 0.0), uPushScale), row);
             }
 
-            vec3 lookupPaperLut(vec3 anchoredD) {
-                vec3 aboveBase = clamp(anchoredD, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
+            vec3 lookupPaperLut(vec3 developedDensity) {
+                vec3 aboveBase = clamp(developedDensity, vec3(0.0), vec3(1.0)) * uPaperDensityScale;
                 vec3 t1 = clamp((aboveBase - uC1InLo) / max(uC1InHi - uC1InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
                 t1 = (t1 * (uC1N - 1.0) + 0.5) / max(uC1N, 1.0);
-                vec3 logE = texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias;
+                vec3 logE = uPaperMidLogE + uPrintContrast * (texture(uPaperLutC1, t1.bgr).rgb + uPaperPrinterBias - uPaperMidLogE);
                 vec3 t2 = clamp((logE - uC2InLo) / max(uC2InHi - uC2InLo, vec3(1e-6)), vec3(0.0), vec3(1.0));
                 t2 = (t2 * (uC2N - 1.0) + 0.5) / max(uC2N, 1.0);
                 vec3 rawPrint = max(texture(uPaperLutC2, t2.bgr).rgb, vec3(0.0));
@@ -679,7 +687,7 @@ class GlViewfinderView(
                 if (uHasSampledProfile == 1) {
                     return (uIsReversal == 1)
                         ? vec3(sampledCurveDensity(H.r, 0), sampledCurveDensity(H.g, 1), sampledCurveDensity(H.b, 2))
-                        : vec3(sampledAnchoredDensity(H.r, 0), sampledAnchoredDensity(H.g, 1), sampledAnchoredDensity(H.b, 2));
+                        : vec3(sampledNegativeDensity(H.r, 0), sampledNegativeDensity(H.g, 1), sampledNegativeDensity(H.b, 2));
                 }
                 return hdNormalizedDensity(H, effGamma);
             }
@@ -817,7 +825,6 @@ class GlViewfinderView(
                     vec3 effDMin = uDMin + vec3(${Sensitometry.PUSH_DMIN_PER_STOP} * max(uChemicalPush, 0.0));
                     vec3 effDMax = uDMax + vec3(${Sensitometry.PUSH_DMAX_PER_STOP} * uChemicalPush);
                     float geScalar = ${Sensitometry.GAMMA_SCALE} * max(uPaperGamma * uPrintContrast, ${Sensitometry.PAPER_GAMMA_MIN});
-                    if (uHasSampledProfile == 1 && uIsReversal == 0) geScalar *= uPushScale;
                     float crush = clamp(uBlackCrush, 0.0, 0.6);
                     float roll = clamp(uScannerShoulder, 0.0, 1.0);
                     float lift = clamp(uShadowLift, 0.0, 0.25);
@@ -828,12 +835,11 @@ class GlViewfinderView(
 
                     float monoD = 0.0;
                     vec3 colorD = vec3(0.0);
-                    float pushScale = max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE});
                     if (uIsMono == 1) {
                         vec3 specW = vec3(uSpectralMat[0][0], uSpectralMat[1][0], uSpectralMat[2][0]);
                         float H = max(dot(lin, specW), 0.0);
                         monoD = (uHasSampledProfile == 1)
-                            ? ((uIsReversal == 1) ? sampledCurveDensity(H, 0) : sampledAnchoredDensity(H, 0))
+                            ? ((uIsReversal == 1) ? sampledCurveDensity(H, 0) : sampledNegativeDensity(H, 0))
                             : hdNormalizedDensity(vec3(H), effGamma).r;
                     } else {
                         // v0.39.2: same 10-band spectral blend constant as the Darkroom/export shader
@@ -845,23 +851,30 @@ class GlViewfinderView(
                     }
 
                     if (uViewAsNegative == 1) {
-                        // Light-table inspection matching Sensitometry.stage2ToLinear().
-                        if (uIsMono == 1) {
-                            float physicalD = effDMin.r + monoD * (effDMax.r - effDMin.r) * ${Sensitometry.MONO_DEVELOPED_D_SCALE};
-                            outCol = linearToSrgb(pow(10.0, -physicalD) * vec3(0.97, 0.98, 1.00));
-                        } else {
-                            vec3 filmD;
-                            if (uIsReversal == 1) {
-                                filmD = effDMin + (vec3(1.0) - colorD) * (effDMax - effDMin) * ${Sensitometry.REVERSAL_DEVELOPED_D_SCALE};
-                            } else {
-                                filmD = effDMin + colorD * (effDMax - effDMin) * ${Sensitometry.NEGATIVE_DEVELOPED_D_SCALE};
-                            }
-                            outCol = linearToSrgb(pow(vec3(10.0), -filmD));
+                        vec3 lo = effDMin;
+                        vec3 hi = effDMax;
+                        if (uHasSampledProfile == 1) {
+                            lo += uCurveMin - uDMin;
+                            hi += uCurveMax - uDMax;
                         }
+                        vec3 dye = (uIsMono == 1 ? vec3(monoD) : colorD);
+                        if (uIsReversal == 1) dye = vec3(1.0) - dye;
+                        vec3 filmD = mix(lo, hi, dye);
+                        if (uIsMono == 1) filmD = filmD.rrr;
+                        if (uInspectD65 == 1) {
+                        vec3 t = pow(vec3(10.0), -(uScanNetD * (filmD - lo)));
+                        // Linear Rec.2020 transmission -> linear display sRGB, D65 white.
+                        outCol = linearToSrgb(mat3(1.660491,-0.124550,-0.018151,
+                            -0.587641,1.132900,-0.100579, -0.072850,-0.008349,1.118730) * t);
+                    } else {
+                        outCol = linearToSrgb(pow(vec3(10.0), -filmD));
+                    }
                     } else if (uHasPaperLut == 1) {
                         outCol = linearToSrgb(lookupPaperLut(colorD));
                     } else if (uIsMono == 1) {
-                        float dMono = clamp(monoD, 0.0, 1.0);
+                        float printD = monoD;
+                        if (uHasSampledProfile == 1 && uIsReversal == 0) printD /= max(uDWhiteRaw.r, 1e-4);
+                        float dMono = clamp(printD, 0.0, 1.0);
                         float dWhite = (uHasSampledProfile == 1)
                             ? ((uIsReversal == 1) ? 0.0 : 1.0)
                             : hdNormalizedDensity(vec3(1.0), effGamma).r;
@@ -875,7 +888,9 @@ class GlViewfinderView(
                         vec3 dWhite = (uHasSampledProfile == 1)
                             ? ((uIsReversal == 1) ? vec3(0.0) : vec3(1.0))
                             : hdNormalizedDensity(vec3(1.0), effGamma);
-                        vec3 dUnmixed = dyeUnmixDensity(clamp(colorD, vec3(0.0), vec3(1.0)));
+                        vec3 printD = colorD;
+                        if (uHasSampledProfile == 1 && uIsReversal == 0) printD /= max(uDWhiteRaw, 1e-4);
+                        vec3 dUnmixed = dyeUnmixDensity(clamp(printD, vec3(0.0), vec3(1.0)));
                         vec3 p = densityToPrint(dUnmixed, dWhite, effDMin, effDMax, vec3(geScalar), crush, roll, lift, uIsReversal);
                         p = max(uScannerMat * p, vec3(0.0));
 

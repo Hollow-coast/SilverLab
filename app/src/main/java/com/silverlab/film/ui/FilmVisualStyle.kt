@@ -340,7 +340,8 @@ fun StyledFilmStockCard(
     stock: FilmStock,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favorite: Boolean = false
 ) {
     val pal = FilmVisualStyle.forStock(stock)
     val bgBrush = Brush.linearGradient(
@@ -378,7 +379,7 @@ fun StyledFilmStockCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${stock.process} • ISO ${stock.isoRating}",
+                text = (if (favorite) "★ " else "") + "${stock.process} • ISO ${stock.isoRating}",
                 color = pal.accent.copy(alpha = 0.90f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 8.5.sp,
@@ -386,7 +387,7 @@ fun StyledFilmStockCard(
             )
             Spacer(Modifier.height(1.dp))
             Text(
-                text = "RMS ${stock.rmsGranularity} • ${FilmProfileRepository.statusLabel(stock)}",
+                text = "RMS ≈${stock.rmsGranularity} • ${FilmProfileRepository.statusLabel(stock)}",
                 color = Color(0xFF9E9EAA),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 8.sp,

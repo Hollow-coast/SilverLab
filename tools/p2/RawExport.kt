@@ -1,0 +1,85 @@
+package com.silverlab.film
+
+import android.content.Context
+import android.content.ContentUris
+import android.provider.MediaStore
+import android.util.Log
+import com.silverlab.film.engine.*
+import com.silverlab.film.raw.DngDecoder
+import com.silverlab.film.storage.GalleryExporter
+import java.io.File
+import java.nio.ByteBuffer
+
+// Requires an explicit "raw" extra and a public fixture copied to the probe sandbox.
+fun Context.rawExport(gpu: FilmGpuEngine, vk:Boolean, spectrum:Boolean = false) {
+    val tag=if(vk) "VULKAN" else "GLES"
+    val t=android.os.SystemClock.elapsedRealtime()
+    val frame=DngDecoder.decodeFromFile(File(filesDir,"full.dng"))
+    check(frame.bayerData?.size==frame.width*frame.height)
+    Log.i("RawExport","$tag Bayer ${frame.width}x${frame.height} rotation=${frame.rotationDegrees}")
+    val settings=DevelopmentSettings(grainScale=1f,halationScale=1f,spectral81=spectrum, scanner=if(spectrum) ScannerProfiles.KODAK_ENDURA_PREMIER_LUT else ScannerProfiles.FRONTIER_SP3000)
+    Log.i("RawExport","spectrum=$spectrum noise=${frame.sensorNoise?.chroma(frame)?.contentToString()}")
+    if (spectrum) {
+        check(frame.sensorNoise != null)
+        for (stock in FilmStocks.DARKROOM_FAVORITES) {
+            val model = checkNotNull(FilmProfileRepository.profileFor(stock)?.physical?.spectrum)
+            check((model.dyeTexture == null) == stock.isMonochrome)
+            val panel = FilmProfileRepository.profileFor(stock)?.spectralPrint
+            if (stock.profileId in listOf("portra400","vision500t")) {
+                val scanner = ScannerProfiles.ALL.single { it.id == checkNotNull(panel).scannerId }
+                check(PaperLutRepository.renderPairFor(stock,scanner) != null)
+                fun hash(enabled:Boolean):Int {
+                    val opts = settings.copy(stock=stock, scanner=scanner, spectral81=enabled, grainScale=0f)
+                    val b = checkNotNull(gpu.develop(frame,opts,maxDimension=256,monteCarloRays=2,useVulkanUltraLab=false)).bitmap
+                    val data = IntArray(b.width*b.height)
+                    b.getPixels(data,0,b.width,0,0,b.width,b.height)
+                    check(data.any { it != data.first() })
+                    return data.contentHashCode()
+                }
+                val prev=hash(false)
+                val now=hash(true)
+                check(prev!=now)
+                Log.i("RawExport","print=${scanner.id} old=$prev new=$now")
+            }
+            val test = settings.copy(stock=stock,viewAsNegative=true,grainScale=0f)
+            val preview = checkNotNull(gpu.develop(frame,test,maxDimension=256,monteCarloRays=2,useVulkanUltraLab=false)).bitmap
+            val pixels = IntArray(preview.width*preview.height)
+            preview.getPixels(pixels,0,preview.width,0,0,preview.width,preview.height)
+            check(pixels.any { it != pixels[0] })
+            Log.i("RawExport","negative=${stock.profileId} hash=${pixels.contentHashCode()}")
+        }
+    }
+    val start=android.os.SystemClock.elapsedRealtime()
+    val bitmap=checkNotNull(gpu.develop(frame,settings,maxDimension=DeviceTier.detect(this).saveDimension(frame.width,frame.height),
+        monteCarloRays=16,useVulkanUltraLab=vk)).bitmap
+    val rendered=android.os.SystemClock.elapsedRealtime()
+    Log.i("RawExport","actual=${gpu.lastGrainBackend} ${bitmap.width}x${bitmap.height} decode=${start-t} render=${rendered-start}")
+    check(gpu.lastGrainBackend.name==tag)
+    check(bitmap.width*bitmap.height==frame.width*frame.height)
+    gpu.releaseFrameCache()
+    val name=GalleryExporter.saveToGallery(this,bitmap,settings.stock.id,false)
+    val exported=android.os.SystemClock.elapsedRealtime()
+    val collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val uri=contentResolver.query(collection,arrayOf("_id"),"_display_name=?",arrayOf(name),null)!!.use {
+        check(it.count==1 && it.moveToFirst())
+        ContentUris.withAppendedId(collection,it.getLong(0))
+    }
+    try {
+        val jpeg=File(filesDir,"$tag.jpg")
+        contentResolver.openInputStream(uri)!!.use { src -> jpeg.outputStream().use { src.copyTo(it) } }
+        Log.i("RawExport","$tag JPEG bytes=${jpeg.length()} save=${exported-rendered} ms")
+    } finally {
+        check(contentResolver.delete(uri,null,null)==1)
+    }
+    File(filesDir,"$tag.rgb").outputStream().buffered().use { out ->
+        val row=IntArray(bitmap.width)
+        val bytes=ByteBuffer.allocate(row.size*4)
+        repeat(bitmap.height) { y ->
+            bitmap.getPixels(row,0,row.size,0,y,row.size,1)
+            bytes.asIntBuffer().put(row)
+            out.write(bytes.array())
+        }
+    }
+    bitmap.recycle()
+    Log.i("RawExport","$tag DONE")
+}

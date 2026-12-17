@@ -1,0 +1,10 @@
+HP5 Plus EI 1600 (+2) single-pass grain measurements
+Pontus Fyhr, grainifier, CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+https://doi.org/10.5281/zenodo.22170495
+https://github.com/grainifier/grainifier/blob/671c52f5c674bd7bfe19473f1dfe1f1f37292e91/grainifier/profiles/hp5-plus-ei1600-1pass.json
+
+SilverLab derived a common-channel sigma curve and separable five-tap
+filters from 22 density bins measured on 114 Nikon Coolscan V ED scans
+at 4000 dpi. Scanner coordinates and developer process matter. These
+statistics do not characterize box-speed HP5 Plus or other stocks.

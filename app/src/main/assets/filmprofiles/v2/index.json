@@ -1,0 +1,242 @@
+{
+  "acros100": {
+    "sha256": "356ea4b4035c5ccf9fc66e6a247efef4c9186c256b4ec2e98f00470d73e4ce9c",
+    "bytes": 24002,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "cinestill800t": {
+    "sha256": "b736c6bf6bd9db9b1f078cb35d3a6a5c51592ec3c53ce03f671d7b17522d61f5",
+    "bytes": 12492,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "delta3200": {
+    "sha256": "672bc58527aad5717f91648daf3e1c6d299c187f278be96132641bb3133b359b",
+    "bytes": 24004,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "ektachromee100": {
+    "sha256": "6429717c4f1a0502d679305b81f8bc9b3658589a598914b0c5d1e917ca1fda9b",
+    "bytes": 22454,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "ektar100": {
+    "sha256": "069cb6866f863b29fbe74718736a80ec74b4a3384b64323e1f2fd350d68a05c4",
+    "bytes": 21704,
+    "blocks": [
+      "META",
+      "CORE",
+      "SCAN",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "DYES",
+      "BASE",
+      "CMFS",
+      "HREF",
+      "MTFR",
+      "PROV"
+    ]
+  },
+  "fp4plus125": {
+    "sha256": "556ebd34dda676ec9dbf34c8e8dd9d33db46689fec30571e771ef57ff7c97cca",
+    "bytes": 24006,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "gold200": {
+    "sha256": "7d5538779968b282e9debd6e025701aef7e4dceabe73121e2ee046646d40ab38",
+    "bytes": 12648,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "hp5plus400": {
+    "sha256": "9e3cfd240e8f2c06c8a3ce62de2d228bd826f8debe3546aaafd2cd9ac0c055b9",
+    "bytes": 28982,
+    "blocks": [
+      "META",
+      "CORE",
+      "ACF1",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "HREF",
+      "PROV"
+    ]
+  },
+  "kodachrome64": {
+    "sha256": "872e2d423df2478f2c5fa24b5bc5913467370197c053052812b67282ba4029fa",
+    "bytes": 22450,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "portra400": {
+    "sha256": "415faea1ddeeb239678ef2fb2113ff373e78a8fb656d2d4da8af4e4abdb0fa58",
+    "bytes": 23692,
+    "blocks": [
+      "META",
+      "CORE",
+      "SCAN",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "DYES",
+      "BASE",
+      "CMFS",
+      "E407",
+      "PCAL",
+      "HREF",
+      "MTFR",
+      "PROV"
+    ]
+  },
+  "pro400h": {
+    "sha256": "0baf9f70c081b8f0716a075993db6811b62fad4801a52e0dc2e7370dc0d5fc77",
+    "bytes": 12480,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "provia100f": {
+    "sha256": "3f6ab7f0e4570ca660e107ba022c3324f5b916397484f00481d3fa8e49fd0482",
+    "bytes": 22446,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "superia200": {
+    "sha256": "a5e8d32431b16ed7e7a8c4f7af02d76c45ecd21e2c0f5d96850a00100d99a060",
+    "bytes": 12654,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "superia400": {
+    "sha256": "f4a36051044ad129f61b170fd6409a4df54956ceccdad8283d958b51a150b52c",
+    "bytes": 12654,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "tmax100": {
+    "sha256": "9fe51bef5b0366728ac731d8f0b370544cc2cec579243892d2ea6bd321279d27",
+    "bytes": 28872,
+    "blocks": [
+      "META",
+      "CORE",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "HREF",
+      "MTFR",
+      "RMS4",
+      "PROV"
+    ]
+  },
+  "trix400": {
+    "sha256": "4ecb70309bb06fbc423fc99290385690fa8d41d8e18cb4cfd89abf54c10d4766",
+    "bytes": 24000,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "ultramax400": {
+    "sha256": "fd0cf3196baf7f6862d17eaa59964141e8a87cb94422645483ebaee979a700fa",
+    "bytes": 12656,
+    "blocks": [
+      "META",
+      "CORE",
+      "PROV"
+    ]
+  },
+  "velvia50": {
+    "sha256": "c00b726aa2664ace40a870a1187cd252fd79aaaa461ed4a0094461017cc3d8b6",
+    "bytes": 30464,
+    "blocks": [
+      "META",
+      "CORE",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "DYES",
+      "CMFS",
+      "HREF",
+      "MTFR",
+      "RMS4",
+      "PROV"
+    ]
+  },
+  "vision250d": {
+    "sha256": "89c3ad73861052a17f616acacb5ceb0116090da4a6084c88f3080b2cb1506a22",
+    "bytes": 12847,
+    "blocks": [
+      "META",
+      "CORE",
+      "NPSR",
+      "PROV"
+    ]
+  },
+  "vision500t": {
+    "sha256": "7b90d135decdd26d8c27be533cc2b06bd389e2c3354d7ac073d85cd0cef60d85",
+    "bytes": 23241,
+    "blocks": [
+      "META",
+      "CORE",
+      "NPSR",
+      "SENS",
+      "BASI",
+      "ILLU",
+      "DYES",
+      "BASE",
+      "CMFS",
+      "P238",
+      "HREF",
+      "MTFR",
+      "PROV"
+    ]
+  },
+  "portra160": {
+    "sha256": "bbe64f92f65185b753c32cb9209eb6bde822971b6129ff2f1f246efdd83ec01e",
+    "bytes": 10679,
+    "blocks": [
+      "META",
+      "CORE",
+      "SCAN",
+      "PROV"
+    ]
+  }
+}

@@ -118,6 +118,8 @@ class FilmGpuEngine {
     private var lutOutH = 0
 
     // v3.4: sampled-profile 1D curve LUT (512x4 RGBA16F) and optional paper LUT pair (3D textures)
+    private var spectralTex = 0
+    private var spectralData: FloatArray? = null
     private var curveLutTex = 0
     private var curveLutProfileId: String? = null
     private var paperLutKey: String? = null
@@ -140,6 +142,10 @@ class FilmGpuEngine {
     private var readBufRows = 0
     private var readInts: IntArray? = null
 
+    enum class GrainBackend { NONE, TABLE, GLES, VULKAN }
+    var lastGrainBackend = GrainBackend.NONE
+        private set
+
     data class DevelopResult(
         val bitmap: Bitmap,
         val crystalEvaluationsBillions: Float
@@ -158,6 +164,7 @@ class FilmGpuEngine {
         isCancelled: (() -> Boolean)? = null,
         onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)? = null
     ): DevelopResult? {
+        lastGrainBackend = GrainBackend.NONE
         ensureEglAndShaders()
 
         // v0.39.2: apply the capture-time RAW-to-liveview exposure match on top of the user's EV.
@@ -188,37 +195,34 @@ class FilmGpuEngine {
             effSettings.chromaDenoise
         }
         if (needReupload || kotlin.math.abs(cachedChromaDenoise - effectiveDenoise) > 0.005f) {
-            runChromaDenoise(effectiveDenoise)
+            runChromaDenoise(effectiveDenoise, frame)
             cachedChromaDenoise = effectiveDenoise
         }
 
         if (isCancelled?.invoke() == true) return null
 
         val useVkUltra = useVulkanUltraLab && VulkanComputeBridge.probe()
-        // Module A: Multi-scale 2D Radix-2 FFT physical PSF halation (pre-H&D)
-        renderHalation(effSettings, useVulkanFft = useVkUltra)
+        // Backend choice must not change the optical transfer function.
+        renderHalation(effSettings)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
         ensureFinalFbo(renderW, renderH)
 
-        // Modules B & C: Tiled 32-64 ray Sobol/R2 3D AgX crystal + shared-memory DIR Eberhard in native FP16 (RGBA16F)
-        var vkGrainDirTex = 0
-        if (useVkUltra && targetViewportWidth == 0 && targetViewportHeight == 0) {
-            val vkRays = monteCarloRays.coerceIn(32, 64)
-            val strataFactor = if (effSettings.stock.isMonochrome) 3.0 * 9.0 * 2.2 else 3.0 * 2.0 * 9.0 * 2.2
-            val totalB = ((renderW.toDouble() * renderH.toDouble() * vkRays * strataFactor) / 1_000_000_000.0).toFloat()
-            vkGrainDirTex = buildVulkanGrainDirTexture(
-                settings = effSettings,
-                rayCount = vkRays,
-                isCancelled = isCancelled,
-                onProgress = { frac ->
-                    onProgress?.invoke((frac * 92f).toInt().coerceIn(0, 95), null, totalB * frac)
-                }
-            )
+        val grainMat = effSettings.tableGrain()
+        val field = GrainField.build(effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
+            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null)
+        val effectiveRays = monteCarloRays.coerceIn(1, 64)
+        val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
+            buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,
+                field, effectiveRays, isCancelled) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
+        } else 0
+        lastGrainBackend = when {
+            grainMat != null -> GrainBackend.TABLE
+            field.model[0] <= 0f -> GrainBackend.NONE
+            vkGrainDirTex != 0 -> GrainBackend.VULKAN
+            else -> GrainBackend.GLES
         }
-
-        val effectiveRays = if (vkGrainDirTex != 0) monteCarloRays.coerceIn(32, 64) else monteCarloRays.coerceIn(1, 24)
 
         try {
             val res = renderEmulsionToBitmap(
@@ -228,7 +232,7 @@ class FilmGpuEngine {
                 renderW = renderW,
                 renderH = renderH,
                 monteCarloSamples = effectiveRays,
-                vkGrainDirTex = vkGrainDirTex,
+                field = field, grainMat = grainMat, vkGrainDirTex = vkGrainDirTex,
                 isCancelled = isCancelled,
                 onProgress = onProgress
             )
@@ -273,13 +277,16 @@ class FilmGpuEngine {
 
     private fun buildVulkanGrainDirTexture(
         settings: DevelopmentSettings,
-        rayCount: Int,
+        sceneCct: Int, crop: FloatArray, w: Int, h: Int,
+        field: GrainField, rayCount: Int,
         isCancelled: (() -> Boolean)?,
         onProgress: ((Float) -> Unit)?
     ): Int {
-        if (linearWidth <= 0 || linearHeight <= 0 || bufBFbo == 0 || hdrInternalFormat != GLES30.GL_RGBA16F) return 0
-        val halfBytes = linearWidth.toLong() * linearHeight.toLong() * 8L // RGBA16F = 8 bytes/px
-        if (halfBytes > 160L * 1024L * 1024L) return 0
+        if (w <= 0 || h <= 0 || bufBFbo == 0 || hdrInternalFormat != GLES30.GL_RGBA16F) return 0
+        // Two full 16 MP RGBA16F buffers alone exhaust a 256 MiB ART heap.
+        // Bound each transfer to 16 MiB and preserve absolute pixel coordinates.
+        val rows = minOf(h, 512, (16 * 1024 * 1024) / (8 * w))
+        val halfBytes = rows * w * 8
 
         val inHalfBuf: ByteBuffer
         val outHalfBuf: ByteBuffer
@@ -290,45 +297,52 @@ class FilmGpuEngine {
             return 0
         }
 
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufBFbo)
-        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
-        GLES30.glReadPixels(0, 0, linearWidth, linearHeight, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, inHalfBuf)
-        val err = GLES30.glGetError()
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        if (err != GLES30.GL_NO_ERROR) {
-            Log.w(TAG, "GL_HALF_FLOAT readback unsupported (0x${Integer.toHexString(err)}), using GLES rays")
+        // A separate density target preserves the cached raw and denoised buffers.
+        val target = try {
+            createFbo(w, h, hdrInternalFormat, hdrFormat, hdrType)
+        } catch (failure: RuntimeException) {
+            Log.w(TAG, "Vulkan density allocation failed", failure)
             return 0
         }
-        if (isCancelled?.invoke() == true) return 0
-
-        val ok = VulkanComputeBridge.runUltraGrainDirField(
-            inRgba16fDirectBuf = inHalfBuf,
-            outRgba16fDirectBuf = outHalfBuf,
-            width = linearWidth,
-            height = linearHeight,
-            settings = settings,
-            rayCount = rayCount,
-            onProgress = onProgress
-        )
-        if (!ok || isCancelled?.invoke() == true) return 0
-
-        outHalfBuf.rewind()
         val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        val tex = ids[0]
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
-            linearWidth, linearHeight, 0,
-            GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, outHalfBuf
-        )
-        return tex
+        var complete = false
+        try {
+            renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, null,
+                isCancelled = isCancelled, onProgress = null, densityTarget = target.first)
+            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
+            GLES30.glGenTextures(1, ids, 0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA16F, w, h)
+            if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return 0
+            for (y in 0 until h step rows) {
+                if (isCancelled?.invoke() == true) return 0
+                val count = minOf(rows, h - y)
+                inHalfBuf.clear()
+                outHalfBuf.clear()
+                GLES30.glReadPixels(0, y, w, count, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, inHalfBuf)
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return 0
+                val ok = VulkanComputeBridge.runUltraGrainDirField(
+                    inHalfBuf, outHalfBuf, w, count, field, rayCount, y
+                ) { progress -> onProgress?.invoke((y + progress * count) / h) }
+                if (!ok || isCancelled?.invoke() == true) return 0
+                outHalfBuf.rewind()
+                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, y, w, count,
+                    GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, outHalfBuf)
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return 0
+            }
+            complete = true
+            return ids[0]
+        } finally {
+            if (!complete) GLES30.glDeleteTextures(1, ids, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glDeleteFramebuffers(1, intArrayOf(target.first), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(target.second), 0)
+        }
     }
 
     /**
@@ -427,9 +441,9 @@ class FilmGpuEngine {
             if (lutId.startsWith("latent:")) {
                 val lp = LatentProfileRepository.profileForId(lutId.removePrefix("latent:"))
                 if (lp != null) {
-                    val stopIdx = lp.tableIndexForEv(settings.exposureEv)
-                    activeLut = lp.exposureTables[stopIdx]
-                    activeCacheKey = "latent:${lp.id}:$stopIdx"
+                    val ev = settings.exposureEv
+                    activeLut = lp.lutAtEv(ev)
+                    activeCacheKey = "latent:${lp.id}:$ev"
                 }
             } else {
                 val lut = Lut3DRepository.lutForId(lutId)
@@ -504,6 +518,11 @@ class FilmGpuEngine {
         if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
         if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
         // v3.4: delete the cached LUT textures while the EGL context is still current.
+        if (spectralTex != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(spectralTex), 0)
+            spectralTex = 0
+            spectralData = null
+        }
         if (curveLutTex != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(curveLutTex), 0)
             curveLutTex = 0
@@ -1045,7 +1064,7 @@ class FilmGpuEngine {
         }
     }
 
-    private fun runChromaDenoise(strength: Float) {
+    private fun runChromaDenoise(strength: Float, frame: RawFrame) {
         // Pass 1.5: edge-preserving CMOS chroma denoiser: bufA (raw linear, immutable) -> bufB.
         // Turbidity/chemical field (former pass 2.5) is evaluated inline in pass 3 from bufB.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufBFbo)
@@ -1060,6 +1079,8 @@ class FilmGpuEngine {
             1.0f / linearHeight.toFloat()
         )
         GLES30.glUniform1f(loc(progChromaDenoise, "uStrength"), strength)
+        val noise = frame.sensorNoise?.chroma(frame)
+        GLES30.glUniform2f(loc(progChromaDenoise, "uSensorNoise"), noise?.get(0) ?: 0f, noise?.get(1) ?: 0f)
         drawQuad()
     }
 
@@ -1165,22 +1186,57 @@ class FilmGpuEngine {
         renderW: Int,
         renderH: Int,
         monteCarloSamples: Int,
+        field: GrainField,
+        grainMat: FloatArray?,
         vkGrainDirTex: Int = 0,
         isCancelled: (() -> Boolean)?,
-        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?
+        onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?,
+        densityTarget: Int = 0
     ): DevelopResult? {
         val stock = settings.stock
         val scanner = settings.scanner
         val p = progEmulsion
         val filmBalance = ColorScience.filmBalanceGains(sceneCct, stock.balanceCct, settings.scannerWb)
 
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, finalFbo)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (densityTarget != 0) densityTarget else finalFbo)
         GLES30.glUseProgram(p)
 
         // Prepare curve & paper LUTs BEFORE binding texture units 0..4 so texture uploads can
         // never clobber GL_TEXTURE1 (uHalationTex) when switching stocks (fixes orange rect artifact).
         val profile = FilmProfileRepository.profileFor(stock)
         val hasSampledProfile = ensureCurveLut(profile)
+        val scan = com.silverlab.film.engine.ScanCalibration.matrix(settings, profile)
+        // IT8 matrices were fitted on the legacy exposure pipeline.
+        val spectrum = if (settings.spectral81 && scan == null && hasSampledProfile)
+            profile?.physical?.spectrum else null
+        val print = if (spectrum != null && !settings.viewAsNegative)
+            profile?.spectralPrint?.takeIf { it.scannerId == scanner.id } else null
+        val dyes = if (settings.viewAsNegative) spectrum?.dyeTexture else print?.texture
+        GLES30.glUniform1i(loc(p, "uSpectralPrint"), if (print != null) 1 else 0)
+        GLES30.glUniform1i(loc(p, "uUse81"), if (spectrum != null) 1 else 0)
+        GLES30.glUniform1i(loc(p, "uUseDyes"), if (dyes != null) 1 else 0)
+        GLES30.glUniform1i(loc(p, "uDyeTex"), if (dyes != null) 6 else 0)
+        if (dyes != null) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
+            if (spectralTex == 0) {
+                val ids = IntArray(1)
+                GLES30.glGenTextures(1, ids, 0)
+                spectralTex = ids[0]
+            }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, spectralTex)
+            if (dyes !== spectralData) {
+                val buf = ByteBuffer.allocateDirect(dyes.size*4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                buf.put(dyes).rewind()
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F,
+                    SpectralModel.N, 2, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, buf)
+                spectralData = dyes
+            }
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        }
+        GLES30.glUniform1i(loc(p, "uInspectD65"), if (scan != null) 1 else 0)
+        if (scan != null) GLES30.glUniformMatrix3fv(loc(p, "uScanNetD"), 1, false, toGlMat3(scan), 0)
         val paperLutPair = if (settings.viewAsNegative) null else PaperLutRepository.renderPairFor(stock, scanner)
         val hasPaperLut = ensurePaperLut(paperLutPair)
 
@@ -1203,6 +1259,8 @@ class FilmGpuEngine {
         if (hasSampledProfile && profile != null) {
             val w = profile.whiteNormalizedDensity()
             GLES30.glUniform3f(loc(p, "uDWhiteRaw"), w[0], w[1], w[2])
+            GLES30.glUniform3fv(loc(p, "uCurveMin"), 1, FloatArray(3) { profile.curveForChannel(it).densityMin }, 0)
+            GLES30.glUniform3fv(loc(p, "uCurveMax"), 1, FloatArray(3) { profile.curveForChannel(it).densityMax }, 0)
         } else {
             GLES30.glUniform3f(loc(p, "uDWhiteRaw"), 0f, 0f, 0f)
         }
@@ -1226,6 +1284,7 @@ class FilmGpuEngine {
             GLES30.glUniform1f(loc(p, "uC2N"), paperLutN2.toFloat())
             GLES30.glUniform3f(loc(p, "uPaperDensityScale"), cal.densityScale[0], cal.densityScale[1], cal.densityScale[2])
             GLES30.glUniform3f(loc(p, "uPaperPrinterBias"), cal.printerBias[0], cal.printerBias[1], cal.printerBias[2])
+            GLES30.glUniform3fv(loc(p, "uPaperMidLogE"), 1, cal.midLogE, 0)
             GLES30.glUniform3f(loc(p, "uPaperFloor"), cal.paperFloor[0], cal.paperFloor[1], cal.paperFloor[2])
         }
 
@@ -1250,6 +1309,10 @@ class FilmGpuEngine {
         GLES30.glUniform1i(loc(p, "uVkGrainDirTex"), 5)
         GLES30.glUniform1i(loc(p, "uHasVkGrainDir"), if (vkGrainDirTex != 0) 1 else 0)
 
+        GLES30.glUniform1i(loc(p, "uDensityOnly"), if (densityTarget != 0) 1 else 0)
+        GLES30.glUniform4fv(loc(p, "uGrainGrid"), 1, field.grid, 0)
+        GLES30.glUniform4fv(loc(p, "uGrainModel"), 1, field.model, 0)
+
         // Datasheet Film Stock
         GLES30.glUniform1i(loc(p, "uIsMonochrome"), if (stock.isMonochrome) 1 else 0)
         GLES30.glUniform1i(loc(p, "uIsReversal"), if (stock.isReversal) 1 else 0)
@@ -1260,7 +1323,7 @@ class FilmGpuEngine {
         GLES30.glUniform1f(loc(p, "uShoulderSoftness"), stock.shoulderSoftness)
         GLES30.glUniformMatrix3fv(
             loc(p, "uSpectralMatrix"),
-            1, false, toGlMat3(stock.spectralMatrix), 0
+            1, false, toGlMat3(spectrum?.exposure ?: stock.spectralMatrix), 0
         )
         GLES30.glUniform1f(loc(p, "uDirStrength"), stock.dirCouplerStrength)
         GLES30.glUniform1f(loc(p, "uCrystalRadius"), stock.crystalRadius)
@@ -1300,6 +1363,13 @@ class FilmGpuEngine {
         val vpLoc = loc(p, "uViewportSize")
         val cropLoc = loc(p, "uCropRect")
 
+        GLES30.glViewport(0, 0, renderW, renderH)
+        GLES30.glUniform4fv(cropLoc, 1, cropUvRect, 0)
+        if (densityTarget != 0) {
+            drawQuad()
+            return null
+        }
+
         // Estimated grain samples evaluated (pixels * rays * strata/channels * 9 cells * mean grains/cell)
         val strataFactor = if (stock.isMonochrome) 3.0 * 9.0 * 2.2 else 3.0 * 2.0 * 9.0 * 2.2
         val totalCrystalsBillions = ((renderW.toDouble() * renderH.toDouble() * monteCarloSamples * strataFactor) / 1_000_000_000.0).toFloat()
@@ -1327,13 +1397,11 @@ class FilmGpuEngine {
                 val y0 = (renderH * b) / numBands
                 val y1 = (renderH * (b + 1)) / numBands
                 val bandH = (y1 - y0).coerceAtLeast(1)
-                val vStart = cropUvRect[1] + cropUvRect[3] * (y0.toFloat() / renderH.toFloat())
-                val vSpan = cropUvRect[3] * (bandH.toFloat() / renderH.toFloat())
-
-                GLES30.glViewport(0, y0, renderW, bandH)
-                GLES30.glUniform2f(vpLoc, renderW.toFloat(), bandH.toFloat())
-                GLES30.glUniform4f(cropLoc, cropUvRect[0], vStart, cropUvRect[2], vSpan)
+                // Scissor without remapping UVs. Band boundaries must not alter grain or colour.
+                GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+                GLES30.glScissor(0, y0, renderW, bandH)
                 drawQuad()
+                GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
                 GLES30.glFinish()
 
                 val pct = ((b + 1) * 100) / numBands
@@ -1364,9 +1432,9 @@ class FilmGpuEngine {
                     val latentId = lutId.removePrefix("latent:")
                     val lp = LatentProfileRepository.profileForId(latentId)
                     if (lp != null) {
-                        val stopIdx = lp.tableIndexForEv(settings.exposureEv)
-                        activeLut = lp.exposureTables[stopIdx]
-                        activeCacheKey = "latent:${lp.id}:$stopIdx"
+                        val ev = settings.exposureEv
+                        activeLut = lp.lutAtEv(ev)
+                        activeCacheKey = "latent:${lp.id}:$ev"
                     }
                 } else {
                     val lut = Lut3DRepository.lutForId(lutId)
@@ -1376,15 +1444,6 @@ class FilmGpuEngine {
                     }
                 }
             }
-
-            val grainMat: FloatArray? = if (settings.grainMode == GrainMode.TABLE) {
-                val lp = if (lutId != null && lutId.startsWith("latent:")) {
-                    LatentProfileRepository.profileForId(lutId.removePrefix("latent:"))
-                } else {
-                    LatentProfileRepository.profileForStock(settings.stock)
-                }
-                lp?.sampleGrainMatrix(0.5f, 0.5f, 0.5f, settings.exposureEv)
-            } else null
 
             if (activeLut != null || grainMat != null) {
                 lut3dRenderer.ensureInitialized(::buildProgram)

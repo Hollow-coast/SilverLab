@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<application android:allowBackup="false" android:label="SilverLab P1 Probe">
+<activity android:name="com.silverlab.film.Probe" android:exported="true"/>
+</application></manifest>

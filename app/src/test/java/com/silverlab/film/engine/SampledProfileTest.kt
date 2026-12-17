@@ -147,15 +147,29 @@ class SampledProfileTest {
         for (c in 0..2) assertEquals(directWhite[c], white[c], 5e-3f)
     }
 
+    @Test fun portra160MatchesKodakStatusM() {
+        val p=decodeAsset("portra160")
+        val bases=floatArrayOf(0.223f,0.637f,0.854f)
+        val greys=floatArrayOf(0.848f,1.316f,1.645f)
+        for (c in 0..2) {
+            val curve=p.curveForChannel(c)
+            assertEquals(bases[c],curve.densityMin,0.002f)
+            assertEquals(greys[c],curve.densityAt(0f),0.002f)
+            assertTrue(curve.densityAt(1.7f)>curve.densityAt(1f))
+        }
+        assertNull(p.sensitivity)
+        assertNull(p.grainProfile)
+    }
+
     @Test fun missingRepositoryFallsBackToAnalytic() {
         FilmProfileRepository.resetForTests()
         assertNull(FilmProfileRepository.profileFor(FilmStocks.KODAK_PORTRA_400))
         assertEquals("ANALYTIC", FilmProfileRepository.statusLabel(FilmStocks.KODAK_PORTRA_400))
-        // Portra 160 has no Fotufilm profile at all (pro160ns is a Fujifilm stock).
-        assertNull(FilmStocks.KODAK_PORTRA_160.profileId)
+        assertEquals("portra160", FilmStocks.KODAK_PORTRA_160.profileId)
         assertEquals("ANALYTIC", FilmProfileRepository.statusLabel(FilmStocks.KODAK_PORTRA_160))
-        // 9 of 10 stocks are mapped to profile assets.
-        assertEquals(20, FilmStocks.ALL.count { it.profileId != null })
+        val packaged = assetsDir("filmprofiles").listFiles()!!.filter { it.extension == "slfp" }
+        assertEquals(packaged.map { it.nameWithoutExtension }.toSet(), FilmProfileRepository.KNOWN_IDS.toSet())
+        assertEquals(21, FilmStocks.ALL.count { it.profileId != null })
         for (id in FilmProfileRepository.KNOWN_IDS) {
             assertEquals(1, FilmStocks.ALL.count { it.profileId == id })
         }
@@ -283,6 +297,13 @@ class SampledProfileTest {
                 sceneCct = stock.balanceCct, scannerWb = 1.0f,
                 profile = prof, paperLut = pair
             )
+            fun printAt(push: Float, contrast: Float) = Sensitometry.renderPixelSrgb(
+                FloatArray(3) { 0.08f }, stock, scanner, sceneCct = stock.balanceCct,
+                push = push, printContrast = contrast, profile = prof, paperLut = pair
+            )[1]
+            assertTrue(printAt(-1f, 1f) > printAt(0f, 1f))
+            assertTrue(printAt(0f, 1f) > printAt(1f, 1f))
+            assertTrue(printAt(0f, 0.8f) > printAt(0f, 1.2f))
             val spread = midSrgb.max() - midSrgb.min()
             assertTrue("${stock.id}/${scanner.id} mid-grey must be balanced (spread=$spread, rgb=${midSrgb.toList()})", spread < 0.09f)
             assertTrue("${stock.id}/${scanner.id} mid-grey must be in midtones (${midSrgb[1]})", midSrgb[1] in 0.40f..0.52f)
@@ -349,10 +370,10 @@ class SampledProfileTest {
         PaperLutRepository.resetForTests()
     }
 
-    @Test fun anchoredSampledNegativeProfilesRestoreToneAndAvoidWashout() {
+    @Test fun sampledNegativesKeepHighlightLatitudeAndPrintTone() {
         val scanner = ScannerProfiles.FRONTIER_SP3000
         val negatives = FilmStocks.ALL.filter { it.profileId != null && !it.isReversal }
-        assertEquals(16, negatives.size)
+        assertEquals(17, negatives.size)
         for (stock in negatives) {
             val profile = decodeAsset(stock.profileId!!)
             for (ch in 0..2) {
@@ -374,7 +395,9 @@ class SampledProfileTest {
                     kotlin.math.abs(base[1] - analyticMid) < 0.16f
                 )
             }
-            // Anchored sampled density at H=1.0 is the white point, at H->0 it reaches Dmin (0).
+            val aboveWhite = Sensitometry.developedDensity(
+                FloatArray(3) { 2f }, stock, sceneCct = stock.balanceCct, profile = profile
+            )
             val atWhite = Sensitometry.developedDensity(
                 floatArrayOf(1f, 1f, 1f), stock, sceneCct = stock.balanceCct,
                 scannerWb = 0.65f, exposureEv = 0f, push = 0f, profile = profile
@@ -384,7 +407,8 @@ class SampledProfileTest {
                 scannerWb = 0.65f, exposureEv = 0f, push = 0f, profile = profile
             )
             for (c in 0..2) {
-                assertTrue("${stock.id} c$c white point=${atWhite[c]}", atWhite[c] in 0.82f..1.0f)
+                assertTrue("${stock.id} c$c white point=${atWhite[c]}", kotlin.math.abs(atWhite[c] - profile.whiteNormalizedDensity()[c]) < 0.025f)
+                assertTrue("${stock.id} lost highlights", aboveWhite[c] > atWhite[c])
                 assertTrue("${stock.id} c$c black floor=${atZero[c]}", atZero[c] < 0.10f)
             }
         }
@@ -451,23 +475,23 @@ class SampledProfileTest {
         assertTrue(spektra.contains("Modified by SilverLab"))
         assertTrue(Credits.FOTUFILM_ATTRIBUTION.contains("© MUAStudio Inc., CC BY-SA 4.0"))
         assertTrue(Credits.SPEKTRAFILM_ATTRIBUTION.contains("© MUAStudio") == false)
-        assertEquals("SILVERLAB 0.40.1", Credits.APP_VERSION_LABEL)
-        assertEquals("SilverLab 0.40.1", Credits.SOFTWARE_TAG)
+        assertEquals("SILVERLAB 0.41.0", Credits.APP_VERSION_LABEL)
+        assertEquals("SilverLab 0.41.0", Credits.SOFTWARE_TAG)
 
         // Attribution strings must not be mixed: each data set has its own credits file.
         assertFalse(spektra.contains("MUAStudio"))
         assertFalse(fotufilm.contains("Andrea Volpato"))
     }
 
-    @Test fun buildVersionIs34AndManifestsCarryAttribution() {
+    @Test fun releaseVersionAndManifestAttribution() {
         val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("versionCode = 44"))
-        assertTrue(gradle.contains("versionName = \"0.40.1\""))
+        assertTrue(gradle.contains("versionCode = 45"))
+        assertTrue(gradle.contains("versionName = \"0.41.0\""))
         val filmManifest = File(assetsDir("filmprofiles"), "manifest.json").readText()
         assertTrue(filmManifest.contains("CC BY-SA 4.0"))
         assertTrue(filmManifest.contains("MUAStudio Inc."))
-        assertEquals(20, Regex("\"asset\": \"[a-z0-9]+\\.slfp\"").findAll(filmManifest).count())
+        assertEquals(21, Regex("\"asset\": \"[a-z0-9]+\\.slfp\"").findAll(filmManifest).count())
         val lutManifest = File(assetsDir("paperluts"), "manifest.json").readText()
         assertTrue(lutManifest.contains("Modified by SilverLab"))
         assertEquals(12, Regex("\"asset\": \"[a-z0-9_]+\\.sllut\"").findAll(lutManifest).count())
@@ -584,6 +608,34 @@ class SampledProfileTest {
         assertTrue("red R should stay closer to source than spectral-only: ${mixedRed[0]} vs ${oldBlend[0]}", mixedRed[0] > 0.35f)
     }
 
+    @Test fun monochromeUsesFirstSpectralRow() {
+        for (stock in FilmStocks.ALL.filter { it.isMonochrome }) {
+            val profile = decodeAsset(stock.profileId ?: continue)
+            for (c in 0..2) {
+                val input = FloatArray(3).also { it[c] = 1f }
+                val d = Sensitometry.developedDensity(input, stock, sceneCct = stock.balanceCct, profile = profile)
+                assertEquals(profile.normalizedDensity(0, stock.spectralMatrix[c]), d[0], 1e-5f)
+            }
+        }
+    }
+
+    @Test fun transmissionMatchesProfileDensity() {
+        for (stock in FilmStocks.ALL) {
+            val profile = decodeAsset(stock.profileId ?: continue)
+            for (h in listOf(0.01f, 0.18f, 1f, 4f)) {
+                val d = FloatArray(3) { profile.normalizedDensity(it, h) }
+                val t = Sensitometry.stage2ToLinear(d, stock, ScannerProfiles.FRONTIER_SP3000,
+                    viewAsNegative = true, profile = profile)
+                for (c in 0..2) {
+                    val curve = profile.curveForChannel(c)
+                    val raw = curve.densityAt(profile.logExposureForH(h))
+                    val expected = if (stock.isReversal) curve.densityMax + curve.densityMin - raw else raw
+                    assertEquals(expected, -kotlin.math.log10(t[c]), 1e-5f)
+                }
+            }
+        }
+    }
+
     private fun streamResource(path: String) =
         javaClass.classLoader!!.getResourceAsStream(path)
             ?: throw AssertionError("Missing test resource $path")
@@ -592,6 +644,4 @@ class SampledProfileTest {
 /** Small probe to reach the internal test helpers of PaperLutRepository via its public cube(). */
 private object LutCubeRepositoryProbe {
     fun cube(asset: String): LutCube? = PaperLutRepository.cube(asset)
-
-
 }

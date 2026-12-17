@@ -6,16 +6,16 @@
 
 **Analog Film Camera & Pocket Darkroom for Android & iOS**
 
-[![Release](https://img.shields.io/badge/release-v0.40.1--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+[![Release](https://img.shields.io/badge/release-v0.41.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#ios-port-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#processing-pipeline)
-[![Tests](https://img.shields.io/badge/unit%20tests-108%20passing-26F7C7?style=for-the-badge)](#building-from-source)
+[![Tests](https://img.shields.io/badge/unit%20tests-130%20passing-26F7C7?style=for-the-badge)](#building-from-source)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
-  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1">
-    <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20SILVERLAB%20(APK%20%2F%20IPA)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Download SilverLab APK / IPA" />
+  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0">
+    <img src="https://img.shields.io/badge/⬇%20DOWNLOAD%20SILVERLAB%20(APK)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Download SilverLab APK" />
   </a>
 </p>
 
@@ -47,7 +47,13 @@ Standard smartphone cameras run aggressive automatic denoising, sharpening, and 
 Shoot through a minimalist live film viewfinder with an optical zoom switcher and collapsible controls, collect shots in 36-frame virtual rolls, compare **RAW vs. Film** with the `A│B` split curtain at up to `16×` zoom in the darkroom, or import DNG files from any other camera to develop offline.
 
 > [!NOTE]
-> SilverLab is open-source and currently in active development (**v0.40.1 beta**). Ready-to-install builds for Android (`.apk`) and iOS (`.ipa`) are attached to the [v0.40.1 Release](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1).
+> [Android v0.41.0 beta](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0) · [iOS v0.40.1](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+
+### Physical Foundation · Android
+
+Darkroom puts six favorite stocks first and adds six base recipes to the original twelve. For spectral printing, select Portra 400 + Kodak Endura Premier (LUT) or Vision3 500T + Kodak 2383 (LUT). Enable Spectrum in Film and view the positive.
+
+The experimental model estimates one possible spectrum from RGB. It integrates dye transmission and print sensitivity at 81 wavelengths from 380 to 780 nm. On PJZ110, Vulkan and GLES differed at 20 pixels in a 4656×3496 Portra 400 export before JPEG, by at most one channel level. [Method and limitations](tools/foundation/README.md).
 
 ---
 
@@ -190,7 +196,7 @@ flowchart TD
   - **Modules B & C — 3D AgX grain + DIR** (`ultra_grain_dir.comp`): tiled 32–64 ray Sobol/R2 quasi-Monte-Carlo bi-modal crystals + `workgroupShared` DIR Eberhard developer exhaustion, written as `RGBA16F` zero-mean density modulation consumed by the emulsion fragment shader for 100% Preview/HQ parity.
   - **Full HQ emulsion pass** (`ultra_emulsion.comp`): self-contained tiled 32–64 ray pass combining FFT halation, DIR, 10-band spectral, sampled H&D, push/pull and scanner/paper inversion.
   - **Native FP16** (`VK_KHR_shader_float16_int8` / `RGBA16F`) with FP32 accumulators for `log10(E)` and ray sums; ray count adapts to `DeviceTier` and thermal status (`64 → 32 → 24`).
-- **Sensitometry & Color:** 10-band smooth spectral reconstruction (`410–680 nm`, `SPECTRAL_MIX 0.50`) + C-41 orange coupler-unmix matrix (row sums `1.000`, damped to `0.82` near specular white); **20 sampled Fotufilm H&D profiles** (`SLFP`, C1 Hermite, 483–963 knots per channel); **6 calibrated paper LUT pairs `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura) with virtual enlarger CMY printer lights + paper base-fog compensation; **11 post-sRGB `33³` tetrahedral output LUTs** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) latent spectral & dye-grain tables** (`SLLT0001`).
+- **Sensitometry and color.** Android uses 21 SLFP v2 profiles, density-domain dye unmixing and six print LUT pairs. There are 11 output LUTs and 12 latent tables.
 - **Grain Synthesis:** 3D Boolean Poisson silver-halide model (Newson et al., IPOL 2017) in optical density with luminance-weighted chroma correlation; `PHYSICAL` default or `TABLE` mode via latent dye-grain matrices; film-gate selector (`35 mm`, `18×24`, `6×6`, `6×7`, `4×5`) scales crystal cells physically; micron-scale emulsion MTF (`6.5 µm` G / `13.5 µm` R / `28 µm` DIR diffusion).
 - **Physical Push / Pull:** modifies tank contrast (`γ`), base fog (`Dmin`), `Dmax`, and crystal clumping with effective EI readout — never digital exposure gain.
 - **Scanner / Paper Controls:** scanner auto-WB slider (`0 = film cast`, `1 = neutral`; default `0.38`, recipes `0.30–0.45`), scanner/paper grade contrast, halation base bounce, chroma noise clean, optical exposure bias.
@@ -202,7 +208,7 @@ flowchart TD
 
 - **23 Film Stocks:** Kodak Portra 400 / 800 / 160, Gold 200, Ektar 100, UltraMax 400, Vision3 500T (5219, ECN-2) and 250D, CineStill 800T / 400D (C-41, no remjet), Ektachrome E100, Velvia 50, Provia 100F, Kodachrome 64, Tri-X 400, Ilford HP5 Plus 400 / Delta 3200 / FP4 Plus 125, Fujifilm Superia X-TRA 400 / 200, Pro 400H, Acros 100 II, Kodak T-Max 100.
 - **11 Scanner / Paper Profiles:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log, plus LUT-backed paper profiles: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383 Print, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura.
-- **20 Sampled H&D Profiles (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200` (Portra 160 and CineStill 400D use the analytic fallback).
+- **21 Sampled H&D Profiles (`SLFP v2`):** `portra400`, `portra160`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200`.
 - **11 Output 3D LUTs (`33³`, tetrahedral):** 7 MIT `_sl` (`B18`, `C13`, `D12`, `D17`, `P06`, `P09`, `S11`) + 4 CC BY-SA `_sk` (`C13`, `D12`, `P06`, `P09`).
 - **12 × 7-EV Latent Spectral + Grain Profiles (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
@@ -226,7 +232,7 @@ SilverLab runs on **Android 10+ (`minSdk 29`, `targetSdk 35`)** and adapts worki
 - **Devices without `RAW_SENSOR`:** installable and usable as an offline DNG darkroom via **Import DNG**.
 
 > [!TIP]
-> Open `⚙` → **Diagnostics** to check Vulkan / GLES GPU status, run the built-in **Self-Test** (verifies all bundled assets: `20/20` film profiles, `6/6` paper LUT pairs, `11/11` output LUTs, `12/12` latent tables), or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
+> Open `⚙` → **Diagnostics** to check Vulkan / GLES GPU status, run the built-in **Self-Test** (verifies all bundled assets: `21/21` film profiles, `6/6` paper LUT pairs, `11/11` output LUTs, `12/12` latent tables), or tap **Export Logs** to save a full diagnostic report (`Downloads/SilverLab/`) for GitHub issues.
 
 ---
 
@@ -260,22 +266,26 @@ Release builds are unsigned (`app-release-unsigned.apk`); align with `zipalign -
 
 **iOS:** open `ios/SilverLab.xcodeproj` in Xcode 16+, set your signing team and run — or archive an unsigned `.ipa` for sideloading.
 
-**JVM test suite — 12 classes, 108 tests:**
+**JVM test suite — 16 classes, 130 tests:**
 
 | Test class | Tests | Focus |
 |---|---:|---|
-| `SampledProfileTest` | 21 | `.slfp` / `.sllut` / `.sl3d` assets, C1 Hermite curves, attribution & version strings |
-| `SensitometryTest` | 19 | H&D curve, push/pull constants, E-6 shadow floor, density → print, spectral mix |
+| `SampledProfileTest` | 24 | `.slfp` / `.sllut` / `.sl3d` assets, C1 Hermite curves, attribution & version strings |
+| `SensitometryTest` | 22 | H&D curve, push/pull constants, E-6 shadow floor, density → print, spectral mix |
 | `ColorScienceTest` | 17 | Camera matrices, dual-illuminant interpolation, Bradford adaptation, CCT |
 | `DngDecoderTest` | 14 | DNG parsing, packed bits, Predictor=2, ForwardMatrix1, round-trips |
 | `OpenSourcesLutTest` | 11 | LUT1/SL_LUT3D decoding, B-fastest `SLL1` indexing, tetrahedral interpolation, burst/DNG checks |
-| `FilmStockTest` | 7 | Stock metadata, balance CCT, scanner WB, film formats, recipe validity |
+| `FilmStockTest` | 9 | Stock metadata, balance CCT, scanner WB, film formats, recipe validity |
 | `LosslessJpegDecoderTest` | 5 | Lossless JPEG SOF3 tiled/stripped decoding |
 | `ExposureMatcherTest` | 3 | Linear RAW median luma helpers |
 | `FilmIsoPriorityMeterTest` | 3 | Film-ISO metering monotonicity across ISO 100 / 400 / 800 |
 | `GalleryExporterTest` | 3 | EXIF telemetry, LensShadingMap normalization, Ultra HDR Gainmap splicing |
 | `CfaPatternTest` | 3 | Bayer CFA pattern helpers |
 | `BurstRawMergerTest` | 2 | Pyramid alignment & Tukey burst merging |
+| `PhysicalFoundationTest` | 7 | SLFP v2, D65, CMOS, RA-4 |
+| `GrainFieldTest` | 5 | Grain / Зерно |
+| `ExportDimensionTest` | 1 | RAW export / Экспорт RAW |
+| `MetalProfileTest` | 1 | JVM • binary profiles / бинарные профили |
 
 Golden fixtures: `app/src/test/resources/golden/fotufilm_curves.csv`, `fotufilm_white.csv`.
 

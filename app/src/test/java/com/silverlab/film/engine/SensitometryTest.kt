@@ -16,6 +16,8 @@ class SensitometryTest {
     fun hdCurveIsAnchoredMonotonicAndBounded() {
         val stock = FilmStocks.KODAK_PORTRA_400
         assertEquals(0f, Sensitometry.hdNormalizedDensity(0f, stock.gammaG, stock.toeSoftness, stock.shoulderSoftness), 1e-6f)
+        assertTrue("analytic toe must preserve weak light", Sensitometry.hdNormalizedDensity(
+            0.001f, stock.gammaG, stock.toeSoftness, stock.shoulderSoftness) > 0f)
         var prev = -1f
         for (h in floatArrayOf(0.001f, 0.01f, 0.05f, 0.18f, 0.5f, 1f, 2f, 4f, 16f)) {
             val d = Sensitometry.hdNormalizedDensity(h, stock.gammaG, stock.toeSoftness, stock.shoulderSoftness)
@@ -178,7 +180,7 @@ class SensitometryTest {
         assertTrue(src.contains("lift = clamp(lift + ${Sensitometry.REVERSAL_BASE_LIFT}, 0.0, 0.25);"))
         assertTrue(src.contains("max(1.0 + ${Sensitometry.PUSH_GAMMA_PER_STOP} * uChemicalPush, ${Sensitometry.PUSH_GAMMA_MIN_SCALE})"))
         assertTrue(src.contains("${Sensitometry.PUSH_DMAX_PER_STOP} * uChemicalPush"))
-        assertTrue(src.contains("${Sensitometry.GRAIN_AMP_GAIN_COLOR} * min(grainScaleClamped, ${Sensitometry.GRAIN_SCALE_CAP})"))
+        assertTrue(src.contains("grainDelta(grainInput(normD)"))
         assertTrue(src.contains("sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel, mtfScale)"))
         // Sanity: no unresolved template placeholder landed in the GLSL.
         assertTrue(!src.contains("Sensitometry."))
@@ -215,10 +217,10 @@ class SensitometryTest {
         val spreadWith = withDir.max() - withDir.min()
         val spreadWithout = noDir.max() - noDir.min()
         assertTrue("DIR should widen density separation: $spreadWith vs $spreadWithout", spreadWith > spreadWithout + 0.005f)
-        // Monochrome path uses the shader's column-0 spectral weights.
+        // Monochrome path uses the shader's row-0 spectral weights.
         val mono = FilmStocks.ALL.first { it.isMonochrome }
         val lin = floatArrayOf(0.30f, 0.15f, 0.05f)
-        val w0 = mono.spectralMatrix[0]; val w1 = mono.spectralMatrix[3]; val w2 = mono.spectralMatrix[6]
+        val w0 = mono.spectralMatrix[0]; val w1 = mono.spectralMatrix[1]; val w2 = mono.spectralMatrix[2]
         val h = maxOf(w0 * lin[0] + w1 * lin[1] + w2 * lin[2], 0f)
         val dMono = Sensitometry.developedDensity(lin, mono, sceneCct = mono.balanceCct)
         val expected = Sensitometry.hdNormalizedDensity(h, mono.gammaR, mono.toeSoftness, mono.shoulderSoftness)
@@ -345,7 +347,9 @@ class SensitometryTest {
         assertTrue(src.contains("float k = dirStrength * ${Sensitometry.DIR_INHIBITION_GAIN};"))
         assertTrue(src.contains("mix(d, u, ${Sensitometry.DYE_UNMIX_STRENGTH})"))
         assertTrue(src.contains("interlayerInhibitedExposure(H, normD, uDirStrength)"))
-        assertTrue(src.contains("dyeUnmixDensity(clamp(developedD, vec3(0.0), vec3(1.0)))"))
+        assertTrue(src.contains("dyeUnmixDensity(clamp(printD, vec3(0.0), vec3(1.0)))"))
+        assertTrue("grain chroma taper uses meanD but shader never declared it",
+            src.contains("float meanD = (normD.r + normD.g + normD.b) * 0.333333;"))
         for (i in Sensitometry.DIR_COUPLING.indices) {
             assertTrue("coupling[$i] missing from shader", src.contains(Sensitometry.DIR_COUPLING[i].toString()))
         }

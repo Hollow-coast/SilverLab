@@ -1230,7 +1230,15 @@ class RawCameraController(private val context: Context) {
             lensShadingMap = lsmArr,
             lsmWidth = lsmW,
             lsmHeight = lsmH,
-            burstFrameCount = burstCount
+            burstFrameCount = burstCount,
+            sensorNoise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)?.let { pairs ->
+                com.silverlab.film.raw.SensorNoise.parse(
+                    FloatArray(pairs.size * 2) { i ->
+                        val pair = pairs[i/2]
+                        (if (i%2 == 0) pair.first else pair.second).toFloat()
+                    }, cfa, "Camera2 ${android.os.Build.MODEL}/$currentCameraId ISO $iso"
+                )
+            }
         )
     }
 

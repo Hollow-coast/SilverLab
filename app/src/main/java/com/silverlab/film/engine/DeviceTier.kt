@@ -41,6 +41,12 @@ enum class DeviceTier(
         microscopeMaxSide = 768
     );
 
+    // Keep interactive rendering bounded. Save native Bayer frames on high-end
+    // devices within the tested 20 Mi-pixel memory budget.
+    fun saveDimension(width: Int, height: Int): Int =
+        if (this == HIGH && width.toLong() * height <= 20L * 1024 * 1024)
+            maxOf(width, height) else exportMaxDim
+
     companion object {
         @Volatile
         var current: DeviceTier = HIGH

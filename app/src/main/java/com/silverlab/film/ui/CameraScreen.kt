@@ -141,7 +141,8 @@ fun CameraScreen(
     }
 
     var isManual by remember { mutableStateOf(false) }
-    var evSteps by remember { mutableIntStateOf(0) }
+    // v0.41 QA T2 fix: keep the slider in sync with the controller after returning from Darkroom.
+    var evSteps by remember { mutableIntStateOf(cameraController.evCompensationSteps) }
     var manualIso by remember { mutableIntStateOf(200) }
     var shutterIndex by remember { mutableIntStateOf(5) }
     var cameraError by remember { mutableStateOf<String?>(null) }
@@ -1154,7 +1155,7 @@ fun CameraScreen(
 
                     AppSettingSwitchRow(
                         title = AppStrings.tr("Vulkan Ultra Lab (FP16)", "Vulkan Ultra Lab (FP16)"),
-                        subtitle = AppStrings.tr("2D FFT halation + 64-ray 3D AgX grain", "2D FFT галяция + 64-луч 3D зерно"),
+                        subtitle = AppStrings.tr("Shared film grain model • Vulkan compute", "Общая модель зерна • Vulkan Compute"),
                         checked = devSettings.ultraLabVulkan,
                         onCheckedChange = { onUpdateDevSettings(devSettings.copy(ultraLabVulkan = it)) }
                     )
@@ -1200,7 +1201,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.40.1 — Diagnostics & Tools", "SilverLab 0.40.1 — Диагностика и тесты"),
+                    AppStrings.tr("SilverLab 0.41.0 — Diagnostics & Tools", "SilverLab 0.41.0 — Диагностика и тесты"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp
                 )
@@ -1220,8 +1221,8 @@ fun CameraScreen(
                     )
                     Text(
                         text = AppStrings.tr(
-                            "• Adaptive Burst: ${com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames}x RAW, Export max: ${com.silverlab.film.engine.DeviceTier.current.exportMaxDim}px\n• Vulkan 1.1 FP16: 2D FFT PSF Halation + 64-ray Sobol/R2 3D AgX + Shared DIR Eberhard + Ultra HDR",
-                            "• Адаптивный Burst: ${com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames}× RAW, макс. экспорт: ${com.silverlab.film.engine.DeviceTier.current.exportMaxDim}px\n• Vulkan 1.1 FP16: 2D FFT-галяция + 64 луча Соболя/R2 AgX + DIR Эберхарда + Ultra HDR"
+                            "• Adaptive Burst: ${com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames}x RAW, Export max: ${com.silverlab.film.engine.DeviceTier.current.exportMaxDim}px\n• Vulkan 1.1 • FP32 grain • Ultra HDR",
+                            "• Адаптивный Burst: ${com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames}× RAW, макс. экспорт: ${com.silverlab.film.engine.DeviceTier.current.exportMaxDim}px\n• Vulkan 1.1 • зерно FP32 • Ultra HDR"
                         ),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.5.sp,
@@ -1316,8 +1317,8 @@ fun CameraScreen(
                 "Все меню всплывают поверх видоискателя полупрозрачным слоем — кадр никогда не дёргается:\n\n• Кнопка ⚙️ сверху открывает инструменты (сетка, пикинг, гистограмма, ручной ISO/выдержка и ГИД).\n• Кнопка ПЛЁНКА / РЕЦЕПТЫ снизу открывает карточки катушек 35мм, рецептов и сканеров с фирменными цветами и иконками."
             ),
             AppStrings.tr(
-                "In HQ 3D mode, Vulkan 1.1 Compute runs three studio-grade physical modules:\n\n• 2D FFT PSF Halation: multi-scale emulsion scatter + long exponential-Lorentzian base tail added BEFORE the H&D curve.\n• 32–64 Sobol / Blue-Noise R2 Rays: bi-modal fast/slow 3D AgX crystals + shared-memory DIR Eberhard edge micro-contrast.\n• Native FP16 + FP32 Accumulator: 2× faster RGBA16F ALU with 32-bit log10(E) & ray accumulation for zero shadow banding.",
-                "В режиме HQ 3D движок Vulkan 1.1 Compute запускает три физических модуля:\n\n• 2D FFT-галяция (PSF): узкое рассеяние эмульсии + длинный экспоненциально-лоренцов хвост отражения от подложки ДО H&D-кривой.\n• 32–64 луча Соболя / R2: двухслойные крупные и мелкие 3D-кристаллы AgX + микроконтраст Эберхарда (истощение проявителя DIR).\n• Нативный FP16 + FP32-аккумулятор: буферы RGBA16F работают вдвое быстрее, а накопление лучей и log10(E) в 32 битах исключает бандинг в тенях."
+                "Vulkan computes film grain from the same developed densities as OpenGL ES. Both use the same physical grid and sample budget. Unsupported devices use OpenGL ES.",
+                "Vulkan рассчитывает зерно по тем же плотностям эмульсии, что и OpenGL ES. Масштаб зерна и число лучей одинаковы. Если Vulkan недоступен, используется OpenGL ES."
             ),
             AppStrings.tr(
                 "• 10 updated ★ RECIPES combine sampled C1+C2 paper LUTs, 33³ spectral 3D LUTs, 7-EV latent tables, Vintage 35mm optics & Ultra HDR.\n• In Darkroom, tap ORIG to compare against pure linear RAW, or drag inside GRAIN 4×–16× to inspect silver crystals anywhere on the negative.\n• Tap ⚙️ -> (i) -> EXPORT LOGS anytime to save a diagnostic report.",
@@ -1385,7 +1386,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.40.1 — About & Credits", "SilverLab 0.40.1 — О приложении и лицензии"),
+                    AppStrings.tr("SilverLab 0.41.0 — About & Credits", "SilverLab 0.41.0 — О приложении и лицензии"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp
                 )
@@ -1445,7 +1446,9 @@ fun CameraScreen(
                         color = Color(0xFFB8B8C4)
                     )
                     Text(
-                        text = "None of these LUTs or scanner profiles represent a universal real lab scanner calibration.\n" +
+                        text = "HP5 Plus +2 scan statistics: Pontus Fyhr, grainifier (CC BY 4.0), adapted as density-dependent filters.\n" +
+                            "D65 negative inspection: fitted to negicc IT8 measurements (Sony ILCE-7RM4).\n" +
+                            "None of these LUTs or scanner profiles represent a universal real lab scanner calibration.\n" +
                             "Full licence texts (MIT, CC BY-SA 4.0), attribution and CHANGELOG: app/src/main/assets/credits/.\n" +
                             "No GPL, Swift, Halide or spektrafilm source code is included.",
                         fontFamily = FontFamily.Monospace,

@@ -43,18 +43,9 @@ struct alignas(16) GrainDirUniforms {
 
     int32_t rayCount;
     int32_t isMonochrome;
-    int32_t isoRating;
-    int32_t pad0;
-
-    float exposureGain;
-    float pushPullStops;
-    float grainStrength;
-    float cellsAcross;
-
-    float dirStrength;
-    float crystalClumping;
-    float gammaAvg;
-    float dRangeAvg;
+    int32_t reserved[2];
+    float grid[4];  // film origin and pixel footprint in cells
+    float model[4]; // amplitude, clumping, Dmin, measured density span
 };
 
 struct HalationPsfConfig {

@@ -50,7 +50,7 @@ ATTRIBUTION = (
 LICENSE = "CC BY-SA 4.0"
 
 # SilverLab stock id -> Fotufilm profile source file.
-# Portra 160 has no matching profile in Fotufilm (pro160ns is Fujifilm PRO 160NS) and stays analytic.
+# Portra 160 has no matching profile in Fotufilm (pro160ns is Fujifilm PRO 160NS) and is imported separately from Kodak E-4051.
 SELECTED = {
     "portra400": "portra400.json",
     "gold200": "gold200.json",
@@ -262,10 +262,17 @@ def convert(stocks_dir: Path, out_dir: Path, conversion_date: str | None = None)
             "Sampled curves are log10 exposure relative to mid-grey (x=0 at 18% grey) vs diffuse density.",
             "Slopes are not stored; the runtime derives C1 Hermite tangents identically to Fotufilm.",
             "paperCurve is parametric in Fotufilm and is stored as six parameters, not as samples.",
-            "Portra 160 is not present in Fotufilm and intentionally has no SLFP profile (analytic fallback).",
         ],
         "files": files,
     }
+    # Retain the independent Status M record on Fotufilm regeneration.
+    if (out_dir / "portra160.slfp").exists():
+        old = json.loads((out_dir / "manifest.json").read_text())
+        record = next(f for f in old["files"] if f["id"] == "portra160")
+        if record["sha256"] != hashlib.sha256((out_dir / "portra160.slfp").read_bytes()).hexdigest():
+            raise ValueError("Regenerate the Portra 160 profile with tools/p2/portra160.py")
+        files.append(record)
+        manifest["notes"].extend(n for n in old["notes"] if n.startswith("Portra 160"))
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
                                                encoding="utf-8")
     return manifest

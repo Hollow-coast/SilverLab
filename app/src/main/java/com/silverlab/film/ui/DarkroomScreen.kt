@@ -41,6 +41,9 @@ import com.silverlab.film.engine.FilmFormat
 import com.silverlab.film.engine.FilmProfileRepository
 import com.silverlab.film.engine.FilmStocks
 import com.silverlab.film.engine.GrainMode
+import com.silverlab.film.engine.scanSpectrumAvailable
+import com.silverlab.film.engine.effectiveGrainMode
+import com.silverlab.film.engine.ScanCalibration
 import com.silverlab.film.engine.LabRecipe
 import com.silverlab.film.engine.LabRecipes
 import com.silverlab.film.engine.LatentProfileRepository
@@ -648,7 +651,7 @@ fun DarkroomScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            LabRecipes.ALL.forEach { recipe ->
+                            (LabRecipes.FOUNDATION + LabRecipes.CREATIVE).forEach { recipe ->
                                 StyledRecipeCard(
                                     recipe = recipe,
                                     selected = recipe.id == activeRecipeId,
@@ -686,7 +689,7 @@ fun DarkroomScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "RMS ${s.rmsGranularity} • DIR ${(s.dirCouplerStrength * 100).toInt()}%",
+                                    text = "RMS ≈${s.rmsGranularity} • DIR ${(s.dirCouplerStrength * 100).toInt()}%",
                                     color = Color(0xFF9EF0A8),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
@@ -723,16 +726,39 @@ fun DarkroomScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             val sampledStatus = FilmProfileRepository.statusLabel(s)
+                            val physical = FilmProfileRepository.profileFor(s)?.physical
+                            if (physical?.spectrum != null) {
+                                val it8 = settings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(settings)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = when {
+                                            it8 -> "IT8 D65 • 81 OFF"
+                                            AppStrings.isRussian -> "Спектр • 81 длина волны (β)"
+                                            else -> "Spectrum • 81 wavelengths (beta)"
+                                        },
+                                        color = MicroscopeCyan, fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(checked = settings.spectral81 && !it8, enabled = !it8,
+                                        onCheckedChange = { onSettingsChange(settings.copy(spectral81 = it)) })
+                                }
+                            }
+                            val sourceName = when {
+                                sampledStatus != "SAMPLED" -> "Analytic"
+                                s.profileId == "portra160" -> "Kodak E-4051"
+                                else -> "Fotufilm"
+                            }
                             val lutId = settings.outputLutId
                             val lutEntry = if (!lutId.isNullOrBlank() && !lutId.startsWith("latent:")) Lut3DRepository.entryForId(lutId) else null
                             val lutBadge = when {
                                 lutId != null && lutId.startsWith("latent:") -> "LUT: LATENT TABLE 7-EV • SOURCE: spektrafilm (CC BY-SA)"
                                 lutEntry != null -> "LUT: ${lutEntry.badgeLabel} • SOURCE: ${lutEntry.shortSource} (${lutEntry.licence})"
-                                else -> "LUT: NONE (ANALYTIC) • SOURCE: ${if (sampledStatus == "SAMPLED") "Fotufilm" else "Datasheet"}"
+                                else -> "LUT: NONE (ANALYTIC) • SOURCE: $sourceName"
                             }
                             Text(
                                 text = if (sampledStatus == "SAMPLED")
-                                    "PROFILE: SAMPLED (${s.profileId}) • 1D curve LUT 512"
+                                    if (physical == null) "SLFP v1 • ${s.profileId} • LUT 512"
+                                    else "SLFP v2 • ${s.profileId} • ${physical.tables.keys.joinToString(" ")}"
                                 else
                                     "PROFILE: ANALYTIC (no sampled profile asset for this stock)",
                                 color = if (sampledStatus == "SAMPLED") Color(0xFF9EF0A8) else Color(0xFFFFC56E),
@@ -762,9 +788,11 @@ fun DarkroomScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            FilmStocks.ALL.forEach { stock ->
+                            val favorites = FilmStocks.DARKROOM_FAVORITES
+                            (favorites + (FilmStocks.ALL - favorites)).forEach { stock ->
                                 StyledFilmStockCard(
                                     stock = stock,
+                                    favorite = stock in favorites,
                                     selected = stock.id == s.id,
                                     onClick = { onSettingsChange(settings.copy(stock = stock)) }
                                 )
@@ -816,6 +844,17 @@ fun DarkroomScreen(
                 2 -> {
                     val sc = settings.scanner
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (ScanCalibration.available(settings)) {
+                            Text(
+                                text = "A7R IV · D65 · " + AppStrings.tr("Base-relative negative", "Негатив без маски") +
+                                    if (settings.inspectD65) "  ●" else "  ○",
+                                color = if (settings.inspectD65) MicroscopeCyan else Color.White,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { onSettingsChange(settings.copy(inspectD65 = !settings.inspectD65)) }
+                                    .padding(10.dp),
+                                fontSize = 12.sp
+                            )
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1019,14 +1058,15 @@ fun DarkroomScreen(
                         ) {
                             val hasLatentGrain = LatentProfileRepository.profileForStock(settings.stock)?.hasGrainTable == true
                             Text(
-                                text = AppStrings.slGrainMode(hasLatentGrain),
+                                text = if (settings.scanSpectrumAvailable) AppStrings.tr("GRAIN", "ЗЕРНО") else AppStrings.slGrainMode(hasLatentGrain),
                                 color = Color(0xFF9A9AA6),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 GrainMode.entries.forEach { gm ->
-                                    val active = settings.grainMode == gm
+                                    if (gm == GrainMode.SCAN_16 && !settings.scanSpectrumAvailable) return@forEach
+                                    val active = settings.effectiveGrainMode == gm
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(10.dp))
@@ -1042,6 +1082,7 @@ fun DarkroomScreen(
                                         Text(
                                             text = when (gm) {
                                                 GrainMode.PHYSICAL -> AppStrings.tr("PHYSICAL", "ФИЗИКА")
+                                                GrainMode.SCAN_16 -> AppStrings.tr("SCAN 16", "СКАН 16")
                                                 GrainMode.TABLE -> AppStrings.tr("TABLE", "ТАБЛИЦА")
                                             },
                                             color = if (active) SafelightAmber else Color.White,
@@ -1206,8 +1247,8 @@ fun DarkroomScreen(
                             ) {
                                 Text(
                                     text = AppStrings.tr(
-                                        "VULKAN ULTRA LAB (64-RAY + FFT)",
-                                        "VULKAN ULTRA LAB (64 ЛУЧА + FFT)"
+                                        "VULKAN ULTRA LAB (GRAIN)",
+                                        "VULKAN ULTRA LAB (ЗЕРНО)"
                                     ),
                                     color = Color(0xFF9A9AA6),
                                     fontFamily = FontFamily.Monospace,
@@ -1227,7 +1268,7 @@ fun DarkroomScreen(
                                 ) {
                                     Text(
                                         text = if (settings.ultraLabVulkan) {
-                                            if (com.silverlab.film.engine.VulkanComputeBridge.supportsFp16) "VK FP16" else "VK FP32"
+                                            "VK FP32"
                                         } else AppStrings.off,
                                         color = if (settings.ultraLabVulkan) Color(0xFF26F7C7) else Color.White,
                                         fontFamily = FontFamily.Monospace,

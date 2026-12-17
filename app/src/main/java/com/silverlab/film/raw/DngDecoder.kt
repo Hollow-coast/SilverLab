@@ -144,6 +144,7 @@ object DngDecoder {
         var activeArea: IntArray? = null, // [top, left, bottom, right]
         var blackLevel: FloatArray? = null,
         var whiteLevel: Float? = null,
+        var noiseProfile: FloatArray? = null,
         var asShotNeutral: FloatArray? = null,
         var colorMatrix1: FloatArray? = null,
         var colorMatrix2: FloatArray? = null,
@@ -414,6 +415,7 @@ object DngDecoder {
                 width = finalW,
                 height = finalH,
                 bayerData = croppedBuffer,
+                sensorNoise = SensorNoise.parse(rawIfd.noiseProfile ?: ifd0.noiseProfile),
                 cfaPattern = cfa,
                 blackLevel = black4,
                 whiteLevel = white,
@@ -670,6 +672,7 @@ object DngDecoder {
                 50717 -> info.whiteLevel = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 50721 -> info.colorMatrix1 = readFloatList(buf, type, num, valOrOffPos)
                 50722 -> info.colorMatrix2 = readFloatList(buf, type, num, valOrOffPos)
+                51041 -> if (type == 12 && num in listOf(2,6)) info.noiseProfile = readFloatList(buf, type, num, valOrOffPos)
                 50728 -> info.asShotNeutral = readFloatList(buf, type, num, valOrOffPos)
                 50778 -> info.calibrationIlluminant1 = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 50779 -> info.calibrationIlluminant2 = readIntList(buf, type, num, valOrOffPos).firstOrNull()

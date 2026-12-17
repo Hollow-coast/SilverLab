@@ -171,12 +171,15 @@ data class FilmProfileData(
     val isReversal: Boolean = false,
     val grainStrength: Float? = null,
     val paperMidDensity: Float? = null,
-    val paperParams: FloatArray? = null
+    val paperParams: FloatArray? = null,
+    val physical: PhysicalProfile? = null
 ) {
     init {
         require(id.isNotBlank()) { "profile id must not be blank" }
         require(curves.isNotEmpty()) { "profile needs at least one curve" }
     }
+
+    val spectralPrint by lazy { SpectralPrint.build(this) }
 
     fun curveForChannel(channel: Int): SampledCurve =
         if (curves.size >= 3) curves[channel.coerceIn(0, 2)] else curves[0]
@@ -266,7 +269,7 @@ object ProfileCurveLut {
         return floatArrayOf(lut[base], lut[base + 1], lut[base + 2])
     }
 
-    /** Push/pull acts as a contrast scale on the normalized sampled density (documented choice). */
+    /** Slope multiplier for negative log exposure or reversal density. */
     fun pushScale(push: Float): Float =
         maxOf(1f + Sensitometry.PUSH_GAMMA_PER_STOP * push, Sensitometry.PUSH_GAMMA_MIN_SCALE)
 
@@ -283,8 +286,8 @@ object ProfileCurveLut {
 
 /** Shared attribution / version strings (must match app/src/main/assets/credits/). */
 object Credits {
-    const val APP_VERSION_LABEL = "SILVERLAB 0.40.1"
-    const val SOFTWARE_TAG = "SilverLab 0.40.1"
+    const val APP_VERSION_LABEL = "SILVERLAB 0.41.0"
+    const val SOFTWARE_TAG = "SilverLab 0.41.0"
 
     const val FOTUFILM_ATTRIBUTION =
         "Film profile data adapted from Fotufilm (https://fotufilm.com),\n" +

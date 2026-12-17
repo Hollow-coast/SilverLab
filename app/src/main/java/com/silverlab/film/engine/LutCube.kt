@@ -109,7 +109,8 @@ data class LutCube(
 data class EnlargerCalibration(
     val densityScale: FloatArray,
     val printerBias: FloatArray,
-    val paperFloor: FloatArray
+    val paperFloor: FloatArray,
+    val midLogE: FloatArray
 )
 
 /** A stock-matched paper stage: C1 (density above base -> paper log exposure) + C2 (log exposure -> linear paper RGB). */
@@ -136,8 +137,7 @@ data class PaperLutPair(
         val densityScale = FloatArray(3) { c ->
             if (profile != null) {
                 val curve = profile.curveForChannel(c)
-                val whiteNorm = profile.whiteNormalizedDensity()[c].coerceAtLeast(1e-4f)
-                (whiteNorm * (curve.densityMax - curve.densityMin)).coerceIn(0.4f, c1.inHi[c])
+                curve.densityMax - curve.densityMin
             } else {
                 (c1.inHi[c] * 0.55f).coerceAtLeast(0.5f)
             }
@@ -174,7 +174,7 @@ data class PaperLutPair(
         }
 
         val printerBias = FloatArray(3) { c -> targetLogE[c] - rawLogE[c] }
-        val cal = EnlargerCalibration(densityScale, printerBias, paperFloor)
+        val cal = EnlargerCalibration(densityScale, printerBias, paperFloor, targetLogE)
         cachedProfileKey = key
         cachedCalibration = cal
         return cal

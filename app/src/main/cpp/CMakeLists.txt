@@ -24,7 +24,7 @@ function(compile_spv_header SHADER_SRC OUT_BASE VAR_NAME EXTRA_FLAGS)
     add_custom_command(
         OUTPUT "${SPV_OUT}"
         COMMAND "${GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -O ${EXTRA_FLAGS} "${SHADER_SRC}" -o "${SPV_OUT}"
-        DEPENDS "${SHADER_SRC}"
+        DEPENDS "${SHADER_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/../resources/silverlab/grain.glsl"
         COMMENT "Compiling SPIR-V: ${OUT_BASE}.spv"
     )
     add_custom_command(

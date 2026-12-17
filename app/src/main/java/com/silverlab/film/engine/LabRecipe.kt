@@ -1,7 +1,7 @@
 package com.silverlab.film.engine
 
 /**
- * Curated ready-made darkroom recipes (v0.39.1) updated for SilverLab's modern physical pipeline:
+ * Curated ready-made darkroom recipes (v0.41) updated for SilverLab's modern physical pipeline:
  *  - Sampled Fotufilm H&D profiles (SLFP) + Pocket Spektra C1+C2 optical paper / 2383 cinema LUTs
  *  - Post-sRGB 33^3 tetrahedral Spectral 3D LUTs (Jan Lohse MIT / spektrafilm) & 7-EV Latent tables
  *  - Vulkan 1.1 Compute 2D FFT substrate halation + 64-ray Sobol/R2 3D AgX grain + DIR Eberhard
@@ -302,7 +302,26 @@ object LabRecipes {
         )
     )
 
-    val ALL = listOf(
+    // Common presentation for side-by-side comparisons, separate from creative prints.
+    val FOUNDATION = FilmStocks.DARKROOM_FAVORITES.map { stock ->
+        val scanner = if (stock.isMonochrome) ScannerProfiles.ILFORD_MULTIGRADE_FB
+                      else ScannerProfiles.NORITSU_HS1800
+        LabRecipe(
+            id = "foundation_${stock.profileId}",
+            name = stock.name.substringAfter(" "),
+            tag = "★ BASE • ${stock.process}",
+            tagRu = "★ БАЗА • ${stock.process}",
+            description = "${stock.name} · ${scanner.name} · 35 mm, 0 EV, standard development, physical grain, no vintage lens.",
+            descriptionRu = "${stock.name} · ${scanner.name} · 35 мм, 0 EV, штатная проявка, физическое зерно, без винтажной оптики.",
+            settings = DevelopmentSettings(
+                stock = stock, scanner = scanner, grainScale = 1f, halationScale = 1f,
+                printContrast = 1f, scannerWb = 0f, grainMode = GrainMode.PHYSICAL,
+                vintageLensEnabled = false, ultraHdrEnabled = false
+            )
+        )
+    }
+
+    val CREATIVE = listOf(
         PORTRA_DAYLIGHT_GOLD,
         NIGHT_NEON_HALATION,
         HOLLYWOOD_ECN2_PRINT,
@@ -316,4 +335,5 @@ object LabRecipes {
         PORTRA800_LATENT_ARCHIVE,
         EKTAR100_LATENT_VIVID
     )
+    val ALL = CREATIVE + FOUNDATION
 }

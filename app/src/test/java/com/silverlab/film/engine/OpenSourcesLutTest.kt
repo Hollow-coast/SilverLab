@@ -234,6 +234,14 @@ class OpenSourcesLutTest {
             val diffDarkOver = abs(dark[0] - over[0]) + abs(dark[1] - over[1]) + abs(dark[2] - over[2])
             assertTrue("Expected -3 EV and +2 EV tables to differ for $id ($diffDarkOver)", diffDarkOver > 1e-3f)
 
+            for (ev in listOf(-3.75f, -0.5f, 0.499f, 0.5f, 0.501f, 1.3f)) {
+                val expected = lp.sampleAtEv(0.13f, 0.42f, 0.8f, ev)
+                assertArrayEquals(expected, lp.lutAtEv(ev).sample(0.13f, 0.42f, 0.8f), 1e-5f)
+            }
+            val left = lp.sampleGrainMatrix(0.5f,0.5f,0.5f,0f)!!
+            val right = lp.sampleGrainMatrix(0.5f,0.5f,0.5f,1f)!!
+            assertArrayEquals(FloatArray(9) { (left[it]+right[it])*0.5f },
+                lp.sampleGrainMatrix(0.5f,0.5f,0.5f,0.5f)!!, 1e-6f)
             // Check grain table dimensions: 9^3 * 7 * 9 = 45927 floats
             assertTrue(lp.hasGrainTable)
             assertEquals(9, lp.grainGridSize)

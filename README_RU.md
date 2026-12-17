@@ -6,16 +6,16 @@
 
 **Плёночная камера и карманная фотолаборатория для Android и iOS**
 
-[![Release](https://img.shields.io/badge/release-v0.40.1--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+[![Release](https://img.shields.io/badge/release-v0.41.0--beta-E88D4F?style=for-the-badge)](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#совместимость-с-устройствами)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#версия-для-ios-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#алгоритм-обработки)
-[![Tests](https://img.shields.io/badge/unit%20tests-108%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
+[![Tests](https://img.shields.io/badge/unit%20tests-130%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
-  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1">
-    <img src="https://img.shields.io/badge/⬇%20СКАЧАТЬ%20SILVERLAB%20(APK%20%2F%20IPA)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Скачать SilverLab APK / IPA" />
+  <a href="https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0">
+    <img src="https://img.shields.io/badge/⬇%20СКАЧАТЬ%20SILVERLAB%20(APK)-E88D4F?style=for-the-badge&logo=android&logoColor=141418" height="42" alt="Скачать SilverLab APK" />
   </a>
 </p>
 
@@ -47,7 +47,13 @@
 Снимайте через минималистичный живой видоискатель с оптическим зумом и выдвижными панелями, собирайте кадры в виртуальные катушки по 36 экспозиций, сравнивайте **RAW и плёнку** шторкой `А│Б` при увеличении до `16×` в фотолаборатории или импортируйте DNG-файлы с любой другой камеры для офлайн-проявки.
 
 > [!NOTE]
-> SilverLab — проект с открытым исходным кодом в активной разработке (**v0.40.1 beta**). Готовые сборки для Android (`.apk`) и iOS (`.ipa`) прикреплены к [релизу v0.40.1](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1).
+> [Android v0.41.0 beta](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0) · [iOS v0.40.1](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+
+### Physical Foundation · Android
+
+В Darkroom первыми идут шесть избранных плёнок. К 12 авторским рецептам добавлены шесть базовых. Для спектральной печати выберите Portra 400 + Kodak Endura Premier (LUT) или Vision3 500T + Kodak 2383 (LUT). Во вкладке «Плёнка» включите «Спектр» и откройте позитив.
+
+Экспериментальная модель оценивает один возможный спектр по RGB. Она учитывает пропускание красителей и чувствительность материала на 81 длине волны от 380 до 780 нм. На PJZ110 при экспорте Portra 400 в 4656×3496 Vulkan и GLES разошлись в 20 пикселях до JPEG, максимум на один уровень канала. [Методика и ограничения](tools/foundation/README.md).
 
 ---
 
@@ -190,7 +196,7 @@ flowchart TD
   - **Модули B и C — 3D AgX зерно + DIR** (`ultra_grain_dir.comp`): тайловые 32–64 луча Соболя/R2 квази-Монте-Карло для двухслойных кристаллов + истощение проявителя DIR Эберхарда в `workgroupShared`, результат пишется как `RGBA16F`-модуляция плотности с нулевым средним и потребляется фрагментным шейдером эмульсии для 100% паритета Preview/HQ.
   - **Полный HQ-проход эмульсии** (`ultra_emulsion.comp`): самодостаточный тайловый проход на 32–64 лучах, объединяющий FFT-галяцию, DIR, 10-полосный спектр, табличные H&D, push/pull и инверсию сканера/бумаги.
   - **Нативный FP16** (`VK_KHR_shader_float16_int8` / `RGBA16F`) с FP32-аккумуляторами для `log10(E)` и сумм лучей; число лучей адаптируется к `DeviceTier` и термостату (`64 → 32 → 24`).
-- **Сенситометрия и цвет:** 10-полосная спектральная реконструкция (`410–680 нм`, `SPECTRAL_MIX 0.50`) + матрица развязки оранжевой маски C-41 (суммы строк `1.000`, затухание до `0.82` у зеркальных бликов); **20 табличных H&D-профилей Fotufilm** (`SLFP`, C1-сплайны Эрмита, 483–963 узла на канал); **6 калиброванных пар бумажных LUT `C1+C2`** (`SLL1`: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura) с виртуальным увеличителем (CMY printer lights + компенсация вуали бумаги); **11 пост-sRGB `33³` тетраэдральных выходных LUT** (`7 MIT` + `4 CC BY-SA`); **12 × 7-EV (`-4..+2 EV`) латентных спектральных таблиц с зерном** (`SLLT0001`).
+- **Сенситометрия и цвет.** Android использует 21 профиль SLFP v2, развязку красителей в пространстве плотностей и шесть пар печатных LUT. Доступны 11 выходных LUT и 12 латентных таблиц.
 - **Синтез зерна:** 3D Boolean Poisson модель галогенида серебра (Newson et al., IPOL 2017) в оптической плотности с яркостно-взвешенной цветностью; режим `PHYSICAL` (по умолчанию) или `TABLE` по латентным матрицам; селектор формата кадра (`35 мм`, `18×24`, `6×6`, `6×7`, `4×5`) физически масштабирует ячейки кристаллов; микронная MTF эмульсии (`6.5 µm` G / `13.5 µm` R / `28 µm` DIR-диффузия).
 - **Физический Push / Pull:** меняет контраст проявки (`γ`), вуаль (`Dmin`), `Dmax` и слипание кристаллов с показом эффективного EI — без цифрового усиления экспозиции.
 - **Управление сканером / бумагой:** слайдер авто-ББ сканера (`0 = оттенок плёнки`, `1 = нейтрально`; по умолчанию `0.38`, в рецептах `0.30–0.45`), контраст сканера/бумаги, галяция подложки, очистка цветного шума матрицы, оптическая экспозиция.
@@ -202,7 +208,7 @@ flowchart TD
 
 - **23 фотоплёнки:** Kodak Portra 400 / 800 / 160, Gold 200, Ektar 100, UltraMax 400, Vision3 500T (5219, ECN-2) и 250D, CineStill 800T / 400D (C-41 без ремджета), Ektachrome E100, Velvia 50, Provia 100F, Kodachrome 64, Tri-X 400, Ilford HP5 Plus 400 / Delta 3200 / FP4 Plus 125, Fujifilm Superia X-TRA 400 / 200, Pro 400H, Acros 100 II, Kodak T-Max 100.
 - **11 профилей сканеров и бумаг:** Fuji Frontier SP-3000, Noritsu HS-1800, Kodak Endura Premier (RA-4), Ilford Multigrade FB, ArrisCan / Cineon Log + бумажные профили на LUT: Kodak Endura Premier, Kodak Portra Endura, Kodak 2383 Print, Fuji Crystal Archive Type II, Kodak Supra Endura, Kodak Ultra Endura.
-- **20 табличных H&D-профилей (`SLFP`):** `portra400`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200` (Portra 160 и CineStill 400D используют аналитический fallback).
+- **21 табличных H&D-профилей (`SLFP v2`):** `portra400`, `portra160`, `gold200`, `cinestill800t`, `vision500t`, `ektachromee100`, `superia400`, `trix400`, `hp5plus400`, `acros100`, `ektar100`, `pro400h`, `velvia50`, `provia100f`, `delta3200`, `ultramax400`, `kodachrome64`, `vision250d`, `fp4plus125`, `tmax100`, `superia200`.
 - **11 выходных 3D LUT (`33³`, тетраэдральная интерполяция):** 7 MIT `_sl` (`B18`, `C13`, `D12`, `D17`, `P06`, `P09`, `S11`) + 4 CC BY-SA `_sk` (`C13`, `D12`, `P06`, `P09`).
 - **12 × 7-EV латентных профилей (`-4..+2 EV`):** `portrait400`, `portrait160`, `portrait800`, `golden200`, `cinema800t`, `cinema400d`, `ectochrome100`, `ekstar100`, `kodachrome64`, `pro400h`, `ultra400`, `velvet50`.
 
@@ -226,7 +232,7 @@ SilverLab работает на **Android 10+ (`minSdk 29`, `targetSdk 35`)** и
 - **Устройства без `RAW_SENSOR`:** устанавливаются и работают как офлайн-лаборатория через **Импорт DNG**.
 
 > [!TIP]
-> Откройте `⚙` → **Диагностика**, чтобы проверить статус Vulkan / GLES GPU, запустить встроенный **Самотест** (проверяет все встроенные ассеты: `20/20` профилей плёнок, `6/6` пар бумажных LUT, `11/11` выходных LUT, `12/12` латентных таблиц) или выгрузить **Экспорт логов** (`Downloads/SilverLab/`) для баг-репортов.
+> Откройте `⚙` → **Диагностика**, чтобы проверить статус Vulkan / GLES GPU, запустить встроенный **Самотест** (проверяет все встроенные ассеты: `21/21` профилей плёнок, `6/6` пар бумажных LUT, `11/11` выходных LUT, `12/12` латентных таблиц) или выгрузить **Экспорт логов** (`Downloads/SilverLab/`) для баг-репортов.
 
 ---
 
@@ -260,22 +266,26 @@ Release-сборки выходят неподписанными (`app-release-u
 
 **iOS:** откройте `ios/SilverLab.xcodeproj` в Xcode 16+, укажите команду подписи и запустите — либо соберите неподписанный `.ipa` для сайдлоада.
 
-**JVM-тесты — 12 классов, 108 тестов:**
+**JVM-тесты — 16 классов, 130 тестов:**
 
 | Класс тестов | Тестов | Что проверяет |
 |---|---:|---|
-| `SampledProfileTest` | 21 | Ассеты `.slfp` / `.sllut` / `.sl3d`, C1-сплайны Эрмита, атрибуция и версии |
-| `SensitometryTest` | 19 | H&D-кривая, константы push/pull, тень E-6, плотность → печать, спектральный микс |
+| `SampledProfileTest` | 24 | Ассеты `.slfp` / `.sllut` / `.sl3d`, C1-сплайны Эрмита, атрибуция и версии |
+| `SensitometryTest` | 22 | H&D-кривая, константы push/pull, тень E-6, плотность → печать, спектральный микс |
 | `ColorScienceTest` | 17 | Матрицы камеры, двухосветительная интерполяция, адаптация Брэдфорда, CCT |
 | `DngDecoderTest` | 14 | Разбор DNG, упакованные биты, Predictor=2, ForwardMatrix1, round-trip |
 | `OpenSourcesLutTest` | 11 | Декодирование LUT1/SL_LUT3D, B-fastest индексация `SLL1`, тетраэдральная интерполяция, проверки burst/DNG |
-| `FilmStockTest` | 7 | Метаданные плёнок, балансовая CCT, ББ сканера, форматы кадра, валидность рецептов |
+| `FilmStockTest` | 9 | Метаданные плёнок, балансовая CCT, ББ сканера, форматы кадра, валидность рецептов |
 | `LosslessJpegDecoderTest` | 5 | Декодирование Lossless JPEG SOF3 (tiled/stripped) |
 | `ExposureMatcherTest` | 3 | Вспомогательные функции медианной яркости линейного RAW |
 | `FilmIsoPriorityMeterTest` | 3 | Монотонность экспонометра по ISO плёнки для ISO 100 / 400 / 800 |
 | `GalleryExporterTest` | 3 | EXIF-телеметрия, нормализация LensShadingMap, склейка Ultra HDR Gainmap |
 | `CfaPatternTest` | 3 | Вспомогательные функции шаблонов Bayer CFA |
 | `BurstRawMergerTest` | 2 | Пирамидальное выравнивание и Tukey-мердж серии |
+| `PhysicalFoundationTest` | 7 | SLFP v2, D65, CMOS, RA-4 |
+| `GrainFieldTest` | 5 | Grain / Зерно |
+| `ExportDimensionTest` | 1 | RAW export / Экспорт RAW |
+| `MetalProfileTest` | 1 | JVM • binary profiles / бинарные профили |
 
 Golden-фикстуры: `app/src/test/resources/golden/fotufilm_curves.csv`, `fotufilm_white.csv`.
 

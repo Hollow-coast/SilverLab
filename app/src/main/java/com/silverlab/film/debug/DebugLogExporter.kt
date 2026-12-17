@@ -136,7 +136,7 @@ object DebugLogExporter {
             try {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "SilverLab 0.40.1 Bug Report ($ts)")
+                    putExtra(Intent.EXTRA_SUBJECT, "SilverLab 0.41.0 Bug Report ($ts)")
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
