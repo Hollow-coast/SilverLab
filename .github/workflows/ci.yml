@@ -71,6 +71,9 @@ jobs:
       - name: Validate finite-band native CFA spectral response
         run: python3 -m unittest discover -s tools/strategy -p test_cfa_response.py -q
 
+      - name: Validate scene metamer witness and nullspace controls
+        run: python3 -m unittest discover -s tools/strategy -p test_metamer_scene.py -q
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 

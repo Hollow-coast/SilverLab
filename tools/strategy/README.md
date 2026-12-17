@@ -46,3 +46,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [C08 linear slanted-edge SFR](SLANTED_EDGE.md): protocol, 16-bit ROI CLI, square-pixel synthetic oracle and calibrated sampling units.
 
 [C09 finite-band native CFA response](CFA_RESPONSE.md): four device-site measurements on a single checked optical reference scale; no generated camera profile.
+
+[C10 scene metamer witness](METAMER_SCENE.md): identical linear camera responses, different modeled film-layer exposures under one specified light; no RGB inversion or stock calibration.
