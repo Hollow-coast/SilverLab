@@ -103,25 +103,38 @@ struct LatentProfile {
     let grainGridSize: Int
     let grainTables: [Float]?
 
-    func tableIndex(forEv ev: Float) -> Int {
-        guard !exposureStops.isEmpty else { return 0 }
-        var best = 0
-        var bestDist = abs(ev - exposureStops[0])
-        for i in 1..<exposureStops.count {
-            let d = abs(ev - exposureStops[i])
-            if d < bestDist { bestDist = d; best = i }
+    private func bracket(_ ev: Float) -> (Int, Int, Float) {
+        let hi = exposureStops.firstIndex { $0 >= ev } ?? exposureStops.count - 1
+        if hi == 0 || ev >= exposureStops[hi] { return (hi, hi, 0) }
+        let lo = hi - 1
+        return (lo, hi, (ev - exposureStops[lo]) / (exposureStops[hi] - exposureStops[lo]))
+    }
+
+    func lut(at ev: Float) -> Lut3D {
+        let (lo, hi, t) = bracket(ev)
+        let a = exposureTables[lo]
+        guard lo != hi else { return a }
+        let b = exposureTables[hi]
+        var values = a.data
+        for index in values.indices {
+            values[index] += (b.data[index] - a.data[index]) * t
         }
-        return best
+        return Lut3D(size: a.size, data: values)
     }
 
     func sampleMidGrainMatrix(ev: Float) -> [Float]? {
         guard let gt = grainTables, grainGridSize >= 2 else { return nil }
-        let stopIdx = tableIndex(forEv: ev)
+        let (lo, hi, t) = bracket(ev)
         let g = grainGridSize
         let mid = g / 2
-        let base = ((((mid * g + mid) * g + mid) * exposureStops.count) + stopIdx) * 9
-        guard base + 9 <= gt.count else { return nil }
-        return Array(gt[base..<(base + 9)])
+        let cell = (mid * g + mid) * g + mid
+        let stride = g * g * g
+        let a = (lo * stride + cell) * 9
+        let b = (hi * stride + cell) * 9
+        guard b + 9 <= gt.count else { return nil }
+        var result = Array(gt[a..<(a+9)])
+        for k in 0..<9 { result[k] += t * (gt[b+k] - gt[a+k]) }
+        return result
     }
 }
 
@@ -150,19 +163,25 @@ final class LatentProfileRepository {
     }
 
     private func decodeSllt(id: String, data: Data) -> LatentProfile? {
-        guard data.count >= 28 else { return nil }
+        guard data.count >= 60, data.readUInt32LE(at: 8) == 1 else { return nil }
         guard String(data: data.subdata(in: 0..<8), encoding: .ascii) == "SLLT0001" else { return nil }
         let lutSize = Int(data.readUInt32LE(at: 12))
         let numStops = Int(data.readUInt32LE(at: 16))
         let flags = data.readUInt32LE(at: 20)
         let grainGrid = Int(data.readUInt32LE(at: 24))
-        var cursor = 28
+        guard (2...65).contains(lutSize), (1...7).contains(numStops),
+              (0...32).contains(grainGrid), flags & 1 != 0 else { return nil }
+        var cursor = 32 // after reserved word
         var stops = [Float](repeating: 0, count: numStops)
         for i in 0..<numStops {
             stops[i] = Float(bitPattern: data.readUInt32LE(at: cursor))
             cursor += 4
         }
+        cursor = 60 // seven float slots, including unused slots
+        guard stops.allSatisfy({ $0.isFinite }),
+              (1..<numStops).allSatisfy({ stops[$0] > stops[$0-1] }) else { return nil }
         let perTable = lutSize * lutSize * lutSize * 3
+        guard data.count >= cursor + numStops * perTable * 2 else { return nil }
         var tables: [Lut3D] = []
         tables.reserveCapacity(numStops)
         data.withUnsafeBytes { ptr in

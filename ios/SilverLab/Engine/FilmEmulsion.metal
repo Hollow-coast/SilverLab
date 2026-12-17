@@ -86,14 +86,14 @@ static inline float3 spectralEmulsionExposure(float3 linRgb) {
 }
 
 static inline float3 hdNormalizedDensity(float3 H, float3 effGamma, float toeSoft, float shoulderSoft) {
-    float toeOffset = 0.0045f + toeSoft * 0.015f;
-    float shoulderFactor = 1.15f - 0.35f * shoulderSoft;
+    float toeOffset = 0.004f + toeSoft * 0.022f;
+    float shoulderFactor = 1.44f - 0.42f * shoulderSoft;
     float3 logH = log2(max(H, float3(0.0f)) + float3(toeOffset));
-    float3 x = (logH + float3(2.47f)) * effGamma;
+    float3 x = (logH + float3(2.35f)) * effGamma;
     float3 sig = float3(1.0f) / (float3(1.0f) + exp(-x * shoulderFactor));
 
     float logZero = log2(toeOffset);
-    float3 xZero = (float3(logZero) + float3(2.47f)) * effGamma;
+    float3 xZero = (float3(logZero) + float3(2.35f)) * effGamma;
     float3 sigZero = float3(1.0f) / (float3(1.0f) + exp(-xZero * shoulderFactor));
     return clamp((sig - sigZero) / max(float3(1.0f) - sigZero, float3(1e-4f)), float3(0.0f), float3(1.0f));
 }
@@ -126,12 +126,12 @@ static inline float3 dyeUnmixDensity(float3 d) {
 static inline float3 densityToPrint(float3 dn, float3 dWhite, float3 dMin, float3 dMax, float ge, float crush, float roll, float lift, int reversal) {
     float3 p;
     if (reversal == 1) {
-        p = pow(float3(10.0f), -(ge * 0.62f) * (float3(1.0f) - dn) * (dMax - dMin));
+        p = pow(float3(10.0f), -(ge * 0.65f) * (float3(1.0f) - dn) * (dMax - dMin));
     } else {
         p = pow(float3(10.0f), ge * (dn - dWhite) * (dMax - dMin));
     }
     p = max(p - float3(crush), float3(0.0f)) / max(1.0f - crush, 1e-3f);
-    constexpr float knee = 0.72f;
+    constexpr float knee = 0.75f;
     float k = 1.0f + 4.0f * (1.0f - roll);
     float3 over = max(p - float3(knee), float3(0.0f));
     float3 compressed = float3(knee) + (1.0f - knee) * (float3(1.0f) - exp(-over / (1.0f - knee) * k));
@@ -139,8 +139,28 @@ static inline float3 densityToPrint(float3 dn, float3 dWhite, float3 dMin, float
     return p + lift * (float3(1.0f) - p) * (float3(1.0f) - p);
 }
 
-// Fast 3D Boolean Poisson grain cell evaluation (matching SilverLab density-domain crystal model)
-static inline float samplePoissonGrain(float2 pos, float normD, float sigmaR, uint salt) {
+// SLM1: sampled flag, row-major matrix, min/max/white triplets, 3 x 512 LUT.
+static inline float3 tripleAt(constant float *table, int i) {
+    return float3(table[i], table[i + 1], table[i + 2]);
+}
+
+static inline float3 develop(float3 H, float3 gamma, constant EmulsionParams& p,
+                             constant float *table, float scale) {
+    if (table[0] == 0.0f) return hdNormalizedDensity(H, gamma, p.toeSoftness, p.shoulderSoftness);
+    if (!p.isReversal) H = pow(H, float3(scale));
+    float3 u = clamp((log10(max(H, float3(1e-9f)) / 0.18f) + 4.0f) * 0.125f, 0.0f, 1.0f) * 511.0f;
+    float3 d;
+    for (int c = 0; c < 3; ++c) {
+        int base = 19 + 512 * c;
+        int i = int(u[c]);
+        d[c] = mix(table[base + i], table[base + min(i + 1, 511)], u[c] - float(i));
+    }
+    return p.isReversal ? saturate(d * scale) : d;
+}
+
+// One candidate per lattice cell. Overlap adds optical density, so the
+// expectation is active probability times mean disc area, including overlaps.
+static inline float sampleGrainCount(float2 pos, float normD, float sigmaR, uint salt) {
     int2 cell = int2(floor(pos));
     float2 fracP = pos - float2(cell);
     float mu = clamp(normD * 2.8f, 0.05f, 3.6f);
@@ -153,7 +173,7 @@ static inline float samplePoissonGrain(float2 pos, float normD, float sigmaR, ui
             float r = sigmaR * (0.65f + 0.70f * float(pcgHash(h) & 0xFFFFu) / 65535.0f);
             float dist = length(fracP - center);
             if (dist < r && (float(pcgHash(h ^ 0x517CC1B7u) & 0xFFFFu) / 65535.0f) < (mu * 0.30f)) {
-                hit = 1.0f;
+                hit += 1.0f;
             }
         }
     }
@@ -164,6 +184,7 @@ kernel void emulsionKernel(
     texture2d<float, access::sample> inLinear [[texture(0)]],
     texture2d<float, access::write> outSrgb [[texture(1)]],
     constant EmulsionParams& P [[buffer(0)]],
+    constant float *table [[buffer(1)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     uint outW = outSrgb.get_width();
@@ -239,47 +260,51 @@ kernel void emulsionKernel(
     }
 
     // Developer tank chemistry (push/pull alters gamma, Dmin, Dmax, clumping — never exposure)
-    float3 effGamma = P.gamma * max(1.0f + 0.20f * P.chemicalPush, 0.55f);
-    float3 effDMin = P.dMin + float3(0.045f * max(P.chemicalPush, 0.0f));
-    float3 effDMax = P.dMax + float3(0.10f * P.chemicalPush);
-    float effClumping = clamp(P.crystalClumping + 0.08f * max(P.chemicalPush, 0.0f), 0.1f, 0.92f);
-    float sigmaR = clamp(0.18f + 0.22f * effClumping, 0.14f, 0.42f);
+    float scale = max(1.0f + 0.20f * P.chemicalPush, 0.55f);
+    float3 effGamma = P.gamma * scale;
+    float fog = 0.025f * max(P.chemicalPush, 0.0f);
+    float peak = 0.12f * P.chemicalPush;
+    float3 effDMin = P.dMin + fog;
+    float3 effDMax = P.dMax + peak;
+    float effClumping = clamp(P.crystalClumping + 0.11f * P.chemicalPush, 0.05f, 0.95f);
+    float sigmaR = 0.18f + 0.22f * effClumping;
 
-    // v0.40.1: 10-band spectral emulsion exposure (0.50 weight paired with C-41 coupler unmix)
-    float3 specLin = (P.isMono == 1) ? linScattered : mix(linScattered, spectralEmulsionExposure(linScattered), 0.50f);
-    float3 H = max(specLin, float3(0.0f));
-    float3 normD;
-    if (P.isMono == 1) {
-        float lumH = dot(H, float3(0.25f, 0.62f, 0.13f));
-        normD = float3(hdNormalizedDensity(float3(lumH), effGamma, P.toeSoftness, P.shoulderSoftness).r);
+    float3 specLin = P.isMono ? linScattered : mix(linScattered, spectralEmulsionExposure(linScattered), 0.50f);
+    float3 H = max(float3(dot(tripleAt(table, 1), specLin), dot(tripleAt(table, 4), specLin),
+                          dot(tripleAt(table, 7), specLin)), float3(0.0f));
+    float3 normD = develop(H, effGamma, P, table, scale);
+    if (P.isMono) {
+        normD = normD.rrr;
     } else {
-        normD = hdNormalizedDensity(H, effGamma, P.toeSoftness, P.shoulderSoftness);
-        // v0.41: exposure-domain interlayer interimage (DIR) inhibition, then re-evaluate H&D.
-        normD = hdNormalizedDensity(interlayerInhibitedExposure(H, normD, P.dirStrength, P.isReversal), effGamma, P.toeSoftness, P.shoulderSoftness);
+        H = interlayerInhibitedExposure(H, normD, P.dirStrength, P.isReversal);
+        normD = develop(H, effGamma, P, table, scale);
     }
 
-    // 3D Boolean Poisson grain with realistic luma/chroma correlation (no digital RGB confetti)
     float3 developedD = normD;
     if (P.grainScale > 0.02f) {
         float shortSide = float(min(inLinear.get_width(), inLinear.get_height()));
         float2 aspect = float2(inLinear.get_width(), inLinear.get_height()) / max(shortSide, 1.0f);
-        float cells = min(2200.0f * max(P.formatScale, 0.25f) / max(P.crystalRadius * P.grainScale, 0.1f), 0.75f * shortSide);
+        float cells = 2800.0f * max(P.formatScale, 0.25f) / max(P.crystalRadius, 0.05f);
         float2 pos = uv * aspect * cells;
         int samples = clamp(P.mcSamples, 1, 16);
         float3 gSum = float3(0.0f);
         for (int s = 0; s < samples; s++) {
             float2 jitter = float2(hashUnit(gid, uint(s * 17 + 1)), hashUnit(gid, uint(s * 31 + 7))) - 0.5f;
-            float2 jp = pos + jitter * 0.8f;
+            float2 jp = pos + jitter * P.cropRect.zw * (cells / shortSide);
             if (P.isMono == 1) {
-                float g = samplePoissonGrain(jp, normD.r, sigmaR, 0x9E3779B9u + uint(s));
+                float g = sampleGrainCount(jp, normD.r, sigmaR, 0x9E3779B9u);
                 gSum += float3(g);
             } else {
-                gSum.r += samplePoissonGrain(jp, normD.r, sigmaR, 0x13579BDFu + uint(s));
-                gSum.g += samplePoissonGrain(jp, normD.g, sigmaR, 0x2468ACE0u + uint(s));
-                gSum.b += samplePoissonGrain(jp, normD.b, sigmaR, 0x7F4A7C15u + uint(s));
+                gSum.r += sampleGrainCount(jp, normD.r, sigmaR, 0x13579BDFu);
+                gSum.g += sampleGrainCount(jp, normD.g, sigmaR, 0x2468ACE0u);
+                gSum.b += sampleGrainCount(jp, normD.b, sigmaR, 0x7F4A7C15u);
             }
         }
-        float3 fluct = (gSum / float(samples)) - normD * 0.45f;
+        float meanArea = M_PI_F * sigmaR * sigmaR * (1.0f + 0.35f * 0.35f / 3.0f);
+        float3 expected = meanArea * saturate(0.30f * max(normD * 2.8f, float3(0.05f)));
+        float2 footprint = P.cropRect.zw * (cells / shortSide);
+        float filterGain = rsqrt(1.0f + footprint.x * footprint.y / (0.25f * float(samples)));
+        float3 fluct = filterGain * (gSum / float(samples) - expected);
         float amp = clamp(P.grainStrength * 0.34f * min(P.grainScale, 2.0f), 0.0f, 0.22f);
         if (P.isMono == 1) {
             developedD = clamp(normD + amp * fluct, float3(0.0f), float3(1.0f));
@@ -294,15 +319,23 @@ kernel void emulsionKernel(
 
     float3 outCol;
     if (P.viewAsNegative == 1) {
-        float3 filmD = (P.isReversal == 1)
-            ? (effDMin + (float3(1.0f) - developedD) * (effDMax - effDMin) * 0.72f)
-            : (effDMin + developedD * (effDMax - effDMin) * 0.85f);
+        float3 lo = table[0] ? tripleAt(table, 10) + fog : effDMin;
+        float3 hi = table[0] ? tripleAt(table, 13) + peak : effDMax;
+        float3 filmD = mix(lo, hi, P.isReversal ? 1.0f - developedD : developedD);
+        if (P.isMono) filmD = filmD.rrr;
         outCol = linearToSrgb(pow(float3(10.0f), -filmD));
     } else {
         float3 dWhite = hdNormalizedDensity(float3(1.0f), effGamma, P.toeSoftness, P.shoulderSoftness);
-        float ge = 0.62f * max(P.paperGamma * P.printContrast, 0.35f);
-        float3 printD = (P.isMono == 1) ? developedD : dyeUnmixDensity(clamp(developedD, float3(0.0f), float3(1.0f)));
-        float3 p = densityToPrint(printD, dWhite, effDMin, effDMax, ge, P.blackCrush, P.shoulderRoll, P.shadowLift, P.isReversal);
+        if (table[0] && !P.isReversal) {
+            developedD = saturate(developedD / max(tripleAt(table, 16), float3(1e-4f)));
+            dWhite = float3(1.0f);
+        }
+        float ge = 0.85f * max(P.paperGamma * P.printContrast, 0.45f);
+        float3 printD = P.isMono ? developedD : dyeUnmixDensity(developedD);
+        float crush = clamp(P.blackCrush, 0.0f, 0.6f) * (P.isReversal ? 0.35f : 1.0f);
+        float lift = clamp(P.shadowLift + (P.isReversal ? 0.022f : 0.0f), 0.0f, 0.25f);
+        float3 p = densityToPrint(printD, dWhite, effDMin, effDMax, ge, crush, P.shoulderRoll, lift, P.isReversal);
+        if (P.isMono) p = p.rrr;
         float luma = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
         p *= P.paperWhite;
         float shadowMask = (1.0f - luma) * (1.0f - luma) * smoothstep(0.0f, 0.12f, luma);

@@ -20,6 +20,21 @@ final class MetalFilmEngine {
     private var emulsionPipe: MTLComputePipelineState?
     private var lut3dPipe: MTLComputePipelineState?
 
+    // Packed by MetalProfileTest from the same SLFP data and matrices used by GLES.
+    private lazy var profiles: [String: MTLBuffer] = {
+        guard let dev = device else { return [:] }
+        var buffers: [String: MTLBuffer] = [:]
+        let urls = Bundle.main.urls(forResourcesWithExtension: "slm1",
+                                    subdirectory: "assets/filmprofiles/metal") ?? []
+        for url in urls {
+            guard let data = try? Data(contentsOf: url), data.count == (19 + 3 * 512) * 4 else { continue }
+            buffers[url.deletingPathExtension().lastPathComponent] = data.withUnsafeBytes { bytes in
+                dev.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
+            }
+        }
+        return buffers
+    }()
+
     private var cachedLutKey: String?
     private var cachedLutTex: MTLTexture?
     private var cachedLutSize: Int = 0
@@ -142,16 +157,22 @@ final class MetalFilmEngine {
 
         let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH, mipmapped: false)
         outDesc.usage = [.shaderRead, .shaderWrite]
+        guard let profile = profiles[settings.stock.id] else {
+            NSLog("Missing or invalid SilverLab Metal profile for %@", settings.stock.id)
+            return nil
+        }
         guard let stage1Tex = dev.makeTexture(descriptor: outDesc),
               let cmd = q.makeCommandBuffer(),
               let enc = cmd.makeComputeCommandEncoder() else { return nil }
 
         let s = settings.stock
         let sc = settings.scanner
+        let (lutTex, lutSize, grainMat) = (!settings.viewAsNegative && lut3dPipe != nil)
+            ? resolveOutputLut(settings: settings) : (nil, 0, nil)
         var params = EmulsionParams(
             exposureEv: settings.exposureEv,
             chemicalPush: settings.chemicalPushStops,
-            grainScale: settings.grainScale,
+            grainScale: grainMat == nil ? settings.grainScale : 0,
             halationScale: settings.halationScale,
             printContrast: settings.printContrast,
             toeSoftness: s.toeSoftness,
@@ -187,6 +208,7 @@ final class MetalFilmEngine {
         enc.setComputePipelineState(pipe)
         enc.setTexture(linearTex, index: 0)
         enc.setTexture(stage1Tex, index: 1)
+        enc.setBuffer(profile, offset: 0, index: 1)
         enc.setBytes(&params, length: MemoryLayout<EmulsionParams>.stride, index: 0)
         let tg = MTLSize(width: 16, height: 16, depth: 1)
         let grid = MTLSize(width: outW, height: outH, depth: 1)
@@ -197,7 +219,6 @@ final class MetalFilmEngine {
 
         // Optional post-sRGB Output 3D LUT + latent table grain
         if !settings.viewAsNegative, let lutPipe = lut3dPipe {
-            let (lutTex, lutSize, grainMat) = resolveOutputLut(settings: settings)
             if lutTex != nil || grainMat != nil, let lutOut = dev.makeTexture(descriptor: outDesc), let enc2 = cmd.makeComputeCommandEncoder() {
                 let gm = grainMat ?? [Float](repeating: 0, count: 9)
                 var lp = Lut3DParams(
@@ -234,12 +255,14 @@ final class MetalFilmEngine {
             if lutId.hasPrefix("latent:") {
                 let lid = String(lutId.dropFirst("latent:".count))
                 if let lp = LatentProfileRepository.shared.profile(forId: lid) {
-                    let idx = lp.tableIndex(forEv: settings.exposureEv)
-                    activeLut = lp.exposureTables[idx]
-                    cacheKey = "latent:\(lid):\(idx)"
+                    cacheKey = "latent:\(lid):\(settings.exposureEv)"
                     if settings.grainMode == .table {
                         grainMat = lp.sampleMidGrainMatrix(ev: settings.exposureEv)
                     }
+                    if cacheKey == cachedLutKey, let hit = cachedLutTex {
+                        return (hit, cachedLutSize, grainMat)
+                    }
+                    activeLut = lp.lut(at: settings.exposureEv)
                 }
             } else if let lut = Lut3DRepository.shared.lut(forId: lutId) {
                 activeLut = lut
@@ -247,6 +270,14 @@ final class MetalFilmEngine {
             }
         }
 
+        if settings.grainMode == .table && settings.outputLutId?.hasPrefix("latent:") != true {
+            let ids = ["kodak_portra_400":"portrait400", "kodak_portra_160":"portrait160",
+                       "kodak_gold_200":"golden200", "kodak_ektachrome_e100":"ectochrome100",
+                       "kodak_vision3_500t":"cinema800t", "cinestill_800t":"cinema800t"]
+            if let id = ids[settings.stock.id] {
+                grainMat = LatentProfileRepository.shared.profile(forId: id)?.sampleMidGrainMatrix(ev: settings.exposureEv)
+            }
+        }
         if let lut = activeLut, let key = cacheKey {
             if cachedLutKey == key, let hit = cachedLutTex {
                 return (hit, cachedLutSize, grainMat)

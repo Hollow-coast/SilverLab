@@ -1,0 +1,1318 @@
+{
+  "version": 1,
+  "note": "Deterministic metrics from app/src/test/java/com/silverlab/film/validation/ValidationHarness.kt on synthetic control scenes. Update only after reviewing validation-report.md.",
+  "values": {
+    "color.ektar100.colorchecker24.max": {
+      "value": 20.4099213554,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.colorchecker24.mean": {
+      "value": 12.9375584670,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.colorchecker24.median": {
+      "value": 12.7370663243,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.foliage.max": {
+      "value": 20.7303184113,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.foliage.mean": {
+      "value": 11.7091810753,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.foliage.median": {
+      "value": 10.0678818437,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.it8_like.max": {
+      "value": 22.5468887947,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.it8_like.mean": {
+      "value": 12.2799983271,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.it8_like.median": {
+      "value": 12.2160943824,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.mixed_lighting.max": {
+      "value": 16.3358992618,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.mixed_lighting.mean": {
+      "value": 14.6950417349,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.mixed_lighting.median": {
+      "value": 14.8874267015,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.neon_signs.max": {
+      "value": 16.9746245922,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.neon_signs.mean": {
+      "value": 8.41115477926,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.neon_signs.median": {
+      "value": 7.94785310353,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.night_scene.max": {
+      "value": 16.8762011138,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.night_scene.mean": {
+      "value": 6.91439164736,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.night_scene.median": {
+      "value": 4.85405302812,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.skin_tones.max": {
+      "value": 18.2304293196,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.skin_tones.mean": {
+      "value": 15.6767973373,
+      "tolerance": 0.00200000000000
+    },
+    "color.ektar100.skin_tones.median": {
+      "value": 15.4065277581,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.colorchecker24.max": {
+      "value": 27.2217034085,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.colorchecker24.mean": {
+      "value": 18.6868298548,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.colorchecker24.median": {
+      "value": 22.2648712212,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.foliage.max": {
+      "value": 24.7826061324,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.foliage.mean": {
+      "value": 22.9871224042,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.foliage.median": {
+      "value": 23.8209961572,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.it8_like.max": {
+      "value": 35.0056647794,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.it8_like.mean": {
+      "value": 23.0792298557,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.it8_like.median": {
+      "value": 24.1759670591,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.mixed_lighting.max": {
+      "value": 17.5765804639,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.mixed_lighting.mean": {
+      "value": 15.1541898802,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.mixed_lighting.median": {
+      "value": 15.2097261545,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.neon_signs.max": {
+      "value": 35.8190685939,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.neon_signs.mean": {
+      "value": 30.1868986846,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.neon_signs.median": {
+      "value": 29.6393708997,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.night_scene.max": {
+      "value": 15.9890740897,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.night_scene.mean": {
+      "value": 6.89368179470,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.night_scene.median": {
+      "value": 4.89111963602,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.skin_tones.max": {
+      "value": 19.1316769459,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.skin_tones.mean": {
+      "value": 17.4158126487,
+      "tolerance": 0.00200000000000
+    },
+    "color.hp5plus400.skin_tones.median": {
+      "value": 18.0178941459,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.colorchecker24.max": {
+      "value": 16.4136262303,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.colorchecker24.mean": {
+      "value": 8.59697065478,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.colorchecker24.median": {
+      "value": 8.42133120491,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.foliage.max": {
+      "value": 18.6250268962,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.foliage.mean": {
+      "value": 11.4909267556,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.foliage.median": {
+      "value": 10.8147563890,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.it8_like.max": {
+      "value": 18.6551502402,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.it8_like.mean": {
+      "value": 9.31412618410,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.it8_like.median": {
+      "value": 9.00813121706,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.mixed_lighting.max": {
+      "value": 13.7968398893,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.mixed_lighting.mean": {
+      "value": 9.21320821933,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.mixed_lighting.median": {
+      "value": 8.50776653068,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.neon_signs.max": {
+      "value": 17.0039814798,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.neon_signs.mean": {
+      "value": 6.58147396496,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.neon_signs.median": {
+      "value": 5.23297251634,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.night_scene.max": {
+      "value": 16.9018522766,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.night_scene.mean": {
+      "value": 6.80730467283,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.night_scene.median": {
+      "value": 4.71280979083,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.skin_tones.max": {
+      "value": 13.3434475544,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.skin_tones.mean": {
+      "value": 8.07870850873,
+      "tolerance": 0.00200000000000
+    },
+    "color.portra400.skin_tones.median": {
+      "value": 7.23658303061,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.colorchecker24.max": {
+      "value": 28.1838336377,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.colorchecker24.mean": {
+      "value": 19.6074958283,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.colorchecker24.median": {
+      "value": 23.3711868607,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.foliage.max": {
+      "value": 25.5192501493,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.foliage.mean": {
+      "value": 23.8405310242,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.foliage.median": {
+      "value": 24.8858489932,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.it8_like.max": {
+      "value": 34.6819778746,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.it8_like.mean": {
+      "value": 24.0733788176,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.it8_like.median": {
+      "value": 25.0088919213,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.mixed_lighting.max": {
+      "value": 17.6185475092,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.mixed_lighting.mean": {
+      "value": 16.0401246314,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.mixed_lighting.median": {
+      "value": 15.8153566581,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.neon_signs.max": {
+      "value": 35.2095856417,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.neon_signs.mean": {
+      "value": 30.1514773721,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.neon_signs.median": {
+      "value": 29.6354773511,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.night_scene.max": {
+      "value": 15.9890740897,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.night_scene.mean": {
+      "value": 6.89368179470,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.night_scene.median": {
+      "value": 4.89111963602,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.skin_tones.max": {
+      "value": 19.7395239561,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.skin_tones.mean": {
+      "value": 17.8183472874,
+      "tolerance": 0.00200000000000
+    },
+    "color.tmax100.skin_tones.median": {
+      "value": 18.8498634042,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.colorchecker24.max": {
+      "value": 28.6477987097,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.colorchecker24.mean": {
+      "value": 15.9282992709,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.colorchecker24.median": {
+      "value": 15.9132540065,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.foliage.max": {
+      "value": 24.5387612986,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.foliage.mean": {
+      "value": 18.5312274767,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.foliage.median": {
+      "value": 17.8960351262,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.it8_like.max": {
+      "value": 40.9260113158,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.it8_like.mean": {
+      "value": 17.0280619541,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.it8_like.median": {
+      "value": 16.8653065053,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.mixed_lighting.max": {
+      "value": 23.2826453709,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.mixed_lighting.mean": {
+      "value": 14.8681241561,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.mixed_lighting.median": {
+      "value": 13.0835931193,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.neon_signs.max": {
+      "value": 27.4055837656,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.neon_signs.mean": {
+      "value": 12.2291864003,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.neon_signs.median": {
+      "value": 7.89867482491,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.night_scene.max": {
+      "value": 14.4635739934,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.night_scene.mean": {
+      "value": 13.2039184122,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.night_scene.median": {
+      "value": 13.9412727561,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.skin_tones.max": {
+      "value": 18.7251993908,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.skin_tones.mean": {
+      "value": 14.0844817814,
+      "tolerance": 0.00200000000000
+    },
+    "color.velvia50.skin_tones.median": {
+      "value": 13.4941760059,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.colorchecker24.max": {
+      "value": 18.0123749500,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.colorchecker24.mean": {
+      "value": 10.2331128339,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.colorchecker24.median": {
+      "value": 10.1342976422,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.foliage.max": {
+      "value": 19.4417793042,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.foliage.mean": {
+      "value": 12.1350825351,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.foliage.median": {
+      "value": 11.1788127080,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.it8_like.max": {
+      "value": 21.9636448164,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.it8_like.mean": {
+      "value": 10.1945964110,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.it8_like.median": {
+      "value": 9.37324906269,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.mixed_lighting.max": {
+      "value": 15.6483851454,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.mixed_lighting.mean": {
+      "value": 10.1544402618,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.mixed_lighting.median": {
+      "value": 9.31015441772,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.neon_signs.max": {
+      "value": 15.6571121357,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.neon_signs.mean": {
+      "value": 6.16712278812,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.neon_signs.median": {
+      "value": 4.83674809810,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.night_scene.max": {
+      "value": 16.8978339191,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.night_scene.mean": {
+      "value": 6.82376497646,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.night_scene.median": {
+      "value": 4.73457255595,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.skin_tones.max": {
+      "value": 14.5614481554,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.skin_tones.mean": {
+      "value": 10.3210707909,
+      "tolerance": 0.00200000000000
+    },
+    "color.vision500t.skin_tones.median": {
+      "value": 9.97040985647,
+      "tolerance": 0.00200000000000
+    },
+    "density.ektar100.B.contrast_gamma": {
+      "value": 0.578401222058,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.dmax": {
+      "value": 3.76312947273,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.dmin": {
+      "value": 0.861204981804,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.gamma": {
+      "value": 0.578401222058,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.href_bias": {
+      "value": -0.0431759754817,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.href_mae": {
+      "value": 0.0431759754817,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.href_max_abs": {
+      "value": 0.0738680362701,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.href_rmse": {
+      "value": 0.0487900196557,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.B.range": {
+      "value": 2.90192449093,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.contrast_gamma": {
+      "value": 0.511104852957,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.dmax": {
+      "value": 2.50463128090,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.dmin": {
+      "value": 0.617917001247,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.gamma": {
+      "value": 0.511104852957,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.href_bias": {
+      "value": 0.0101842085520,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.href_mae": {
+      "value": 0.0102144347297,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.href_max_abs": {
+      "value": 0.0291705131531,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.href_rmse": {
+      "value": 0.0140920567840,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.G.range": {
+      "value": 1.88671427965,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.contrast_gamma": {
+      "value": 0.530214443796,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.dmax": {
+      "value": 2.30900192261,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.dmin": {
+      "value": 0.213065996766,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.gamma": {
+      "value": 0.530214443796,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.href_bias": {
+      "value": 0.0500910977523,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.href_mae": {
+      "value": 0.0500910977523,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.href_max_abs": {
+      "value": 0.103084445000,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.href_rmse": {
+      "value": 0.0598239195665,
+      "tolerance": 0.000200000000000
+    },
+    "density.ektar100.R.range": {
+      "value": 2.09593592584,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.B.contrast_gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.B.dmax": {
+      "value": 2.74577879906,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.B.dmin": {
+      "value": 0.178001001477,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.B.gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.B.range": {
+      "value": 2.56777779758,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.G.contrast_gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.G.dmax": {
+      "value": 2.74577879906,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.G.dmin": {
+      "value": 0.178001001477,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.G.gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.G.range": {
+      "value": 2.56777779758,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.R.contrast_gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.R.dmax": {
+      "value": 2.74577879906,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.R.dmin": {
+      "value": 0.178001001477,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.R.gamma": {
+      "value": 0.552114232856,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.R.range": {
+      "value": 2.56777779758,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.Y.href_bias": {
+      "value": -0.00785066021813,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.Y.href_mae": {
+      "value": 0.00785066021813,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.Y.href_max_abs": {
+      "value": 0.0219074487686,
+      "tolerance": 0.000200000000000
+    },
+    "density.hp5plus400.Y.href_rmse": {
+      "value": 0.0103474056353,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.contrast_gamma": {
+      "value": 0.605380691783,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.dmax": {
+      "value": 3.65096998215,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.dmin": {
+      "value": 0.866940975189,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.gamma": {
+      "value": 0.605380691783,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.href_bias": {
+      "value": 0.0127513011297,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.href_mae": {
+      "value": 0.0127513011297,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.href_max_abs": {
+      "value": 0.0286171436310,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.href_rmse": {
+      "value": 0.0156422745295,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.B.range": {
+      "value": 2.78402900696,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.contrast_gamma": {
+      "value": 0.479450385449,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.dmax": {
+      "value": 2.74953389168,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.dmin": {
+      "value": 0.645192027092,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.gamma": {
+      "value": 0.479450385449,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.href_bias": {
+      "value": -0.0423584646649,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.href_mae": {
+      "value": 0.0423584646649,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.href_max_abs": {
+      "value": 0.0675868988037,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.href_rmse": {
+      "value": 0.0469501467396,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.G.range": {
+      "value": 2.10434186459,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.contrast_gamma": {
+      "value": 0.516766853509,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.dmax": {
+      "value": 2.52626109123,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.dmin": {
+      "value": 0.222950994968,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.gamma": {
+      "value": 0.516766853509,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.href_bias": {
+      "value": 0.0306480427583,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.href_mae": {
+      "value": 0.0306480427583,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.href_max_abs": {
+      "value": 0.0693198442459,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.href_rmse": {
+      "value": 0.0378720385038,
+      "tolerance": 0.000200000000000
+    },
+    "density.portra400.R.range": {
+      "value": 2.30331009626,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.B.contrast_gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.B.dmax": {
+      "value": 2.39787054062,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.B.dmin": {
+      "value": 0.207742005587,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.B.gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.B.range": {
+      "value": 2.19012853503,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.G.contrast_gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.G.dmax": {
+      "value": 2.39787054062,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.G.dmin": {
+      "value": 0.207742005587,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.G.gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.G.range": {
+      "value": 2.19012853503,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.R.contrast_gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.R.dmax": {
+      "value": 2.39787054062,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.R.dmin": {
+      "value": 0.207742005587,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.R.gamma": {
+      "value": 0.488226134340,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.R.range": {
+      "value": 2.19012853503,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.Y.href_bias": {
+      "value": 3.52859497070e-05,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.Y.href_mae": {
+      "value": 0.000141978263855,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.Y.href_max_abs": {
+      "value": 0.000403404235840,
+      "tolerance": 0.000200000000000
+    },
+    "density.tmax100.Y.href_rmse": {
+      "value": 0.000186714665803,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.B.contrast_gamma": {
+      "value": 1.14823933960,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.B.dmax": {
+      "value": 3.71686792374,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.B.dmin": {
+      "value": 0.0997769981623,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.B.gamma": {
+      "value": 1.14823933960,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.B.range": {
+      "value": 3.61709092557,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.contrast_gamma": {
+      "value": 1.17993804234,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.dmax": {
+      "value": 3.83889293671,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.dmin": {
+      "value": 0.0997769981623,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.gamma": {
+      "value": 1.17993804234,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.href_bias": {
+      "value": -0.0243274966876,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.href_mae": {
+      "value": 0.0323734879494,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.href_max_abs": {
+      "value": 0.0890512466431,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.href_rmse": {
+      "value": 0.0408969009358,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.G.range": {
+      "value": 3.73911593854,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.R.contrast_gamma": {
+      "value": 1.06548666309,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.R.dmax": {
+      "value": 3.34583258629,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.R.dmin": {
+      "value": 0.0997769981623,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.R.gamma": {
+      "value": 1.06548666309,
+      "tolerance": 0.000200000000000
+    },
+    "density.velvia50.R.range": {
+      "value": 3.24605558813,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.contrast_gamma": {
+      "value": 0.505163232835,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.dmax": {
+      "value": 2.90557837486,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.dmin": {
+      "value": 0.842369019985,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.gamma": {
+      "value": 0.505163232835,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.href_bias": {
+      "value": 0.00694339805179,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.href_mae": {
+      "value": 0.00868168142107,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.href_max_abs": {
+      "value": 0.0165047645569,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.href_rmse": {
+      "value": 0.0104538687599,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.B.range": {
+      "value": 2.06320935488,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.contrast_gamma": {
+      "value": 0.521206542998,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.dmax": {
+      "value": 2.71781086922,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.dmin": {
+      "value": 0.583420991898,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.gamma": {
+      "value": 0.521206542998,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.href_bias": {
+      "value": 0.00182255771425,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.href_mae": {
+      "value": 0.00713350375493,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.href_max_abs": {
+      "value": 0.0157597064972,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.href_rmse": {
+      "value": 0.00843048830827,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.G.range": {
+      "value": 2.13438987732,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.contrast_gamma": {
+      "value": 0.423568845798,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.dmax": {
+      "value": 1.84826505184,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.dmin": {
+      "value": 0.190208002925,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.gamma": {
+      "value": 0.423568845798,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.href_bias": {
+      "value": -0.0220068229569,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.href_mae": {
+      "value": 0.0220068229569,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.href_max_abs": {
+      "value": 0.0349609851837,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.href_rmse": {
+      "value": 0.0233984943924,
+      "tolerance": 0.000200000000000
+    },
+    "density.vision500t.R.range": {
+      "value": 1.65805704892,
+      "tolerance": 0.000200000000000
+    },
+    "grain.acf.correlated.corr_len_px": {
+      "value": 2.19649086244,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.correlated.lag1": {
+      "value": 0.802628508939,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.correlated.lag2": {
+      "value": 0.422887704490,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.correlated.lag3": {
+      "value": 0.142934414883,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.correlated.lag4": {
+      "value": 0.0292736088786,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.white.corr_len": {
+      "value": 0,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.white.lag1": {
+      "value": 0.0228556713112,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.white.lag2": {
+      "value": -0.00814743444133,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf.white.rmse_to_delta": {
+      "value": 0.00989295784644,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf1.hp5.mean_rho_x": {
+      "value": 0.555415633050,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf1.hp5.mean_rho_y": {
+      "value": 0.320083811879,
+      "tolerance": 0.000500000000000
+    },
+    "grain.acf1.hp5.mean_sigma": {
+      "value": 0.111115094613,
+      "tolerance": 0.000500000000000
+    },
+    "grain.nps.correlated.level": {
+      "value": 1.41464059375e-08,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.nps.correlated.rel_rmse": {
+      "value": 0.832813620167,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.nps.correlated.rmse": {
+      "value": 1.17813195412e-08,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.nps.white.level": {
+      "value": 4.40386833736e-08,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.nps.white.rel_level": {
+      "value": 1.10096708434,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.nps.white.rel_rmse_to_analytic": {
+      "value": 0.360588612898,
+      "tolerance": 1.00000000000e-09
+    },
+    "grain.npsr.vision500t.rmse_db": {
+      "value": 0.279838911996,
+      "tolerance": 0.000500000000000
+    },
+    "grain.pipeline.portra.linearity_ratio": {
+      "value": 2.00000001582,
+      "tolerance": 0.000500000000000
+    },
+    "grain.pipeline.portra.rms_per_unit": {
+      "value": 195.633227727,
+      "tolerance": 0.000500000000000
+    },
+    "grain.rms.white_sigma0p02": {
+      "value": 20.2865821218,
+      "tolerance": 0.000500000000000
+    },
+    "grain.rms4.tmax100": {
+      "value": 8,
+      "tolerance": 0.00100000000000
+    },
+    "grain.rms4.velvia50": {
+      "value": 9,
+      "tolerance": 0.00100000000000
+    },
+    "mtf.analytic.mtf10": {
+      "value": 28.4629237714,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.analytic.mtf10_rel_error": {
+      "value": 4.09451926639e-05,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.analytic.mtf50": {
+      "value": 15.6159262891,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.analytic.mtf50_rel_error": {
+      "value": 2.61666993294e-06,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.edge_synthetic.mtf50": {
+      "value": 23.1535184067,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.pipeline.portra400.green.mtf10": {
+      "value": 11.1192559468,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.pipeline.portra400.green.mtf50": {
+      "value": 7.07433777463,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.pipeline.velvia50.green.mtf10": {
+      "value": 17.1415084110,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.pipeline.velvia50.green.mtf50": {
+      "value": 7.33538055463,
+      "tolerance": 0.000500000000000
+    },
+    "mtf.table.ektar100.B.mtf50": {
+      "value": 55.5064321131,
+      "tolerance": 0.00200000000000
+    },
+    "mtf.table.ektar100.G.mtf50": {
+      "value": 52.8812289285,
+      "tolerance": 0.00200000000000
+    },
+    "mtf.table.ektar100.R.mtf50": {
+      "value": 35.8171967281,
+      "tolerance": 0.00200000000000
+    },
+    "mtf.table.portra400.R.mtf50": {
+      "value": 40.0548348530,
+      "tolerance": 0.00200000000000
+    },
+    "mtf.table.velvia50.Y.mtf50": {
+      "value": 47.8176249895,
+      "tolerance": 0.00200000000000
+    },
+    "mtf.table.vision500t.G.mtf50": {
+      "value": 58.0436427188,
+      "tolerance": 0.00200000000000
+    },
+    "parity.cpu_determinism.identical_pixel_fraction": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.cpu_determinism.max_abs_diff": {
+      "value": 0,
+      "tolerance": 0.000500000000000
+    },
+    "parity.cpu_determinism.pass": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.one_lsb.identical_pixel_fraction": {
+      "value": 0.999996185303,
+      "tolerance": 0.000500000000000
+    },
+    "parity.one_lsb.max_abs_diff": {
+      "value": 0.00392156839371,
+      "tolerance": 0.000500000000000
+    },
+    "parity.one_lsb.pass": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.one_lsb.within_one_lsb_fraction": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.self.identical_pixel_fraction": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.self.max_abs_diff": {
+      "value": 0,
+      "tolerance": 0.000500000000000
+    },
+    "parity.self.pass": {
+      "value": 1,
+      "tolerance": 0.000500000000000
+    },
+    "parity.two_lsb.max_abs_diff": {
+      "value": 0.00784313678741,
+      "tolerance": 0.000500000000000
+    },
+    "parity.two_lsb.pass": {
+      "value": 0,
+      "tolerance": 0.000500000000000
+    },
+    "psf.gaussian.ee50_radius_px": {
+      "value": 1.77285683816,
+      "tolerance": 0.00100000000000
+    },
+    "psf.gaussian.fwhm_x_px": {
+      "value": 3.54372699982,
+      "tolerance": 0.00100000000000
+    },
+    "psf.gaussian.fwhm_y_px": {
+      "value": 3.54372699982,
+      "tolerance": 0.00100000000000
+    },
+    "psf.gaussian.sigma_x_px": {
+      "value": 1.50000000000,
+      "tolerance": 0.00100000000000
+    },
+    "psf.gaussian.sigma_y_px": {
+      "value": 1.50000000000,
+      "tolerance": 0.00100000000000
+    },
+    "psf.halation.ee50_radius_px": {
+      "value": 2.12459259263,
+      "tolerance": 0.00100000000000
+    },
+    "psf.halation.fwhm_x_px": {
+      "value": 4.24000000000,
+      "tolerance": 0.00100000000000
+    },
+    "psf.halation.kernel_sum": {
+      "value": 1,
+      "tolerance": 0.00100000000000
+    },
+    "psf.halation.peak": {
+      "value": 0.0515412709885,
+      "tolerance": 0.00100000000000
+    },
+    "psf.point_source.ee50_radius_px": {
+      "value": 1.77285684153,
+      "tolerance": 0.00100000000000
+    },
+    "psf.point_source.ee50_radius_um": {
+      "value": 17.7285684153,
+      "tolerance": 0.00100000000000
+    },
+    "psf.point_source.fwhm_x_px": {
+      "value": 3.54372692735,
+      "tolerance": 0.00100000000000
+    },
+    "psf.point_source.sigma_x_px": {
+      "value": 1.50000000299,
+      "tolerance": 0.00100000000000
+    }
+  }
+}

@@ -69,7 +69,7 @@ struct FilmStock: Identifiable, Equatable {
     )
 
     static let kodakPortra160 = FilmStock(
-        id: "kodak_portra_160", profileId: nil, name: "Kodak Portra 160", process: "C-41",
+        id: "kodak_portra_160", profileId: "portra160", name: "Kodak Portra 160", process: "C-41",
         isoRating: 160, isMonochrome: false, isReversal: false, balanceCct: 5500,
         gamma: SIMD3(0.55, 0.57, 0.59), dMin: SIMD3(0.24, 0.58, 0.82), dMax: SIMD3(2.60, 2.80, 3.00),
         toeSoftness: 0.44, shoulderSoftness: 0.58, dirCouplerStrength: 0.28,
