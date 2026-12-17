@@ -435,6 +435,8 @@ void main() {
      *  - Film-balance gains from the RAW scene illuminant vs the stock's datasheet balance CCT are
      *    applied before the spectral matrix and H&D curve, attenuated by scanner auto-white-balance.
      */
+    private val D76_GLSL = checkNotNull(FilmShaders::class.java.getResourceAsStream("/silverlab/d76.glsl"))
+        .bufferedReader().use { it.readText() }
     private val OPTICS_GLSL = checkNotNull(FilmShaders::class.java.getResourceAsStream("/silverlab/optics.glsl"))
         .bufferedReader().use { it.readText() }
 
@@ -460,6 +462,8 @@ uniform int uMonteCarloSamples;  // 2 = fast preview, 16..24 = full stochastic g
 uniform float uExposureEv;
 uniform vec3 uFilmBalance;       // film-balance gains vs estimated scene illuminant
 uniform float uChemicalPush;
+uniform float uD76Minutes; // zero selects the unchanged legacy chemistry
+uniform highp sampler2D uD76Linear;
 uniform float uGrainScale;
 uniform float uFormatScale;      // gate short side / 24 mm; larger gates show finer grain
 uniform float uHalationScale;
@@ -530,6 +534,7 @@ uniform vec4 uGrainModel;
 uniform int uDensityOnly;
 $GRAIN_GLSL
 $OPTICS_GLSL
+$D76_GLSL
 
 /**
  * Anchored Hurter-Driffield (H&D) normalized density curve [0..1] (H = 0 strictly -> 0.0).
@@ -717,6 +722,14 @@ vec3 dyeUnmixDensity(vec3 d) {
 
 void main() {
     vec2 filmUvBase = clamp(uCropRect.xy + vUv * uCropRect.zw, vec2(0.0), vec2(1.0));
+
+    // Reference negative only: scene-linear RGB -> absolute visual D -> transmission.
+    // Do not apply scanner/emulsion heuristics, legacy push or grain a second time.
+    if (uD76Minutes > 0.0) {
+        float d = slD76DensityFromLinear(texture(uD76Linear,filmUvBase).rgb,uExposureEv,uD76Minutes);
+        fragColor = vec4(uDensityOnly == 1 ? vec3(d) : linearToSrgb(vec3(pow(10.0,-d))),1.0);
+        return;
+    }
 
     // Exposure = light reaching the film only. Push/pull acts in the developer tank (gamma, Dmin,
     // Dmax, grain) and no longer adds exposure stops (B-09).

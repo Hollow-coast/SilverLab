@@ -57,9 +57,14 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
     private fun unknown(): Nothing = throw RecipeProblem(RecipeProblem.Kind.CATALOGUE)
     fun encode(r: CustomRecipe): String {
         val s = r.settings
-        val v2 = s.conservativeOptics || s.grainMode == GrainMode.RMS_48
+        if (s.d76Minutes != null && s.referenceD76Minutes == null) invalid()
+        val version = when {
+            s.referenceD76Minutes != null -> 3
+            s.conservativeOptics || s.grainMode == GrainMode.RMS_48 -> 2
+            else -> 1
+        }
         return MiniJson.stringify(linkedMapOf(
-            "type" to "SilverLab.recipe", "version" to (if (v2) 2 else 1), "id" to r.id,
+            "type" to "SilverLab.recipe", "version" to version, "id" to r.id,
             "name" to name(r.name), "color" to r.color, "settings" to linkedMapOf(
                 "stock" to s.stock.id, "scanner" to s.scanner.id, "exposureEv" to s.exposureEv,
                 "chemicalPushStops" to s.chemicalPushStops, "grainScale" to s.grainScale,
@@ -69,7 +74,10 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
                 "vintageLensEnabled" to s.vintageLensEnabled, "ultraLabVulkan" to s.ultraLabVulkan,
                 "watermarkEnabled" to s.watermarkEnabled, "inspectD65" to s.inspectD65,
                 "dateStampEnabled" to s.dateStampEnabled, "spectral81" to s.spectral81
-            ).apply { if (v2) put("conservativeOptics",s.conservativeOptics) }
+             ).apply {
+                if (version >= 2) put("conservativeOptics",s.conservativeOptics)
+                if (version == 3) put("d76Minutes",s.referenceD76Minutes)
+            }
         )) + "\n"
     }
 
@@ -78,7 +86,7 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         val root = MiniJson.parse(text, maxDepth = 3) as? Map<*, *> ?: invalid()
         if (root["type"] != "SilverLab.recipe") invalid()
         val version = root["version"]
-        if (version != 1.0 && version != 2.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
+        if (version != 1.0 && version != 2.0 && version != 3.0) throw RecipeProblem(RecipeProblem.Kind.VERSION)
         val id = (root["id"] as? String)?.takeIf(::validId) ?: invalid()
         val name = name(root["name"] as? String ?: invalid())
         val color = (root["color"] as? String)?.takeIf(rgb::matches)?.uppercase(java.util.Locale.ROOT) ?: invalid()
@@ -94,8 +102,18 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
         if ("outputLutId" !in s) invalid()
         val lut = s["outputLutId"]?.let { it as? String ?: invalid() }
         if (lut != null && lut !in knownOutputLuts) unknown()
+        val stock = FilmStocks.ALL.find { it.id == string("stock") } ?: unknown()
+        val d76Minutes = if (version == 3.0) {
+            if (stock.profileId != "tmax100") invalid()
+            val value = s["d76Minutes"] as? Double ?: invalid()
+            if (!value.isFinite() || value !in 6.0..10.0) invalid()
+            value.toFloat()
+        } else {
+            if ("d76Minutes" in s) invalid()
+            null
+        }
         return CustomRecipe(id, name, color, DevelopmentSettings(
-            stock = FilmStocks.ALL.find { it.id == string("stock") } ?: unknown(),
+            stock = stock,
             scanner = ScannerProfiles.ALL.find { it.id == string("scanner") } ?: unknown(),
             exposureEv = number("exposureEv", -2.5, 2.5), chemicalPushStops = number("chemicalPushStops", -1.5, 3.0),
             grainScale = number("grainScale", 0.0, 2.0), halationScale = number("halationScale", 0.0, 2.0),
@@ -106,7 +124,8 @@ class RecipeCodec(private val knownOutputLuts: Set<String>) {
             vintageLensEnabled = flag("vintageLensEnabled"), ultraLabVulkan = flag("ultraLabVulkan"),
             watermarkEnabled = flag("watermarkEnabled"), inspectD65 = flag("inspectD65"),
             dateStampEnabled = flag("dateStampEnabled"), spectral81 = flag("spectral81"),
-            conservativeOptics = if (version == 2.0) flag("conservativeOptics") else false
+            conservativeOptics = if (version != 1.0) flag("conservativeOptics") else false,
+            d76Minutes = d76Minutes
         ))
     }
 }

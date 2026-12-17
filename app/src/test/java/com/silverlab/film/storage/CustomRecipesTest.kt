@@ -56,6 +56,25 @@ class CustomRecipesTest {
         assertFalse(old.contains("conservativeOptics"))
         assertFalse(codec.decode(old).settings.conservativeOptics)
     }
+    @Suppress("UNCHECKED_CAST")
+    @Test fun d76IsVersionThreeAndConstrainedToTheCorrectStockAndRange() {
+        for (minutes in listOf(6f,7.5f,8.75f,10f)) {
+            val r = data.copy(settings=settings.copy(stock=FilmStocks.KODAK_TMAX_100,d76Minutes=minutes))
+            val doc = codec.encode(r)
+            assertEquals(3.0,(MiniJson.parse(doc) as Map<*,*>)["version"])
+            assertEquals(r,codec.decode(doc))
+            for (bad in listOf(5.99,10.01,"7.5","NaN",null)) {
+                val json = MiniJson.parse(doc) as MutableMap<String, Any?>
+                (json["settings"] as MutableMap<String, Any?>)["d76Minutes"] = bad
+                val badDoc = MiniJson.stringify(json)
+                refused { codec.decode(badDoc) }
+            }
+            refused { codec.decode(doc.replace("kodak_tmax_100","kodak_portra_400")) }
+        }
+        assertNull(codec.decode(codec.encode(data)).settings.referenceD76Minutes)
+        assertNull(settings.copy(stock=FilmStocks.KODAK_TMAX_100,d76Minutes=Float.NaN).referenceD76Minutes)
+        assertFalse(settings.copy(stock=FilmStocks.KODAK_PORTRA_400,viewAsNegative=false,d76Minutes=7.5f).displaysNegative)
+    }
     @Test fun fileRoundTripSurvivesRestartEditAndRemoval() {
         val created = store().create("  Night Film  ", "#aabbcc", settings)
         val reopened = store().inventory().recipes.single()

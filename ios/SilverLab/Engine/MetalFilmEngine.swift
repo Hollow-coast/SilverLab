@@ -108,6 +108,7 @@ final class MetalFilmEngine {
         var mcSamples: Int32
         var rms48: Float
         var conservativeOptics: Int32
+        var d76Minutes: Float
         var gamma: SIMD3<Float>
         var dMin: SIMD3<Float>
         var dMax: SIMD3<Float>
@@ -227,7 +228,7 @@ final class MetalFilmEngine {
 
         let s = settings.stock
         let sc = settings.scanner
-        let (lutTex, lutSize, grainMat) = (!settings.viewAsNegative && lut3dPipe != nil)
+        let (lutTex, lutSize, grainMat) = (!settings.displaysNegative && lut3dPipe != nil)
             ? resolveOutputLut(settings: settings) : (nil, 0, nil)
         var params = EmulsionParams(
             exposureEv: settings.exposureEv,
@@ -252,12 +253,13 @@ final class MetalFilmEngine {
             formatScale: settings.filmFormat.grainCellsScale,
             isMono: s.isMonochrome ? 1 : 0,
             isReversal: s.isReversal ? 1 : 0,
-            viewAsNegative: settings.viewAsNegative ? 1 : 0,
+            viewAsNegative: settings.displaysNegative ? 1 : 0,
             vintageLens: settings.vintageLensEnabled ? 1 : 0,
             mcSamples: Int32(mcSamples),
             rms48: settings.grainMode == .rms48 && settings.chemicalPushStops == 0 ?
                 (ReferenceCatalog.shared.entry(s.profileId)?.rms48 ?? 0) : 0,
             conservativeOptics: settings.conservativeOptics ? 1 : 0,
+            d76Minutes: settings.referenceD76Minutes ?? 0,
             gamma: s.gamma,
             dMin: s.dMin,
             dMax: s.dMax,
@@ -281,7 +283,7 @@ final class MetalFilmEngine {
         var finalTex = stage1Tex
 
         // Optional post-sRGB Output 3D LUT + latent table grain
-        if !settings.viewAsNegative, let lutPipe = lut3dPipe {
+        if !settings.displaysNegative, let lutPipe = lut3dPipe {
             if lutTex != nil || grainMat != nil, let lutOut = dev.makeTexture(descriptor: outDesc), let enc2 = cmd.makeComputeCommandEncoder() {
                 let gm = grainMat ?? [Float](repeating: 0, count: 9)
                 var lp = Lut3DParams(

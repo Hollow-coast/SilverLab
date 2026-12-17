@@ -93,8 +93,14 @@ data class DevelopmentSettings(
     val inspectD65: Boolean = false, // optional base-relative IT8 negative inspection
     val dateStampEnabled: Boolean = false,
     val spectral81: Boolean = false,
-    val conservativeOptics: Boolean = false
-)
+    val conservativeOptics: Boolean = false,
+    val d76Minutes: Float? = null
+) {
+    // The Kodak curves are for T-Max 100 alone, not a recipe for another stock.
+    val referenceD76Minutes: Float? get() =
+        d76Minutes?.takeIf { stock.profileId == "tmax100" && it in 6f..10f }
+    val displaysNegative: Boolean get() = viewAsNegative || referenceD76Minutes != null
+}
 
 object FilmStocks {
 

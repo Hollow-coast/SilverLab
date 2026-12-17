@@ -16,7 +16,14 @@ func read(_ path:String)->[UInt8] {
     return data
 }
 let on=read(CommandLine.arguments[1]),off=read(CommandLine.arguments[2])
-let changed=stride(from:0,to:on.count,by:4).filter{on[$0] != off[$0] || on[$0+1] != off[$0+1] || on[$0+2] != off[$0+2]}.count
-precondition(changed>100,"RMS48 control and candidate unexpectedly identical")
-print("Raster import → T-Max Darkroom → native render: 1728×256; differing RGB pixels:",changed)
+var changed=0
+for i in stride(from:0,to:on.count,by:4) {
+    let rChanged: Bool = on[i] != off[i]
+    let gChanged: Bool = on[i+1] != off[i+1]
+    let bChanged: Bool = on[i+2] != off[i+2]
+    if rChanged || gChanged || bChanged { changed += 1 }
+}
+let scenario = CommandLine.arguments.count>3 ? CommandLine.arguments[3] : "RMS48 control vs candidate"
+precondition(changed>100,"\(scenario): images unexpectedly identical")
+print("\(scenario): Raster import → T-Max Darkroom → native render, 1728×256; differing RGB pixels:",changed)
 

@@ -245,6 +245,12 @@ struct DevelopmentSettings: Equatable {
     var grainScale: Float = 0.85
     var halationScale: Float = 0.80
     var conservativeOptics=false
+    var d76Minutes: Float? = nil
+    var referenceD76Minutes: Float? {
+        guard stock.profileId == "tmax100", let t=d76Minutes, (6...10).contains(t) else {return nil}
+        return t
+    }
+    var displaysNegative: Bool { viewAsNegative || referenceD76Minutes != nil }
     var printContrast: Float = 1.05
     var viewAsNegative: Bool = false
     var scannerWb: Float = 0.38

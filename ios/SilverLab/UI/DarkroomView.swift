@@ -31,7 +31,7 @@ struct DarkroomView: View {
                 }
                 Spacer()
                 VStack(spacing: 2) {
-                    Text("\(settings.stock.name) → \(settings.scanner.name)")
+                    Text(settings.referenceD76Minutes == nil ? "\(settings.stock.name) → \(settings.scanner.name)" : "\(settings.stock.name) · D‑76 N")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(amber).lineLimit(1)
                     Text(capture.label + strings.tr(" · Export ≤4096 px / 12 MP", " · Экспорт ≤4096 px / 12 Мп"))
@@ -79,8 +79,13 @@ struct DarkroomView: View {
                 VStack {
                     Spacer()
                     HStack(spacing: 8) {
-                        pill(settings.viewAsNegative ? strings.tr("NEGATIVE ●", "НЕГАТИВ ●") : strings.tr("NEGATIVE", "НЕГАТИВ"), active: settings.viewAsNegative) {
-                            settings.viewAsNegative.toggle()
+                        if settings.referenceD76Minutes == nil {
+                            pill(settings.viewAsNegative ? strings.tr("NEGATIVE ●", "НЕГАТИВ ●") : strings.tr("NEGATIVE", "НЕГАТИВ"), active: settings.viewAsNegative) {
+                                settings.viewAsNegative.toggle()
+                            }
+                        } else {
+                            Text("D‑76 ●").font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .padding(.horizontal,12).padding(.vertical,6).background(amber).foregroundColor(.black).cornerRadius(16)
                         }
                         pill("\(strings.tr("GRAIN", "ЗЕРНО")) \(grainZoom)×", active: grainZoom > 1) {
                             grainZoom = (grainZoom == 1) ? 4 : 1
@@ -129,7 +134,7 @@ struct DarkroomView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(FilmStock.all) { st in
-                                Button { settings.stock = st } label: {
+                                Button { settings.stock = st; if st.profileId != "tmax100" {settings.d76Minutes=nil} } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(st.name).font(.system(size: 11, weight: .bold, design: .monospaced))
                                             .foregroundColor(st.id == settings.stock.id ? amber : .white)
@@ -141,6 +146,10 @@ struct DarkroomView: View {
                             }
                         }
                     }
+                } else if activeTab == 2 && settings.referenceD76Minutes != nil {
+                    Text(strings.tr("D-76 reference: neutral negative only. Scanner, paper and LUT are bypassed.",
+                        "D‑76: только нейтральный негатив. Сканер, бумага и LUT не применяются."))
+                        .font(.caption).foregroundColor(cyan)
                 } else if activeTab == 2 {
                     VStack(alignment: .leading, spacing: 8) {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -173,6 +182,31 @@ struct DarkroomView: View {
                     ScrollView {
                         VStack(spacing: 6) {
                             sliderRow(strings.tr("EXPOSURE EV", "ЭКСПОЗИЦИЯ"), value: $settings.exposureEv, range: -2.5...2.5)
+                            if settings.stock.profileId == "tmax100" {
+                                Toggle(strings.tr("D-76 reference negative (beta)", "Паспортный негатив D‑76 (β)"), isOn:Binding(
+                                    get: {settings.referenceD76Minutes != nil},
+                                    set: {settings.d76Minutes = $0 ? 7.5 : nil}
+                                )).font(.system(size:11,design:.monospaced)).tint(amber)
+                            }
+                            if let d76=settings.referenceD76Minutes {
+                                Text(strings.tr("Small tank · 20 °C · daylight · diffuse visual","Малый бак · 20 °C · дневной свет · диффузная плотность"))
+                                    .font(.caption2).foregroundColor(cyan)
+                                HStack {
+                                    ForEach([Float(6),7.5,10],id:\.self) { t in
+                                        pill(String(format:"%g",t)+strings.tr(" min"," мин"),active:d76==t){settings.d76Minutes=t}
+                                    }
+                                }
+                                sliderRow(strings.tr("Development time (min)","Время проявки (мин)"), value:Binding(
+                                    get: {settings.referenceD76Minutes ?? 7.5},
+                                    set: {settings.d76Minutes=($0*20).rounded()/20}
+                                ),range:6...10)
+                                if ![Float(6),7.5,10].contains(d76) {
+                                    Text(strings.tr("Between published curves · interpolated", "Между кривыми · интерполяция")).font(.caption2).foregroundColor(cyan)
+                                }
+                                Text(strings.tr("logH −3.1…+0.6, capped at the measured boundaries. Push, grain, vintage optics and print are bypassed.",
+                                    "logH −3,1…+0,6; за границами удерживается край измеренного диапазона. Пуш, зерно, оптика и печать не применяются."))
+                                    .font(.caption2).foregroundColor(.secondary)
+                            } else {
                             sliderRow(strings.tr("TANK PUSH / PULL", "ПУШ / ПУЛЛ В БАЧКЕ"), value: $settings.chemicalPushStops, range: -1.5...3.0)
                             if ReferenceCatalog.shared.entry(settings.stock.profileId)?.rms48 != nil && settings.chemicalPushStops == 0 {
                                 Toggle(strings.tr("48 µm reference grain", "Зерно по паспорту 48 мкм"), isOn: Binding(
@@ -192,6 +226,7 @@ struct DarkroomView: View {
                             sliderRow(strings.tr("CONTRAST", "КОНТРАСТ"), value: $settings.printContrast, range: 0.65...1.45)
                             Toggle(strings.tr("VINTAGE 35MM LENS (COS⁴ + CA)", "ВИНТАЖНЫЙ 35ММ ОБЪЕКТИВ"), isOn: $settings.vintageLensEnabled)
                                 .font(.system(size: 10, design: .monospaced)).tint(amber)
+                            }
                         }
                     }
                     .frame(height: 185)

@@ -63,13 +63,17 @@ data class ExportMetadata(
     val vkGrainMs: Long = 0L,
     val isCrop: Boolean = false,
     val cropZoom: Int = 1,
-    val sourceDngName: String? = null
+    val sourceDngName: String? = null,
+    val d76Minutes: Float? = null
 ) {
     /** Compact, greppable key=value string written into EXIF UserComment for bug reports & repro. */
     fun toExifUserComment(softwareTag: String): String = buildString {
         append(softwareTag)
         append(" | stock=").append(stockId).append("(").append(profileMode).append(")")
         append(" | scanner=").append(scannerId).append("(").append(paperLutMode).append(")")
+        d76Minutes?.let {
+            append(String.format(Locale.US, " | D76=%.2fmin,20C,small_tank,F-4016_p8,absolute_D", it))
+        }
         if (!outputLutId.isNullOrBlank()) append(" | lut=").append(outputLutId)
         if (!recipeId.isNullOrBlank()) append(" | recipe=").append(recipeId)
         append(String.format(Locale.US, " | ev=%+.2f(u%+.2f,a%+.2f)", userEv + autoEv, userEv, autoEv))

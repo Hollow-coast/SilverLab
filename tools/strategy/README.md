@@ -32,3 +32,5 @@ The JVM tests exercise metadata and missing data, physical branches, crop and pi
 
 The simulator smoke launches the installed app with a Debug-only switch, imports a **synthetic** PNG through the same file decoder as Files, opens Darkroom and checks the native full-frame export. A 1728×256 original exceeds the preview limit. On Metal-capable simulators it compares the same export before/after a 4× loupe render and verifies grain-on/off exported RGB differs. Results and a simulator screenshot are retained in CI. A simulator with no Metal reports **IMPORTED_NO_METAL**; this certifies only launch/import, not image processing. Photos picker gestures, real Bayer/ProRAW capture, hardware memory/performance and writing to a real Photos account are separate physical-device tests. The full-frame export is bounded to 4096 px long edge and 12 MP area, with no upscaling or tiling. A 160 MiB file limit, 200 MP raster-header limit (ImageIO thumbnail decode) and 60 MP RAW limit are input guards, **not** claims of 200 MP rendering.
 
+
+See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its native GLES/Metal validation.

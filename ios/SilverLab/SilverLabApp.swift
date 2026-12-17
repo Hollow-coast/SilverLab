@@ -56,6 +56,15 @@ struct SilverLabApp: App {
                         guard let control=engine.renderExport(capture:capture,settings:off)?.pngData()
                             else { throw RawCaptureData.ImportError.unsupported }
                         try control.write(to:folder.appendingPathComponent("sl-control.png"),options:.atomic)
+                        // Same production export that a tap in Darkroom uses. These use
+                        // the real F-4016 material kernel, not the old grain model.
+                        for (t,name) in [(Float(6),"sl-d76-6.png"),(Float(10),"sl-d76-10.png")] {
+                            var d76=probe; d76.d76Minutes=t
+                            guard let png=engine.renderExport(capture:capture,settings:d76)?.pngData() else {
+                                throw RawCaptureData.ImportError.unsupported
+                            }
+                            try png.write(to:folder.appendingPathComponent(name),options:.atomic)
+                        }
                         outcome="IMPORTED_RENDERED"
                     }
                     try outcome.write(to:folder.appendingPathComponent("sl-result.txt"),atomically:true,encoding:.utf8)

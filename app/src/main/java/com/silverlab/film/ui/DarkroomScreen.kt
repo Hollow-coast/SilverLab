@@ -137,6 +137,7 @@ fun DarkroomScreen(
                         "E-6 POSITIVE SLIDE LIGHT TABLE",
                         "ПРОСМОТР СЛАЙДА E-6"
                     )
+                    settings.referenceD76Minutes != null -> AppStrings.tr("D-76 REFERENCE NEGATIVE", "ПАСПОРТНЫЙ НЕГАТИВ D‑76")
                     settings.viewAsNegative -> AppStrings.tr(
                         "${settings.stock.process} DEVELOPED NEGATIVE",
                         "ПРОЯВЛЕННЫЙ НЕГАТИВ ${settings.stock.process}"
@@ -183,7 +184,7 @@ fun DarkroomScreen(
             }
             // Roadmap 1.2: export menu — JPEG/Ultra HDR, PNG 16-bit, TIFF 16-bit print masters.
             var showExportMenu by remember { mutableStateOf(false) }
-            val uhdrActive = settings.ultraHdrEnabled &&
+            val uhdrActive = settings.referenceD76Minutes == null && settings.ultraHdrEnabled &&
                 android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             Box {
                 IconButton(onClick = { showExportMenu = true }, enabled = developedBitmap != null) {
@@ -533,6 +534,7 @@ fun DarkroomScreen(
                     )
                 }
                 val negLabel = when {
+                    settings.referenceD76Minutes != null -> "D-76 ●"
                     settings.viewAsNegative && settings.stock.isReversal -> AppStrings.tr("E-6 ●", "E-6 ●")
                     settings.viewAsNegative -> "${AppStrings.negative} ●"
                     else -> AppStrings.negative
@@ -540,14 +542,14 @@ fun DarkroomScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(if (settings.viewAsNegative) SafelightAmber else Color(0xDD16161A))
+                        .background(if (settings.displaysNegative) SafelightAmber else Color(0xDD16161A))
                         .border(1.dp, SafelightAmber, RoundedCornerShape(20.dp))
-                        .clickable { onSettingsChange(settings.copy(viewAsNegative = !settings.viewAsNegative)) }
+                        .clickable(enabled = settings.referenceD76Minutes == null) { onSettingsChange(settings.copy(viewAsNegative = !settings.viewAsNegative)) }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = negLabel,
-                        color = if (settings.viewAsNegative) Color.Black else Color.White,
+                        color = if (settings.displaysNegative) Color.Black else Color.White,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp,
@@ -594,7 +596,7 @@ fun DarkroomScreen(
                 }
 
                 // Opt-in high-sample (16/24-ray) grain render toggle / manual trigger
-                Row(
+                if (settings.referenceD76Minutes == null) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -882,7 +884,7 @@ fun DarkroomScreen(
                                     stock = stock,
                                     favorite = stock in favorites,
                                     selected = stock.id == s.id,
-                                    onClick = { onSettingsChange(settings.copy(stock = stock)) }
+                                    onClick = { onSettingsChange(settings.copy(stock = stock, d76Minutes = settings.d76Minutes.takeIf { stock.profileId == "tmax100" })) }
                                 )
                             }
                         }
@@ -929,7 +931,11 @@ fun DarkroomScreen(
                     }
                 }
 
-                2 -> {
+                2 -> if (settings.referenceD76Minutes != null) {
+                    Text(AppStrings.tr("D-76 reference: neutral negative only. Scanner, paper and LUT are bypassed.",
+                        "D‑76: только нейтральный негатив. Сканер, бумага и LUT не применяются."),
+                        color = MicroscopeCyan, modifier = Modifier.padding(12.dp), fontSize = 12.sp)
+                } else {
                     val sc = settings.scanner
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (ScanCalibration.available(settings)) {
@@ -1115,6 +1121,41 @@ fun DarkroomScreen(
                             range = -2.5f..2.5f,
                             onValueChange = { onSettingsChange(settings.copy(exposureEv = it)) }
                         )
+                        val d76 = settings.referenceD76Minutes
+                        if (settings.stock.profileId == "tmax100") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(AppStrings.tr("D-76 reference negative (beta)", "Паспортный негатив D‑76 (β)"),
+                                    modifier = Modifier.weight(1f), color = MicroscopeCyan, fontSize = 11.sp)
+                                Switch(checked = d76 != null, onCheckedChange = {
+                                    onSettingsChange(settings.copy(d76Minutes = if (it) 7.5f else null))
+                                })
+                            }
+                        }
+                        if (d76 != null) {
+                            Text(AppStrings.tr("Small tank · 20 °C · daylight · diffuse visual",
+                                "Малый бак · 20 °C · дневной свет · диффузная плотность"),
+                                color = MicroscopeCyan, fontSize = 10.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for ((t, name) in listOf(6f to "6", 7.5f to "7.5", 10f to "10")) {
+                                    Text(name + AppStrings.tr(" min", " мин"),
+                                        color = if (d76 == t) Color.Black else Color.White,
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                            .background(if (d76 == t) SafelightAmber else Color(0xFF25252B))
+                                            .clickable { onSettingsChange(settings.copy(d76Minutes = t)) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 11.sp)
+                                }
+                            }
+                            DarkroomSlider(
+                                label = AppStrings.tr("Development time", "Время проявки"),
+                                valueText = String.format(Locale.US, "%.2f %s%s", d76, AppStrings.tr("min", "мин"),
+                                    if (d76 in listOf(6f, 7.5f, 10f)) "" else AppStrings.tr(" · interpolated", " · интерполяция")),
+                                value = d76, range = 6f..10f,
+                                onValueChange = { onSettingsChange(settings.copy(d76Minutes = kotlin.math.round(it * 20f) / 20f)) }
+                            )
+                            Text(AppStrings.tr("logH −3.1…+0.6; outside: limited to the nearest measured boundary. Push, grain, vintage optics and print are bypassed.",
+                                "logH −3,1…+0,6; за границами удерживается край измеренного диапазона. Пуш, зерно, оптика и печать не применяются."),
+                                color = Color.LightGray, fontSize = 10.sp)
+                        } else {
                         DarkroomSlider(
                             label = AppStrings.slScannerWb,
                             valueText = String.format(Locale.US, "%d%%", (settings.scannerWb * 100f).toInt()),
@@ -1393,6 +1434,7 @@ fun DarkroomScreen(
                             range = 0.65f..1.45f,
                             onValueChange = { onSettingsChange(settings.copy(printContrast = it)) }
                         )
+                        }
                         DarkroomSlider(
                             label = AppStrings.slChromaDenoise,
                             valueText = String.format(Locale.US, "%.0f%%", settings.chromaDenoise * 100f),

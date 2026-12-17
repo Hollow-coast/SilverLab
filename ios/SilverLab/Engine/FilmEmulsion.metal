@@ -29,6 +29,7 @@ struct EmulsionParams {
     int mcSamples;
     float rms48; // manufacturer SD in optical density; zero selects the legacy field
     int conservativeOptics;
+    float d76Minutes; // occupies the existing alignment gap before float3 gamma
     float3 gamma;
     float3 dMin;
     float3 dMax;
@@ -276,6 +277,64 @@ float rms48Residual(float normD, float reference, float amplitude, float2 center
 }
 // END GENERATED RMS48
 
+// BEGIN GENERATED D76 — tools/strategy/d76.py; Kodak F-4016 page 8, D-76 only.
+constant float3 slD76Table[38] = {
+    float3(0.20854, 0.21339, 0.22349),
+    float3(0.20876, 0.21432, 0.22532),
+    float3(0.20911, 0.21526, 0.22762),
+    float3(0.20992, 0.21678, 0.23026),
+    float3(0.21132, 0.21923, 0.23429),
+    float3(0.21354, 0.22354, 0.24100),
+    float3(0.21743, 0.23103, 0.25183),
+    float3(0.22399, 0.24305, 0.26842),
+    float3(0.23557, 0.26161, 0.29280),
+    float3(0.25350, 0.28843, 0.32767),
+    float3(0.27911, 0.32502, 0.37657),
+    float3(0.31267, 0.37225, 0.44132),
+    float3(0.35357, 0.43040, 0.51809),
+    float3(0.40101, 0.49791, 0.60437),
+    float3(0.45474, 0.57195, 0.69827),
+    float3(0.51230, 0.64946, 0.79752),
+    float3(0.57041, 0.72808, 0.89943),
+    float3(0.62702, 0.80605, 1.00090),
+    float3(0.68326, 0.88261, 1.09837),
+    float3(0.73974, 0.95791, 1.19555),
+    float3(0.79705, 1.03260, 1.29262),
+    float3(0.85541, 1.10591, 1.38628),
+    float3(0.91380, 1.17667, 1.47659),
+    float3(0.97122, 1.24422, 1.56364),
+    float3(1.02650, 1.30967, 1.64758),
+    float3(1.08001, 1.37347, 1.72864),
+    float3(1.13360, 1.43674, 1.80704),
+    float3(1.18709, 1.49991, 1.88405),
+    float3(1.23928, 1.56475, 1.96056),
+    float3(1.29074, 1.63074, 2.03368),
+    float3(1.34494, 1.69599, 2.10456),
+    float3(1.40154, 1.75994, 2.17425),
+    float3(1.45822, 1.82332, 2.24372),
+    float3(1.51465, 1.88666, 2.31394),
+    float3(1.57249, 1.95046, 2.38592),
+    float3(1.63216, 2.01403, 2.46079),
+    float3(1.69281, 2.07641, 2.53907),
+    float3(1.75413, 2.13809, 2.61806)
+};
+float slD76Density(float logH, float minutes) {
+    float u = (clamp(logH, -3.1, 0.6) - (-3.1)) / 0.1;
+    int i = clamp(int(u), 0, 36);
+    float3 d = mix(slD76Table[i], slD76Table[i+1], clamp(u-float(i),0.0,1.0));
+    float t = clamp(minutes, 6.0, 10.0);
+    return t <= 7.5 ? mix(d.x,d.y,(t-6.0)/1.5) : mix(d.y,d.z,(t-7.5)/2.5);
+}
+float slD76DensityFromLinear(float3 rgb, float exposureEv, float minutes) {
+    float y = dot(max(rgb,float3(0.0)),float3(0.2126,0.7152,0.0722));
+    // Floor is the lowest documented sample, NOT zero density or measured Dmin.
+    if (!(y > 0.0)) return slD76Density(-3.1,minutes);
+    // 18% relative linear-sRGB neutral maps to total D=1 at 7.5 min; not a phone meter.
+    float logH = -1.1436471 + (log2(y / 0.18) + exposureEv) * 0.3010299957;
+    return slD76Density(logH,minutes);
+}
+// END GENERATED D76
+
 kernel void emulsionKernel(
     texture2d<float, access::sample> inLinear [[texture(0)]],
     texture2d<float, access::write> outSrgb [[texture(1)]],
@@ -291,6 +350,11 @@ kernel void emulsionKernel(
     float2 vUv = (float2(gid) + 0.5f) / float2(outW, outH);
     float2 uv = clamp(P.cropRect.xy + vUv * P.cropRect.zw, float2(0.0f), float2(1.0f));
     float2 texel = 1.0f / float2(inLinear.get_width(), inLinear.get_height());
+    if (P.d76Minutes > 0.0f) {
+        float d = slD76DensityFromLinear(inLinear.sample(linSampler,uv).rgb,P.exposureEv,P.d76Minutes);
+        outSrgb.write(float4(linearToSrgb(float3(pow(10.0f,-d))),1.0f),gid);
+        return;
+    }
     float expMult = exp2(P.exposureEv);
 
     // Depth-dependent optical turbidity (3-layer R/G/B lateral scattering)

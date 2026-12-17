@@ -176,7 +176,8 @@ class FilmGpuEngine {
         ensureEglAndShaders()
 
         // v0.39.2: apply the capture-time RAW-to-liveview exposure match on top of the user's EV.
-        val effSettings = if (frame.autoExposureEv != 0f) {
+        val referenceD76 = settings.referenceD76Minutes != null
+        val effSettings = if (!referenceD76 && frame.autoExposureEv != 0f) {
             settings.copy(exposureEv = settings.exposureEv + frame.autoExposureEv)
         } else {
             settings
@@ -209,16 +210,16 @@ class FilmGpuEngine {
 
         if (isCancelled?.invoke() == true) return null
 
-        val useVkUltra = useVulkanUltraLab && VulkanComputeBridge.probe()
+        val useVkUltra = !referenceD76 && useVulkanUltraLab && VulkanComputeBridge.probe()
         // Backend choice must not change the optical transfer function.
-        if (!effSettings.conservativeOptics) renderHalation(effSettings)
+        if (!referenceD76 && !effSettings.conservativeOptics) renderHalation(effSettings)
 
         val renderW = if (targetViewportWidth > 0) targetViewportWidth.coerceAtMost(maxTextureSize) else linearWidth
         val renderH = if (targetViewportHeight > 0) targetViewportHeight.coerceAtMost(maxTextureSize) else linearHeight
         ensureFinalFbo(renderW, renderH, output16Bit)
 
-        val grainMat = effSettings.tableGrain()
-        val field = GrainField.build(effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
+        val grainMat = if (referenceD76) null else effSettings.tableGrain()
+        val field = GrainField.build(if (referenceD76) effSettings.copy(grainScale = 0f) else effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
             FilmProfileRepository.profileFor(effSettings.stock), grainMat != null)
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
@@ -1337,6 +1338,7 @@ class FilmGpuEngine {
         // F-01: pass 3 reads the denoised linear buffer B (turbidity is evaluated inline).
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
         GLES30.glUniform1i(loc(p, "uTurbidTex"), 0)
+        GLES30.glUniform1i(loc(p, "uD76Linear"), 0)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halationTexA)
@@ -1394,7 +1396,8 @@ class FilmGpuEngine {
         GLES30.glUniform1i(loc(p, "uConservativeOptics"), if (settings.conservativeOptics) 1 else 0)
         GLES30.glUniform1f(loc(p, "uHalationScale"), settings.halationScale)
         GLES30.glUniform1f(loc(p, "uPrintContrast"), settings.printContrast)
-        GLES30.glUniform1i(loc(p, "uViewAsNegative"), if (settings.viewAsNegative) 1 else 0)
+        GLES30.glUniform1f(loc(p, "uD76Minutes"), settings.referenceD76Minutes ?: 0f)
+        GLES30.glUniform1i(loc(p, "uViewAsNegative"), if (settings.displaysNegative) 1 else 0)
         GLES30.glUniform1i(loc(p, "uVintageLens"), if (settings.vintageLensEnabled) 1 else 0)
 
         // v0.39.1: Bind precomputed Vulkan 64-ray Sobol/R2 3D AgX + shared-memory DIR Eberhard RGBA16F field
@@ -1519,7 +1522,7 @@ class FilmGpuEngine {
         // v3.5: Optional post-display-encoding sRGB 3D Output LUT (MIT _sl / CC BY-SA _sk /
         // latent 7-EV table) and/or latent dye-grain table finish. Applied strictly AFTER sRGB
         // display encoding (never on scene-linear RAW) and skipped when inspecting raw negative.
-        if (!settings.viewAsNegative) {
+        if (!settings.displaysNegative) {
             var activeLut: Lut3D? = null
             var activeCacheKey: String? = null
             val lutId = settings.outputLutId

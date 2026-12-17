@@ -541,6 +541,9 @@ private fun SilverLabApp(
                     saveStatus = null
                     errorMessage = null
                     try {
+                        val exportSettings = devSettings
+                        val d76 = exportSettings.referenceD76Minutes
+                        val reference = d76 != null
                         var bitmapToSave: Bitmap? = null
                         var samplesB = 0f
                         val existing = developedBitmap
@@ -562,40 +565,41 @@ private fun SilverLabApp(
                         val (cropVpW, cropVpH) = if (isCrop) microscopeViewportSize(activeFrame, 1400) else (0 to 0)
                         val settlingSamples = if (isCrop) minOf(24, tier.hqMonteCarloRays + 6) else tier.hqMonteCarloRays
                         var usedExportRays = lastExportRays
-                        var usedExportVk = !isCrop && devSettings.ultraLabVulkan &&
+                        var usedExportVk = !reference && !isCrop && exportSettings.ultraLabVulkan &&
                             com.silverlab.film.engine.VulkanComputeBridge.isAvailable
-                        val exportStockTag = "${devSettings.stock.id}_${devSettings.scanner.id}"
-                        val exportDescription = "${devSettings.stock.name} | ${devSettings.scanner.name} | ${devSettings.stock.process}" +
-                            if (isCrop) " | microscope ${cropZoom}x" else ""
+                        val exportStockTag = if (reference) "${exportSettings.stock.id}_d76" else "${exportSettings.stock.id}_${exportSettings.scanner.id}"
+                        val exportLook = if (reference) "${exportSettings.stock.name} | D-76 $d76 min, 20 C, diffuse visual negative"
+                            else "${exportSettings.stock.name} | ${exportSettings.scanner.name} | ${exportSettings.stock.process}"
+                        val exportDescription = exportLook + if (isCrop) " | microscope ${cropZoom}x" else ""
                         // Shared telemetry builder; evaluated lazily so developMs / rays / backend
                         // reflect the render that actually produced the exported file.
                         val buildExportMeta: (Boolean) -> com.silverlab.film.storage.ExportMetadata = { hiBit ->
-                            val netD65 = devSettings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(devSettings)
+                            val netD65 = !reference && exportSettings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(exportSettings)
                             val vkTag = usedExportVk
                             com.silverlab.film.storage.ExportMetadata(
-                                stockId = devSettings.stock.id,
-                                stockName = devSettings.stock.name,
-                                process = devSettings.stock.process,
-                                profileMode = com.silverlab.film.engine.FilmProfileRepository.statusLabel(devSettings.stock),
-                                scannerId = if (netD65) "a7r4_d65_net" else devSettings.scanner.id,
-                                scannerName = if (netD65) "A7R IV D65 net transmission" else devSettings.scanner.name,
-                                paperLutMode = com.silverlab.film.engine.PaperLutRepository.stageLabel(devSettings.stock, devSettings.scanner),
-                                outputLutId = devSettings.outputLutId,
+                                stockId = exportSettings.stock.id,
+                                stockName = exportSettings.stock.name,
+                                process = if (reference) "D-76" else exportSettings.stock.process,
+                                profileMode = if (reference) "F4016_D76_ABS" else com.silverlab.film.engine.FilmProfileRepository.statusLabel(exportSettings.stock),
+                                scannerId = if (reference) "none_diffuse_visual" else if (netD65) "a7r4_d65_net" else exportSettings.scanner.id,
+                                scannerName = if (reference) "Diffuse visual transmission" else if (netD65) "A7R IV D65 net transmission" else exportSettings.scanner.name,
+                                paperLutMode = if (reference) "bypassed" else com.silverlab.film.engine.PaperLutRepository.stageLabel(exportSettings.stock, exportSettings.scanner),
+                                outputLutId = if (reference) null else exportSettings.outputLutId,
                                 recipeId = activeRecipeId,
-                                userEv = devSettings.exposureEv,
-                                autoEv = activeFrame.autoExposureEv,
-                                chemicalPushStops = devSettings.chemicalPushStops,
-                                printContrast = devSettings.printContrast,
-                                grainScale = devSettings.grainScale,
-                                grainMode = devSettings.effectiveGrainMode.name,
-                                halationScale = devSettings.halationScale,
-                                scannerWb = devSettings.scannerWb,
-                                chromaDenoise = devSettings.chromaDenoise,
-                                filmFormat = devSettings.filmFormat.label,
-                                vintageLens = devSettings.vintageLensEnabled,
-                                ultraHdr = if (hiBit) false else devSettings.ultraHdrEnabled,
-                                watermark = if (hiBit) false else devSettings.watermarkEnabled,
-                                dateStamp = if (hiBit) false else devSettings.dateStampEnabled,
+                                userEv = exportSettings.exposureEv,
+                                autoEv = if (reference) 0f else activeFrame.autoExposureEv,
+                                chemicalPushStops = if (reference) 0f else exportSettings.chemicalPushStops,
+                                printContrast = if (reference) 1f else exportSettings.printContrast,
+                                grainScale = if (reference) 0f else exportSettings.grainScale,
+                                grainMode = if (reference) "BYPASSED_D76" else exportSettings.effectiveGrainMode.name,
+                                halationScale = if (reference) 0f else exportSettings.halationScale,
+                                scannerWb = if (reference) 0f else exportSettings.scannerWb,
+                                chromaDenoise = exportSettings.chromaDenoise,
+                                filmFormat = exportSettings.filmFormat.label,
+                                vintageLens = !reference && exportSettings.vintageLensEnabled,
+                                ultraHdr = !reference && !hiBit && exportSettings.ultraHdrEnabled,
+                                watermark = !reference && !hiBit && exportSettings.watermarkEnabled,
+                                dateStamp = !reference && !hiBit && exportSettings.dateStampEnabled,
                                 burstFrameCount = activeFrame.burstFrameCount,
                                 sceneCct = activeFrame.sceneCct,
                                 deviceTier = tier.name,
@@ -606,7 +610,8 @@ private fun SilverLabApp(
                                 vkGrainMs = if (vkTag) com.silverlab.film.engine.VulkanComputeBridge.lastGrainDirMs else 0L,
                                 isCrop = isCrop,
                                 cropZoom = cropZoom,
-                                sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/')
+                                sourceDngName = activeFrame.savedDngPath?.substringAfterLast('/'),
+                                d76Minutes = d76
                             )
                         }
                         if (format.isHiBit) {
@@ -617,7 +622,7 @@ private fun SilverLabApp(
                                     context = activity,
                                     format = format,
                                     stockId = exportStockTag,
-                                    isNegative = devSettings.viewAsNegative,
+                                    isNegative = exportSettings.displaysNegative,
                                     description = exportDescription,
                                     iso = activeFrame.iso,
                                     exposureTimeNs = activeFrame.exposureTimeNs,
@@ -636,7 +641,7 @@ private fun SilverLabApp(
                                                 withContext(glDispatcher) {
                                                     gpuEngine.develop(
                                                         frame = activeFrame,
-                                                        settings = devSettings,
+                                                        settings = exportSettings,
                                                         maxDimension = saveDim,
                                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                                         targetViewportWidth = cropVpW,
@@ -674,7 +679,7 @@ private fun SilverLabApp(
                             saveStatus = com.silverlab.film.ui.AppStrings.savedMsg(samplesB, filename)
                             return@launch
                         }
-                        if (developedIsFinal && existing != null &&
+                        if (!reference && developedIsFinal && existing != null &&
                             developedTargetViewport == expectedViewport &&
                             (isCrop || maxOf(existing.width, existing.height) >=
                                 minOf(saveDim, maxOf(activeFrame.width, activeFrame.height)))) {
@@ -693,7 +698,7 @@ private fun SilverLabApp(
                                 val hiRes = withContext(glDispatcher) {
                                     gpuEngine.develop(
                                         frame = activeFrame,
-                                        settings = devSettings,
+                                        settings = exportSettings,
                                         maxDimension = saveDim,
                                         cropUvRect = cropUvRect ?: floatArrayOf(0f, 0f, 1f, 1f),
                                         targetViewportWidth = cropVpW,
@@ -742,16 +747,16 @@ private fun SilverLabApp(
                                 context = activity,
                                 bitmap = bmp,
                                 stockId = exportStockTag,
-                                isNegative = devSettings.viewAsNegative,
+                                isNegative = exportSettings.displaysNegative,
                                 description = exportDescription,
                                 iso = activeFrame.iso,
                                 exposureTimeNs = activeFrame.exposureTimeNs,
                                 fNumber = activeFrame.apertureFNumber,
                                 focalLengthMm = activeFrame.focalLengthMm,
-                                ultraHdr = devSettings.ultraHdrEnabled,
-                                isSlideOrHalationStock = devSettings.stock.isReversal || devSettings.stock.id == "cinestill_800t",
-                                watermark = devSettings.watermarkEnabled,
-                                dateStamp = devSettings.dateStampEnabled,
+                                ultraHdr = !reference && exportSettings.ultraHdrEnabled,
+                                isSlideOrHalationStock = exportSettings.stock.isReversal || exportSettings.stock.id == "cinestill_800t",
+                                watermark = !reference && exportSettings.watermarkEnabled,
+                                dateStamp = !reference && exportSettings.dateStampEnabled,
                                 metadata = exportMeta
                             )
                         }

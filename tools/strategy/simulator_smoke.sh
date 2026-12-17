@@ -41,7 +41,11 @@ xcrun simctl io "$udid" screenshot "$out/darkroom.png"
 cp "$docs/sl-result.txt" "$out/status.txt"
 status="$(cat "$out/status.txt")"
 case "$status" in
-  IMPORTED_RENDERED) cp "$docs/sl-result.png" "$docs/sl-control.png" "$out"; swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt";;
+  IMPORTED_RENDERED)
+    cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt"
+    swift tools/strategy/CheckImages.swift "$out/sl-d76-6.png" "$out/sl-d76-10.png" "D-76: 6 vs 10 min" | tee "$out/d76-pixels.txt"
+    ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;
 esac
