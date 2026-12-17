@@ -58,6 +58,9 @@ jobs:
       - name: Validate Callier density and geometry controls
         run: python3 -m unittest discover -s tools/strategy -p test_callier.py -q
 
+      - name: Validate spectral scanner contract
+        run: python3 -m unittest discover -s tools/strategy -p test_spectral_scan.py -q
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
@@ -158,6 +161,10 @@ jobs:
         run: |
           python3 tools/strategy/grain48.py --check
           python3 tools/strategy/optics.py --check
+      - name: Check Swift host spectral readout parity (synthetic)
+        run: |
+          python3 tools/strategy/spectral_vectors.py > "$RUNNER_TEMP/spectral-vectors.tsv"
+          swift tools/strategy/spectral_probe/Probe.swift < "$RUNNER_TEMP/spectral-vectors.tsv"
       - name: Select available Xcode and exercise a disposable iPhone
         shell: bash
         run: |
