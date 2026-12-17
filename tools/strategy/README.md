@@ -48,3 +48,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [C09 finite-band native CFA response](CFA_RESPONSE.md): four device-site measurements on a single checked optical reference scale; no generated camera profile.
 
 [C10 scene metamer witness](METAMER_SCENE.md): identical linear camera responses, different modeled film-layer exposures under one specified light; no RGB inversion or stock calibration.
+
+[C11 closed 1D reaction–diffusion](REACTION_DIFFUSION.md): dimensionless developer/product balance and reproducible adjacency controls; no calibrated kinetics or app filter.

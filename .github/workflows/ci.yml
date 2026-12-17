@@ -74,6 +74,9 @@ jobs:
       - name: Validate scene metamer witness and nullspace controls
         run: python3 -m unittest discover -s tools/strategy -p test_metamer_scene.py -q
 
+      - name: Validate conservative development reaction-diffusion
+        run: python3 -m unittest discover -s tools/strategy -p test_reaction_diffusion.py -q
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
