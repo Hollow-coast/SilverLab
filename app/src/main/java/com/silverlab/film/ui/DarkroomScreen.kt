@@ -80,6 +80,8 @@ fun DarkroomScreen(
     onDismissError: () -> Unit,
     onToggleAuto3d: () -> Unit,
     onSelectRecipe: (LabRecipe) -> Unit,
+    onMyRecipes: () -> Unit,
+    activeCustomName: String?,
     onSettingsChange: (DevelopmentSettings) -> Unit,
     onMicroscopeChange: (Int, Offset) -> Unit,
     onTrigger3dNow: () -> Unit,
@@ -693,7 +695,7 @@ fun DarkroomScreen(
                             val isRu = AppStrings.isRussian
                             Text(
                                 text = activeRecipe?.let { "★ ${it.name} [${it.displayTag(isRu)}]" }
-                                    ?: AppStrings.tr(
+                                    ?: activeCustomName?.let(AppStrings::customRecipeTitle) ?: AppStrings.tr(
                                         "CUSTOM LAB COMBINATION (${settings.stock.name})",
                                         "СВОЯ КОМБИНАЦИЯ (${settings.stock.name})"
                                     ),
@@ -707,7 +709,7 @@ fun DarkroomScreen(
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = activeRecipe?.displayDescription(isRu)
-                                    ?: AppStrings.tr(
+                                    ?: if (activeCustomName != null) "${settings.stock.name} · ${settings.scanner.name}" else AppStrings.tr(
                                         "Pick any ready-made lab recipe below, then fine-tune in FILM / SCANNER / SLIDERS.",
                                         "Выберите готовый рецепт ниже и при желании подстройте во вкладках ПЛЁНКА / СКАНЕР / НАСТРОЙКИ."
                                     ),
@@ -727,6 +729,7 @@ fun DarkroomScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            MyRecipesButton(onMyRecipes, activeCustomName != null)
                             (LabRecipes.FOUNDATION + LabRecipes.CREATIVE).forEach { recipe ->
                                 StyledRecipeCard(
                                     recipe = recipe,

@@ -40,6 +40,15 @@ class ValidationHarnessTest {
     }
 
     @Test
+    fun whiteFramesConsumeDisjointConsecutiveWindows() {
+        val frames = ValidationHarness.whiteNoiseFrames(7, 5, 4, 17L, 0.02)
+        val reference = SplitMix64(17L)
+        frames.forEach { frame ->
+            frame.values.forEach { value -> assertEquals(0.02 * DensityPatch.gaussian(reference), value, 0.0) }
+        }
+    }
+
+    @Test
     fun allHarnessChecksPass() {
         val b = build
         val failed = b.checks.filter { !it.pass }
@@ -62,7 +71,7 @@ class ValidationHarnessTest {
             "grain.nps.correlated.rmse",
             "mtf.analytic.mtf50",
             "mtf.analytic.mtf10",
-            "mtf.table.portra400.G.mtf50",
+            "mtf.table.portra400.R.mtf50", // only R crosses 50% inside this measured frequency band
             "psf.gaussian.ee50_radius_px",
             "psf.halation.fwhm_x_px",
             "parity.self.pass"

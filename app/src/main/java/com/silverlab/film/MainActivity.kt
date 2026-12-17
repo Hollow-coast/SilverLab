@@ -1,5 +1,9 @@
 package com.silverlab.film
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.silverlab.film.storage.CustomRecipeStore
+import com.silverlab.film.storage.RecipeCodec
+import com.silverlab.film.ui.CustomRecipePanel
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -165,6 +169,12 @@ private fun SilverLabApp(
 
     var activeRecipeId by remember { mutableStateOf<String?>(LabRecipes.PORTRA_DAYLIGHT_GOLD.id) }
     var devSettings by remember { mutableStateOf(LabRecipes.PORTRA_DAYLIGHT_GOLD.settings) }
+    val customRecipes = remember {
+        val luts = Lut3DRepository.availableEntries().map { it.id } + LatentProfileRepository.availableProfileIds().map { "latent:" + it }
+        CustomRecipeStore(java.io.File(activity.filesDir, "my-recipes"), RecipeCodec(luts.toSet()))
+    }
+    var myRecipesOpen by rememberSaveable { mutableStateOf(false) }
+    var customName by remember { mutableStateOf<String?>(null) }
     var filmRolls by remember { mutableStateOf(rollManager.loadRolls(devSettings.stock.id)) }
     var showRollArchive by remember { mutableStateOf(false) }
     var rollExportStatus by remember { mutableStateOf<String?>(null) }
@@ -482,8 +492,10 @@ private fun SilverLabApp(
     }
 
     val activeFrame = currentRawFrame
+    val activeCustomName = customName.takeIf { RecipeCodec.validId(activeRecipeId.orEmpty()) }
     if (activeFrame != null) {
         DarkroomScreen(
+            activeCustomName = activeCustomName,
             rawFrame = activeFrame,
             developedBitmap = developedBitmap,
             settings = devSettings,
@@ -501,6 +513,7 @@ private fun SilverLabApp(
             errorMessage = errorMessage,
             onDismissError = { errorMessage = null },
             onToggleAuto3d = { auto3dMonteCarlo = !auto3dMonteCarlo },
+            onMyRecipes = { myRecipesOpen = true },
             onSelectRecipe = { recipe ->
                 activeRecipeId = recipe.id
                 devSettings = recipe.settings.copy(
@@ -944,6 +957,7 @@ private fun SilverLabApp(
         }
 
         CameraScreen(
+            activeCustomName = activeCustomName,
             cameraController = cameraController,
             devSettings = devSettings,
             activeRecipeId = activeRecipeId,
@@ -957,6 +971,7 @@ private fun SilverLabApp(
                 com.silverlab.film.ui.AppStrings.isRussian = isRussianUi
             },
             errorMessage = errorMessage,
+            onMyRecipes = { myRecipesOpen = true },
             onSelectRecipe = { recipe ->
                 activeRecipeId = recipe.id
                 devSettings = recipe.settings
@@ -970,6 +985,7 @@ private fun SilverLabApp(
                 devSettings = devSettings.copy(scanner = sc)
             },
             onUpdateDevSettings = { updated ->
+                activeRecipeId = null
                 devSettings = updated
             },
             onOpenRolls = { showRollArchive = true },
@@ -1010,4 +1026,10 @@ private fun SilverLabApp(
             }
         )
     }
+    if (myRecipesOpen) CustomRecipePanel(customRecipes, devSettings, activeRecipeId,
+        onApply = { r -> activeRecipeId = r.id; customName = r.name; devSettings = r.settings },
+        onChanged = { id, name -> if (activeRecipeId == id) { customName = name; if (name == null) activeRecipeId = null } },
+        onClose = { myRecipesOpen = false }
+    )
+
 }

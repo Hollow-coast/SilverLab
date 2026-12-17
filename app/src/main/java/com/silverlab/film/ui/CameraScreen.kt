@@ -74,6 +74,7 @@ fun CameraScreen(
     cameraController: RawCameraController,
     devSettings: DevelopmentSettings,
     activeRecipeId: String?,
+    activeCustomName: String?,
     activeRoll: FilmRoll?,
     isCapturing: Boolean,
     burstMode: Boolean = false,
@@ -82,6 +83,7 @@ fun CameraScreen(
     onToggleLanguage: () -> Unit = {},
     errorMessage: String?,
     onSelectRecipe: (LabRecipe) -> Unit,
+    onMyRecipes: () -> Unit,
     onSelectStock: (FilmStock) -> Unit,
     onSelectScanner: (ScannerProfile) -> Unit,
     onUpdateDevSettings: (DevelopmentSettings) -> Unit = {},
@@ -665,7 +667,9 @@ fun CameraScreen(
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "${selectedStock.name}  →  ${selectedScanner.name.substringBefore(" (")}",
+                        text = activeCustomName?.let(AppStrings::customRecipeTitle)
+                            ?: "${selectedStock.name}  →  ${selectedScanner.name.substringBefore(" (")}",
+                        modifier = Modifier.weight(1f),
                         color = Color(0xFFD8D8E4),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
@@ -1000,6 +1004,7 @@ fun CameraScreen(
                 ) {
                     when (selectorTab) {
                         0 -> {
+                            MyRecipesButton(onMyRecipes, activeCustomName != null)
                             LabRecipes.ALL.forEach { recipe ->
                                 StyledRecipeCard(
                                     recipe = recipe,

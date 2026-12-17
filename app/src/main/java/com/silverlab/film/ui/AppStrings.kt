@@ -12,6 +12,8 @@ object AppStrings {
 
     fun tr(en: String, ru: String): String = if (isRussian) ru else en
 
+    fun customRecipeTitle(name: String) = tr("Custom recipe: $name", "Свой рецепт: $name")
+
     // Tabs
     val tabRecipes get() = tr("★ RECIPES", "★ РЕЦЕПТЫ")
     val tabFilm get() = tr("FILM", "ПЛЁНКА")

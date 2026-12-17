@@ -219,10 +219,12 @@ object ValidationHarness {
 
     // ------------------------------------------------------------------ grain
 
-    private fun gaussianPatch(width: Int, height: Int, seed: Long, sigma: Double): DensityPatch {
+    /** One stream, consumed exactly once, regardless of how many draws gaussian() needs per pixel. */
+    internal fun whiteNoiseFrames(width: Int, height: Int, count: Int, seed: Long, sigma: Double): List<DensityPatch> {
         val rng = SplitMix64(seed)
-        val values = DoubleArray(width * height) { sigma * DensityPatch.gaussian(rng) }
-        return DensityPatch(width, height, values)
+        return List(count) {
+            DensityPatch(width, height, DoubleArray(width * height) { sigma * DensityPatch.gaussian(rng) })
+        }
     }
 
     /** Separable [1,2,1]/4 binomial blur with edge clamping, applied twice (PSD gain cos^4). */
@@ -300,18 +302,16 @@ object ValidationHarness {
         val size = 64
         val pitchMm = 0.01
         val sigma = 0.02
-        val white = gaussianPatch(size, size, 0x51_4C_47_31L, sigma)
+        val frames = 24
+        val ensemble = whiteNoiseFrames(size, size, frames, 0x51_4C_47_31L, sigma)
+        val white = ensemble.first()
         val rms = DensityMetrics.rmsGranularity(white.values)
         metrics["grain.rms.white_sigma0p02"] = rms
         checks.add(ValidationCheck("grain.rms.white", abs(rms - 20.0) < 0.5, "RMS granularity=${fmt(rms)} (expect 20.0 ± 0.5)"))
 
         val bins = 40
         val binWidth = 1.0 // cycles/mm
-        val frames = 24
-        val whiteNps = ensembleRadialNps(
-            (0 until frames).map { gaussianPatch(size, size, 0x51_4C_47_31L + it * -0x61C8864680B583EBL, sigma) },
-            pitchMm, binWidth, bins
-        )
+        val whiteNps = ensembleRadialNps(ensemble, pitchMm, binWidth, bins)
         val analyticLevel = sigma * sigma * pitchMm * pitchMm
         val occupied = whiteNps.values.indices.filter { whiteNps.counts[it] >= 8 }
         val measuredLevel = occupied.map { whiteNps.values[it] }.average()
@@ -348,12 +348,7 @@ object ValidationHarness {
         for (lag in 1..4) metrics["grain.acf.correlated.lag$lag"] = acfCorr[lag]
         val corrLen = FourierMetrics.acfCorrelationLengthPx(acfCorr)
         metrics["grain.acf.correlated.corr_len_px"] = corrLen
-        val corrNps = ensembleRadialNps(
-            (0 until frames).map {
-                blur121Twice(gaussianPatch(size, size, 0x51_4C_47_31L + it * -0x61C8864680B583EBL, sigma))
-            },
-            pitchMm, binWidth, bins
-        )
+        val corrNps = ensembleRadialNps(ensemble.map(::blur121Twice), pitchMm, binWidth, bins)
         val corrRef = analyticCorrelatedNps(correlated, sigma, pitchMm, binWidth, bins)
         val npsRmse = FourierMetrics.npsRmse(corrNps, corrRef)
         val corrLevel = corrNps.values.indices.filter { corrNps.counts[it] >= 8 }.map { corrNps.values[it] }.average()

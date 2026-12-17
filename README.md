@@ -216,6 +216,12 @@ flowchart TD
 
 ---
 
+### My recipes (Android)
+
+In Camera or Darkroom, open **Recipes → My recipes** and choose **+ Save current**. Give the preset a name and a roll color. Select a saved preset and **Apply** to restore its film, scanner, LUT, optics, grain and export flags. **Edit**, **Share** and **Delete** work on the selected preset; deleting it leaves photos alone.
+
+The list stays on the device after restart. Share exports one versioned `.slrecipe` JSON snapshot; on another device choose **Import** and select that file. Recent Android file pickers may list it under **Downloads** or **Files**. An identical ID and identical settings are deduplicated; a conflicting ID never overwrites an existing preset. Both installations must support its film, scanner and LUT. A recipe contains settings, not photos or LUT binaries. JPEG/PNG/TIFF is chosen separately at export.
+
 ## Device Compatibility
 
 SilverLab runs on **Android 10+ (`minSdk 29`, `targetSdk 35`)** and adapts working resolution, ray count, and burst depth automatically via `DeviceTier`:

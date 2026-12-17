@@ -1107,27 +1107,27 @@
       "tolerance": 0.000500000000000
     },
     "grain.nps.correlated.level": {
-      "value": 1.41464059375e-08,
+      "value": 1.13808408641e-08,
       "tolerance": 1.00000000000e-09
     },
     "grain.nps.correlated.rel_rmse": {
-      "value": 0.832813620167,
+      "value": 0.187548616996,
       "tolerance": 1.00000000000e-09
     },
     "grain.nps.correlated.rmse": {
-      "value": 1.17813195412e-08,
+      "value": 2.13446096432e-09,
       "tolerance": 1.00000000000e-09
     },
     "grain.nps.white.level": {
-      "value": 4.40386833736e-08,
+      "value": 4.00260694242e-08,
       "tolerance": 1.00000000000e-09
     },
     "grain.nps.white.rel_level": {
-      "value": 1.10096708434,
+      "value": 1.00065173561,
       "tolerance": 1.00000000000e-09
     },
     "grain.nps.white.rel_rmse_to_analytic": {
-      "value": 0.360588612898,
+      "value": 0.0550772006165,
       "tolerance": 1.00000000000e-09
     },
     "grain.npsr.vision500t.rmse_db": {

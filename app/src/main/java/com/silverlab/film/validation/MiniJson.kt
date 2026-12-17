@@ -61,27 +61,29 @@ object MiniJson {
     }
 
     /** Parses a JSON document into Map / List / String / Double / Boolean / null. */
-    fun parse(text: String): Any? {
-        val p = Parser(text)
+    fun parse(text: String, maxDepth: Int = 64): Any? {
+        val p = Parser(text, maxDepth)
         val value = p.value()
         p.skipWs()
         require(p.pos == text.length) { "Trailing content at offset ${p.pos}" }
         return value
     }
 
-    private class Parser(private val s: String) {
+    private val jsonNumber = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
+    private class Parser(private val s: String, private val maxDepth: Int) {
         var pos = 0
 
         fun skipWs() {
-            while (pos < s.length && s[pos].isWhitespace()) pos++
+            while (pos < s.length && s[pos] in " \t\r\n") pos++
         }
 
-        fun value(): Any? {
+        fun value(depth: Int = 0): Any? {
+            require(depth <= maxDepth) { "JSON nesting exceeds limit" }
             skipWs()
             require(pos < s.length) { "Unexpected end of JSON" }
             return when (val ch = s[pos]) {
-                '{' -> obj()
-                '[' -> arr()
+                '{' -> obj(depth)
+                '[' -> arr(depth)
                 '"' -> str()
                 't' -> literal("true", true)
                 'f' -> literal("false", false)
@@ -96,7 +98,7 @@ object MiniJson {
             return result
         }
 
-        private fun obj(): Map<String, Any?> {
+        private fun obj(depth: Int): Map<String, Any?> {
             expect('{')
             val out = LinkedHashMap<String, Any?>()
             skipWs()
@@ -109,7 +111,8 @@ object MiniJson {
                 val key = str()
                 skipWs()
                 expect(':')
-                out[key] = value()
+                require(!out.containsKey(key)) { "Duplicate JSON key" }
+                out[key] = value(depth + 1)
                 skipWs()
                 when (val ch = next()) {
                     ',' -> continue
@@ -119,7 +122,7 @@ object MiniJson {
             }
         }
 
-        private fun arr(): List<Any?> {
+        private fun arr(depth: Int): List<Any?> {
             expect('[')
             val out = ArrayList<Any?>()
             skipWs()
@@ -128,7 +131,7 @@ object MiniJson {
                 return out
             }
             while (true) {
-                out.add(value())
+                out.add(value(depth + 1))
                 skipWs()
                 when (val ch = next()) {
                     ',' -> continue
@@ -164,7 +167,7 @@ object MiniJson {
                             else -> throw IllegalArgumentException("Bad escape '\\$esc'")
                         }
                     }
-                    else -> sb.append(ch)
+                    else -> { require(ch >= ' ') { "Unescaped control character" }; sb.append(ch) }
                 }
             }
         }
@@ -173,7 +176,9 @@ object MiniJson {
             val start = pos
             if (peek() == '-') pos++
             while (pos < s.length && (s[pos].isDigit() || s[pos] in ".eE+-")) pos++
-            return s.substring(start, pos).toDouble()
+            val token = s.substring(start, pos)
+            require(token.length <= 64 && jsonNumber.matches(token)) { "Invalid JSON number" }
+            return token.toDouble().also { require(it.isFinite()) { "Non-finite number" } }
         }
 
         private fun peek(): Char? = if (pos < s.length) s[pos] else null
