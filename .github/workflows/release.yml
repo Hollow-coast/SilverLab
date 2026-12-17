@@ -21,6 +21,7 @@ jobs:
   release:
     name: Signed APK + GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
@@ -38,7 +39,17 @@ jobs:
       - name: Set up Gradle (cache)
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache NDK and CMake
+        id: cache-android-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.2.12479018
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-native-${{ runner.os }}-ndk27.2.12479018-cmake3.22.1
+
       - name: Install NDK, CMake and SDK packages
+        if: steps.cache-android-native.outputs.cache-hit != 'true'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \

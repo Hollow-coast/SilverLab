@@ -1,9 +1,23 @@
 name: CI
 
+# Runs on every push to main and every PR. The repository is public, so standard
+# GitHub-hosted runners are free (no Actions minutes are consumed); runs are kept
+# short anyway: docs-only commits are ignored, superseded runs are cancelled and
+# the NDK/CMake download is cached.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".gitignore"
+      - "LICENSE*"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".gitignore"
+      - "LICENSE*"
   workflow_dispatch:
 
 concurrency:
@@ -13,10 +27,16 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  NDK_VERSION: "27.2.12479018"
+  CMAKE_VERSION: "3.22.1"
+  ANDROID_SDK_ROOT: "/usr/local/lib/android/sdk"
+
 jobs:
   unit-tests:
-    name: Unit tests (JVM, 108)
+    name: Unit tests (JVM)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -32,17 +52,44 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Publish test summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          tests = failed = errors = skipped = 0
+          broken = []
+          for f in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml")):
+              root = ET.parse(f).getroot()
+              tests += int(root.attrib.get("tests", 0))
+              failed += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+              for tc in root.iter("testcase"):
+                  if tc.find("failure") is not None or tc.find("error") is not None:
+                      broken.append(f"{tc.attrib.get('classname', '')}.{tc.attrib.get('name', '')}")
+          if tests == 0:
+              print("### Unit tests: no XML reports found (build failed before tests ran)\n")
+          else:
+              passed = tests - failed - errors - skipped
+              print(f"### Unit tests: {passed}/{tests} passed ({failed} failed, {errors} errors, {skipped} skipped)\n")
+              for name in broken:
+                  print(f"- FAIL `{name}`")
+          PY
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-report
+          name: unit-test-report-${{ github.sha }}
           path: app/build/reports/tests/testDebugUnitTest
+          retention-days: 7
           if-no-files-found: ignore
 
-  assemble-debug:
-    name: Assemble debug APK (NDK + Vulkan shaders)
+  build-apks:
+    name: Debug + release (unsigned) APKs
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -55,11 +102,39 @@ jobs:
       - name: Set up Gradle (cache)
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache NDK and CMake
+        id: cache-android-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+            /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
+          key: android-native-${{ runner.os }}-ndk${{ env.NDK_VERSION }}-cmake${{ env.CMAKE_VERSION }}
+
       - name: Install NDK, CMake and SDK packages
+        if: steps.cache-android-native.outputs.cache-hit != 'true'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;27.2.12479018" "cmake;3.22.1" "build-tools;35.0.0" "platforms;android-35"
+            "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" "build-tools;35.0.0" "platforms;android-35"
 
-      - name: Assemble debug
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Assemble debug and unsigned release
+        run: ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
+
+      - name: Upload debug APK (test build)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilverLab-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload release APK (unsigned)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilverLab-release-unsigned-${{ github.sha }}
+          path: app/build/outputs/apk/release/*unsigned*.apk
+          retention-days: 7
+          if-no-files-found: error
