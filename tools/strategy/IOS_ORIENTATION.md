@@ -6,7 +6,7 @@ Darkroom now displays and saves its normal 8-bit images in the same upright coor
 
 CIRAWFilter or ImageIO first applies EXIF. When Core Image renders to the Metal texture, its row zero corresponds to the display bottom. Keep that optical/film coordinate system intact through all kernels: an input crop (x, y, width, height) from the top-left display becomes (x, 1−y−height, width, height) in the texture. CGImage receives top-first RGB8 rows after a single reversal, using one scratch row. This applies to both already-oriented bitmap fallback and Bayer RAW. There is no second EXIF transform after the render. JPEG uses the same upright CGImage and preserves the originally reported shutter and the HP5+ simulation note when present.
 
-The M10 RGB16 color master already converts row order on its own, and remains byte-identical. An existing local .slneg or its linear Gray16 output must never be auto-rotated: encoded coordinates are authoritative for those files. Older iOS-generated virtual D‑76 negatives from RAW may themselves encode the older reversed row order. New iOS SLD1 authoring is a separately tracked issue; this change does not alter the wire format, display or previous files.
+The M10 RGB16 color master already converts row order on its own, and remains byte-identical. An existing local .slneg or its linear Gray16 output must never be auto-rotated: encoded coordinates are authoritative for those files. Older iOS-generated virtual D‑76 negatives from RAW may themselves encode the older reversed row order. New iOS archives use the separately corrected [D-76 writer](D76_NEGATIVE.md); the wire format, display and previous files are unchanged.
 
 ## Reproduce
 

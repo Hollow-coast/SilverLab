@@ -354,19 +354,34 @@ final class MetalFilmEngine {
             encoder.dispatchThreads(MTLSize(width:w,height:h,depth:1),threadsPerThreadgroup:MTLSize(width:16,height:16,depth:1))
             encoder.endEncoding();command.commit();command.waitUntilCompleted()
             guard command.status == .completed else {throw NegativeArchive.FormatError.density}
-            var rows=NegativeArchive.Rows(meta:meta)
-            let stripRows=min(h,128)
-            var strip=[Float](repeating:0,count:w*stripRows)
-            for y in stride(from:0,to:h,by:stripRows) {
-                if Task.isCancelled {throw CancellationError()}
-                let count=min(stripRows,h-y)
-                strip.withUnsafeMutableBytes { b in
-                    density.getBytes(b.baseAddress!,bytesPerRow:w*4,from:MTLRegionMake2D(0,y,w,count),mipmapLevel:0)
-                }
-                for r in 0..<count {try rows.append(row:y+r) {x in strip[r*w+x]}}
-            }
-            return try rows.finish()
+            return try Self.readTopFirstD76Archive(density,meta:meta)
         }
+    }
+
+    /// Core Image-backed texture Y grows from the bottom; SLD1 v1 row zero
+    /// is the top. Only newly rendered archives cross this boundary.
+    static func readTopFirstD76Archive(_ density:MTLTexture,meta:NegativeArchive.Metadata)throws->NegativeArchive {
+        let w=meta.width,h=meta.height
+        guard density.pixelFormat == .r32Float,density.textureType == .type2D,density.sampleCount == 1,
+              density.storageMode == .shared,density.width==w,density.height==h
+        else {throw NegativeArchive.FormatError.density}
+        var rows=NegativeArchive.Rows(meta:meta)
+        let stripRows=min(h,128)
+        var strip=[Float](repeating:0,count:w*stripRows)
+        let pitch=w*MemoryLayout<Float>.stride
+        for y in stride(from:0,to:h,by:stripRows) {
+            if Task.isCancelled {throw CancellationError()}
+            let count=min(stripRows,h-y)
+            let textureY=h-y-count
+            strip.withUnsafeMutableBytes { (b:UnsafeMutableRawBufferPointer) in
+                density.getBytes(b.baseAddress!,bytesPerRow:pitch,from:MTLRegionMake2D(0,textureY,w,count),mipmapLevel:0)
+            }
+            for r in 0..<count {
+                let offset=(count-1-r)*w
+                try rows.append(row:y+r) {x in strip[offset+x]}
+            }
+        }
+        return try rows.finish()
     }
 
     /// Decodes a Bayer RAW / ProRAW DNG into a linear RGBA16F Metal texture with ISP smoothing disabled.

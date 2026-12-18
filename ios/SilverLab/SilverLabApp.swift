@@ -440,6 +440,27 @@ struct SilverLabApp: App {
             }
             try "Production staged PNG and FileWrapper; programmatic synthetic copies, not interactive FileExporter taps"
                 .write(to:folder.appendingPathComponent("sl-linear-stage.txt"),atomically:true,encoding:.utf8)
+            for orientation in [1,3,6,8] {
+                let prefix="sl-d76-orientation-o"+String(orientation)
+                let raw=try RawCaptureData.importedFile(folder.appendingPathComponent(prefix+".dng"))
+                let rendered=try e.renderD76Archive(capture:raw,settings:set)
+                let path=folder.appendingPathComponent(prefix+".slneg")
+                let original=rendered.encoded()
+                try original.write(to:path,options:.atomic)
+                let openedFile=try RawCaptureData.importedFile(path)
+                guard raw.dngData != nil,openedFile.dngData==nil,openedFile.fallbackImage==nil,
+                      let lightTable=openedFile.archivedNegative,lightTable.archive.encoded()==original,
+                      let negativePNG=lightTable.image.pngData(),
+                      let livePNG=e.renderExport(capture:raw,settings:set)?.pngData()
+                else {throw NegativeArchive.FormatError.density}
+                try negativePNG.write(to:folder.appendingPathComponent(prefix+"-archive.png"),options:.atomic)
+                try livePNG.write(to:folder.appendingPathComponent(prefix+"-light.png"),options:.atomic)
+                let stage=try StagedLinearTransmission(lightTable.archive)
+                let document=LinearTransmissionFile(stage)
+                try document.stagedWrapper().write(to:folder.appendingPathComponent(prefix+"-gray16.png"),
+                                                   options:.atomic,originalContentsURL:nil)
+                withExtendedLifetime(document) {}
+            }
             currentCapture=opened;showSplash=false
             try "DENSITY_FILES_ROUNDTRIP".write(to:result,atomically:true,encoding:.utf8)
         } catch {

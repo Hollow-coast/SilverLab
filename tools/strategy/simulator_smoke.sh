@@ -116,6 +116,9 @@ PY_CHECK
     python3 tools/strategy/negative_wire.py fixture "$docs/sl-negative-independent.slneg"
     PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/linear_transmission.py fixture "$docs/sl-negative-all-codes.slneg"
     xcrun simctl terminate "$udid" "$bid"
+    for orientation in 1 3 6 8; do
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/d76_archive_orientation.py fixture "$docs/sl-d76-orientation-o$orientation.dng" "$orientation"
+    done
     xcrun simctl launch "$udid" "$bid" --silverlab-negative-smoke
     for ((i=0;i<60;i++)); do test -s "$docs/sl-negative-result.txt" && break; sleep 1; done
     cp "$docs/sl-negative-result.txt" "$out/negative-status.txt"
@@ -124,9 +127,16 @@ PY_CHECK
     cp "$docs/sl-negative-ui.txt" "$out/negative-ui.txt"
     xcrun simctl io "$udid" screenshot "$out/negative-view.png"
     cp "$docs/sl-negative-native.slneg" "$docs/sl-negative-independent.slneg" "$docs/sl-negative-old-transmission.png" "$docs/sl-negative-archive-transmission.png" "$docs/sl-negative-independent-transmission.png" "$out"
-    # M11 presents ordinary JPEG/preview top-first. Existing SLD1 writing and viewing are unchanged.
-    # Compare the very same D-76 values with only this documented axis alignment, still at 1 code tolerance.
-    swift tools/strategy/CheckImages.swift "$out/sl-negative-old-transmission.png" "$out/sl-negative-archive-transmission.png" "Existing D-76 archive vs upright native light table, aligned Y" 256 384 1 --flip-second-y | tee "$out/negative-transmission-pixels.txt"
+    swift tools/strategy/CheckImages.swift "$out/sl-negative-old-transmission.png" "$out/sl-negative-archive-transmission.png" "New D-76 archive vs upright native light table, no alignment" 256 384 1 | tee "$out/negative-transmission-pixels.txt"
+    for orientation in 1 3 6 8; do
+      prefix=sl-d76-orientation-o$orientation
+      cp "$docs/$prefix.slneg" "$docs/$prefix-archive.png" "$docs/$prefix-light.png" "$docs/$prefix-gray16.png" "$out"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/d76_archive_orientation.py inspect "$out/$prefix.slneg" "$orientation" | tee "$out/$prefix-density.json"
+      w=384; h=256
+      if ((orientation>=5)); then w=256; h=384; fi
+      swift tools/strategy/CheckImages.swift "$out/$prefix-light.png" "$out/$prefix-archive.png" "Upright D-76, EXIF $orientation" "$w" "$h" 1 | tee "$out/$prefix-light.txt"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/linear_transmission.py verify "$out/$prefix.slneg" "$out/$prefix-gray16.png" | tee "$out/$prefix-linear.json"
+    done
     python3 tools/strategy/negative_wire.py inspect "$out/sl-negative-native.slneg" | tee "$out/negative-density.json"
     python3 - "$out/negative-density.json" <<'PY_NEGATIVE'
 import json,sys
