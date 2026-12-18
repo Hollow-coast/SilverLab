@@ -226,6 +226,14 @@ struct ScannerProfile: Identifiable, Equatable {
         paperWhite: SIMD3(1.0, 0.992, 0.976), saturationBoost: 1.06
     )
 
+    static let kodakEnduraSampled = ScannerProfile(
+        id: EnduraPaperModel.scannerID, name: "Endura Premier · C1+C2", category: "PAPER MODEL",
+        paperGamma: kodakEnduraRA4.paperGamma, shoulderRoll: kodakEnduraRA4.shoulderRoll,
+        blackPointCrush: kodakEnduraRA4.blackPointCrush, shadowLift: kodakEnduraRA4.shadowLift,
+        shadowSplit: kodakEnduraRA4.shadowSplit, midtoneWarmth: kodakEnduraRA4.midtoneWarmth,
+        paperWhite: kodakEnduraRA4.paperWhite, saturationBoost: kodakEnduraRA4.saturationBoost
+    )
+
     static let ilfordMultigradeFB = ScannerProfile(
         id: "ilford_multigrade_fb", name: "Ilford Multigrade FB", category: "OPTICAL PAPER",
         paperGamma: 1.22, shoulderRoll: 0.52, blackPointCrush: 0.026, shadowLift: 0.006,
@@ -261,6 +269,18 @@ struct DevelopmentSettings: Equatable {
         return t
     }
     var displaysNegative: Bool { viewAsNegative || referenceD76Minutes != nil }
+    var requestsSampledEndura: Bool {scanner.id==EnduraPaperModel.scannerID}
+    var supportsSampledEndura: Bool {
+        stock.id==FilmStock.kodakPortra400.id && stock.profileId==EnduraPaperModel.stockID
+    }
+    func usesSampledEndura(available:Bool)->Bool {
+        requestsSampledEndura && supportsSampledEndura && available && !displaysNegative
+    }
+    func effectiveScanner(paperAvailable:Bool)->ScannerProfile {
+        if requestsSampledEndura && !usesSampledEndura(available:paperAvailable) {return .kodakEnduraRA4}
+        return scanner
+    }
+
     var printContrast: Float = 1.05
     var viewAsNegative: Bool = false
     var scannerWb: Float = 0.38

@@ -346,26 +346,19 @@ float slD76DensityFromLinear(float3 rgb, float exposureEv, float minutes) {
 }
 // END GENERATED D76
 
-kernel void emulsionKernel(
-    texture2d<float, access::sample> inLinear [[texture(0)]],
-    texture2d<float, access::write> outSrgb [[texture(1)]],
-    constant EmulsionParams& P [[buffer(0)]],
-    constant float *table [[buffer(1)]],
-    uint2 gid [[thread_position_in_grid]]
-) {
-    uint outW = outSrgb.get_width();
-    uint outH = outSrgb.get_height();
-    if (gid.x >= outW || gid.y >= outH) return;
+struct DevelopedState {
+    float3 density, dMin, dMax, gamma;
+};
 
+// Same negative formation, independent of the subsequent scan/print choice.
+static inline DevelopedState developNegative(
+    texture2d<float, access::sample> inLinear, const constant EmulsionParams& P,
+    const constant float *table, uint2 gid, uint outW, uint outH
+) {
     constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
     float2 vUv = (float2(gid) + 0.5f) / float2(outW, outH);
     float2 uv = clamp(P.cropRect.xy + vUv * P.cropRect.zw, float2(0.0f), float2(1.0f));
     float2 texel = 1.0f / float2(inLinear.get_width(), inLinear.get_height());
-    if (P.d76Minutes > 0.0f) {
-        float d = slD76DensityFromLinear(inLinear.sample(linSampler,uv).rgb,P.exposureEv,P.d76Minutes);
-        outSrgb.write(float4(linearToSrgb(float3(pow(10.0f,-d))),1.0f),gid);
-        return;
-    }
     float expMult = exp2(P.exposureEv);
 
     // Depth-dependent optical turbidity (3-layer R/G/B lateral scattering)
@@ -502,6 +495,32 @@ kernel void emulsionKernel(
         }
     }
 
+    return {developedD,effDMin,effDMax,effGamma};
+}
+
+kernel void emulsionKernel(
+    texture2d<float, access::sample> inLinear [[texture(0)]],
+    texture2d<float, access::write> outSrgb [[texture(1)]],
+    constant EmulsionParams& P [[buffer(0)]],
+    constant float *table [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = outSrgb.get_width();
+    uint outH = outSrgb.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    if (P.d76Minutes > 0.0f) {
+        constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+        float2 vUv = (float2(gid) + 0.5f) / float2(outW, outH);
+        float2 uv = clamp(P.cropRect.xy + vUv * P.cropRect.zw, float2(0), float2(1));
+        float d = slD76DensityFromLinear(inLinear.sample(linSampler,uv).rgb,P.exposureEv,P.d76Minutes);
+        outSrgb.write(float4(linearToSrgb(float3(pow(10.0f,-d))),1.0f),gid);
+        return;
+    }
+    DevelopedState negative=developNegative(inLinear,P,table,gid,outW,outH);
+    float3 developedD=negative.density, effDMin=negative.dMin, effDMax=negative.dMax, effGamma=negative.gamma;
+    float fog = 0.025f * max(P.chemicalPush, 0.0f);
+    float peak = 0.12f * P.chemicalPush;
     float3 outCol;
     if (P.viewAsNegative == 1) {
         float3 lo = table[0] ? tripleAt(table, 10) + fog : effDMin;
@@ -534,6 +553,58 @@ kernel void emulsionKernel(
     }
 
     outSrgb.write(float4(clamp(outCol, float3(0.0f), float3(1.0f)), 1.0f), gid);
+}
+
+// Stock-matched pre-sRGB paper stage, separate from the existing output 3D LUT.
+struct EnduraPaperParams {
+    float3 c1Lo, c1Hi, c2Lo, c2Hi;
+    float3 densityScale, printerBias, floor, midLogH;
+};
+static_assert(sizeof(EnduraPaperParams)==128, "Endura Paper parameter stride");
+static_assert(__builtin_offsetof(EnduraPaperParams, densityScale)==64, "Endura Paper domain ABI");
+static_assert(__builtin_offsetof(EnduraPaperParams, midLogH)==112, "Endura Paper timing ABI");
+
+static inline float3 enduraTrilinear(texture3d<float, access::read> tex, float3 rgb, float3 lo, float3 hi) {
+    // Transfer in physically ordered RGB but index the raw SLL1 B-fastest storage.
+    float n=float(tex.get_width()-1);
+    float3 cell=saturate((rgb-lo)/(hi-lo)).bgr*n;
+    uint3 a=uint3(floor(cell)),b=min(a+1,uint3(uint(n)));
+    float3 t=cell-float3(a);
+    float3 u0=mix(tex.read(a).rgb,tex.read(uint3(b.x,a.y,a.z)).rgb,t.x);
+    float3 u1=mix(tex.read(uint3(a.x,b.y,a.z)).rgb,tex.read(uint3(b.x,b.y,a.z)).rgb,t.x);
+    float3 v0=mix(tex.read(uint3(a.x,a.y,b.z)).rgb,tex.read(uint3(b.x,a.y,b.z)).rgb,t.x);
+    float3 v1=mix(tex.read(uint3(a.x,b.y,b.z)).rgb,tex.read(b).rgb,t.x);
+    return mix(mix(u0,u1,t.y),mix(v0,v1,t.y),t.z);
+}
+
+struct EnduraPaperStages {float3 netD,rawLogH,paperLogH,rawReflection,linearReflection;};
+static inline EnduraPaperStages enduraPaper(
+    float3 normalizedDensity, float contrast,
+    texture3d<float, access::read> c1, texture3d<float, access::read> c2,
+    const constant EnduraPaperParams& p
+) {
+    float3 net = saturate(normalizedDensity)*p.densityScale;
+    float3 raw = enduraTrilinear(c1,net,p.c1Lo,p.c1Hi);
+    float3 logH = p.midLogH+contrast*(raw+p.printerBias-p.midLogH);
+    float3 reflected = max(enduraTrilinear(c2,logH,p.c2Lo,p.c2Hi),0.0f);
+    float3 linear = saturate((reflected-p.floor)/max(float3(1)-p.floor,float3(0.1f)));
+    return {net,raw,logH,reflected,linear};
+}
+
+kernel void emulsionEnduraPaperKernel(
+    texture2d<float, access::sample> inLinear [[texture(0)]],
+    texture2d<float, access::write> outSrgb [[texture(1)]],
+    texture3d<float, access::read> c1 [[texture(2)]],
+    texture3d<float, access::read> c2 [[texture(3)]],
+    constant EmulsionParams& p [[buffer(0)]], constant float *table [[buffer(1)]],
+    constant EnduraPaperParams& paper [[buffer(2)]], uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW=outSrgb.get_width(),outH=outSrgb.get_height();
+    if (gid.x>=outW || gid.y>=outH) return;
+    DevelopedState negative=developNegative(inLinear,p,table,gid,outW,outH);
+    EnduraPaperStages print=enduraPaper(negative.density,p.printContrast,c1,c2,paper);
+    // No analytic scanner response/white/print envelope is applied after C2.
+    outSrgb.write(float4(saturate(linearToSrgb(print.linearReflection)),1.0f),gid);
 }
 
 // Exact 6-tetrahedron tetrahedral interpolation on Metal texture3d (post-sRGB Output 3D LUT)

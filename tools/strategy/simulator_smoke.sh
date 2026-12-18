@@ -50,21 +50,26 @@ struct.pack_into("<H",b,matches[0],6)
 Path(sys.argv[2]).write_bytes(b)
 PY_ROTATE
 python3 tools/strategy/ptc_fixture.py "$docs/c05" --metadata-only
+PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/paper_fixture.py "$docs/sl-paper-color.dng"
 xcrun simctl launch "$udid" "$bid" --silverlab-smoke
 for ((i=0;i<100;i++)); do test -s "$docs/sl-result.txt" && break; sleep 1; done
-xcrun simctl io "$udid" screenshot "$out/darkroom.png"
 cp "$docs/sl-result.txt" "$out/status.txt"
 status="$(cat "$out/status.txt")"
+if [[ "$status" == IMPORTED_RENDERED ]]; then
+    for ((i=0;i<25;i++)); do test -s "$docs/sl-paper-ui.txt" && break; sleep 1; done
+    cp "$docs/sl-paper-ui.txt" "$out/paper-ui.txt"
+fi
+xcrun simctl io "$udid" screenshot "$out/darkroom.png"
 if [[ -f "$docs/sl-c05-noise.txt" ]]; then cp "$docs/sl-c05-noise.txt" "$out/c05-noise.txt"; fi
 case "$status" in
   IMPORTED_RENDERED)
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
-    cp "$docs/sl-export.jpg" "$out"
+    cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
     swift tools/strategy/CheckImages.swift "$out/sl-rms48-rotated-on.png" "$out/sl-rms48-rotated-off.png" "RMS48 rotated Bayer" 256 384 | tee "$out/rms48-rotated-pixels.txt"
     cp "$docs/sl-optics-on.png" "$docs/sl-optics-off.png" "$out"
     swift tools/strategy/CheckImages.swift "$out/sl-optics-on.png" "$out/sl-optics-off.png" "Conservative optics: rotated Bayer vs zero strength" 256 384 | tee "$out/optics-rotated-pixels.txt"
-    python3 - "$out/sl-result.png" "$out/sl-export.jpg" <<'PY_CHECK' | tee "$out/export-format.txt"
+    python3 - "$out/sl-result.png" "$out/sl-export.jpg" "$out/sl-paper-export.jpg" <<'PY_CHECK' | tee "$out/export-format.txt"
 from pathlib import Path
 import struct, sys
 
@@ -72,30 +77,37 @@ png = Path(sys.argv[1]).read_bytes()
 assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
 png_w, png_h, png_depth = struct.unpack_from(">IIB", png, 16)
 assert (png_w, png_h, png_depth) == (1728, 256, 8)
-jpg = Path(sys.argv[2]).read_bytes()
-assert jpg[:2] == b"\xff\xd8"
-at = 2
-while at < len(jpg):
-    assert jpg[at] == 0xff, "missing JPEG marker"
-    while jpg[at] == 0xff:
+def jpeg_check(path, expected):
+    jpg = Path(path).read_bytes()
+    assert jpg[:2] == b"\xff\xd8"
+    at = 2
+    while at < len(jpg):
+        assert jpg[at] == 0xff, "missing JPEG marker"
+        while jpg[at] == 0xff:
+            at += 1
+        tag = jpg[at]
         at += 1
-    tag = jpg[at]
-    at += 1
-    size = struct.unpack_from(">H", jpg, at)[0]
-    assert 2 <= size <= len(jpg) - at
-    if tag in (0xc0, 0xc1, 0xc2):
-        depth, height, width = struct.unpack_from(">BHH", jpg, at + 2)
-        assert (width, height, depth) == (1728, 256, 8)
-        break
-    assert tag not in (0xda, 0xd9), "missing JPEG frame precision"
-    at += size
-else:
-    raise AssertionError("missing JPEG frame")
+        size = struct.unpack_from(">H", jpg, at)[0]
+        assert 2 <= size <= len(jpg) - at
+        if tag in (0xc0, 0xc1, 0xc2):
+            depth, height, width = struct.unpack_from(">BHH", jpg, at + 2)
+            assert (width, height, depth) == expected
+            break
+        assert tag not in (0xda, 0xd9), "missing JPEG frame precision"
+        at += size
+    else:
+        raise AssertionError("missing JPEG frame")
+jpeg_check(sys.argv[2], (1728, 256, 8))
+jpeg_check(sys.argv[3], (384, 256, 8))
 print("Darkroom render PNG verification artifact: 1728x256 PNG 8-bit")
 print("Production Photos encoder (before saving): 1728x256 JPEG 8-bit")
+print("Production Photos encoder, current Endura C1+C2 (before saving): 384x256 JPEG 8-bit")
 PY_CHECK
     swift tools/strategy/CheckImages.swift "$out/sl-result.png" "$out/sl-control.png" | tee "$out/pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-d76-6.png" "$out/sl-d76-10.png" "D-76: 6 vs 10 min" | tee "$out/d76-pixels.txt"
+    cp "$docs/sl-paper-on.png" "$docs/sl-paper-analytic.png" "$docs/sl-paper-with-output-lut.png" "$docs/sl-paper-route.txt" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-analytic.png" "Endura C1+C2 vs analytic paper, native Bayer" 384 256 | tee "$out/paper-pixels.txt"
+    swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-with-output-lut.png" "Endura plus separate output 3D LUT" 384 256 | tee "$out/paper-output-lut-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-hp5-off.png" "$out/sl-hp5-on.png" "HP5: base vs confirmed 10 s" 384 256 | tee "$out/hp5-pixels.txt"
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;

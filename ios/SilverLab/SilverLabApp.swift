@@ -61,10 +61,12 @@ struct SilverLabApp: App {
                     let capture=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-fixture.png"))
                     var probe=DevelopmentSettings(stock:.kodakTmax100)
                     probe.grainMode = .rms48; probe.grainScale=1; probe.conservativeOptics=true
-                    settings=probe; currentCapture=capture; showSplash=false
                     let engine=MetalFilmEngine.shared
                     let outcome:String
-                    if engine.gpuName=="No Metal GPU" { outcome="IMPORTED_NO_METAL" }
+                    if engine.gpuName=="No Metal GPU" {
+                        settings=probe; currentCapture=capture; showSplash=false
+                        outcome="IMPORTED_NO_METAL"
+                    }
                     else {
                         guard ReferenceCatalog.shared.entry("tmax100")?.rms48 != nil,
                               let src=engine.prepareLinearFrame(from:capture,maxDim:1600),
@@ -146,6 +148,38 @@ struct SilverLabApp: App {
                         else {throw RawCaptureData.ImportError.unsupported}
                         try neutral.write(to:folder.appendingPathComponent("sl-hp5-off.png"),options:.atomic)
                         try hp5png.write(to:folder.appendingPathComponent("sl-hp5-on.png"),options:.atomic)
+                        let paperRAW=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-paper-color.dng"))
+                        var analytic=DevelopmentSettings(stock:.kodakPortra400,scanner:.kodakEnduraRA4)
+                        analytic.grainScale=0;analytic.halationScale=0;analytic.conservativeOptics=true
+                        var paper=analytic; paper.scanner = .kodakEnduraSampled
+                        var negative=paper;negative.viewAsNegative=true
+                        var negativeControl=negative;negativeControl.scanner = .kodakEnduraRA4
+                        var other=paper;other.stock = .kodakEktar100
+                        var otherControl=other;otherControl.scanner = .kodakEnduraRA4
+                        var lut=paper;lut.outputLutId="olut_D12_sk"
+                        guard paperRAW.dngData != nil, engine.sampledEnduraAvailable,
+                              paper.usesSampledEndura(available:true), !paper.usesSampledEndura(available:false),
+                              !other.usesSampledEndura(available:true), !negative.usesSampledEndura(available:true),
+                              let paperSmall=engine.prepareLinearFrame(from:paperRAW,maxDim:193),
+                              let printImg=engine.renderExport(capture:paperRAW,settings:paper),
+                              printImg.cgImage?.width==384,printImg.cgImage?.height==256,let printPNG=printImg.pngData(),
+                              let oldPrint=engine.renderExport(capture:paperRAW,settings:analytic)?.pngData(),
+                              let _=engine.develop(source:paperSmall,settings:paper,cropRect:SIMD4(0.34,0.39,0.23,0.23)),
+                              let afterPaperLoupe=engine.renderExport(capture:paperRAW,settings:paper)?.pngData(),afterPaperLoupe==printPNG,
+                              let neg=engine.renderExport(capture:paperRAW,settings:negative)?.pngData(),
+                              let negRef=engine.renderExport(capture:paperRAW,settings:negativeControl)?.pngData(),neg==negRef,
+                              let mismatched=engine.renderExport(capture:paperRAW,settings:other)?.pngData(),
+                              let fallback=engine.renderExport(capture:paperRAW,settings:otherControl)?.pngData(),mismatched==fallback,
+                              let withLut=engine.renderExport(capture:paperRAW,settings:lut)?.pngData(),
+                              let paperJpeg=engine.jpegForExport(image:printImg,reportedShutter:nil,reciprocity:nil)
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try printPNG.write(to:folder.appendingPathComponent("sl-paper-on.png"),options:.atomic)
+                        try oldPrint.write(to:folder.appendingPathComponent("sl-paper-analytic.png"),options:.atomic)
+                        try withLut.write(to:folder.appendingPathComponent("sl-paper-with-output-lut.png"),options:.atomic)
+                        try paperJpeg.write(to:folder.appendingPathComponent("sl-paper-export.jpg"),options:.atomic)
+                        let paperLog="Portra400 → Endura C1+C2; native synthetic Bayer, negative and wrong stock controls exact, identical full export before/after loupe, JPEG encoder fed current paper stage"
+                        try paperLog.write(to:folder.appendingPathComponent("sl-paper-route.txt"),atomically:true,encoding:.utf8)
+                        settings=paper;currentCapture=paperRAW;showSplash=false
                         outcome="IMPORTED_RENDERED"
                     }
                     try outcome.write(to:folder.appendingPathComponent("sl-result.txt"),atomically:true,encoding:.utf8)

@@ -56,3 +56,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [RMS48 frame geometry](RMS48_GEOMETRY.md): same original film-field coordinates across working sizes and both Android/iOS render paths.
 
 [Conservative optical geometry](OPTICS_GEOMETRY.md): original oriented frame units, synthetic edge/impulse/ROI checks, and why resized rasters do not change the physical radius.
+
+[iOS Endura C1+C2](ENDURA_PAPER.md): one explicit Portra 400 paper-model choice, source units, validation and fallback.

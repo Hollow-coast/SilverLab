@@ -25,6 +25,21 @@ struct DarkroomView: View {
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
     private let panelBg = Color(red: 0.086, green: 0.086, blue: 0.102)
 
+    private var paperAvailable:Bool {MetalFilmEngine.shared.sampledEnduraAvailable}
+    private var paperActive:Bool {settings.usesSampledEndura(available:paperAvailable)}
+    private var selectedScanner:ScannerProfile {settings.effectiveScanner(paperAvailable:paperAvailable)}
+    private var scannerName:String {
+        if settings.requestsSampledEndura && !paperActive && !settings.displaysNegative {
+            return strings.tr("Endura (analytic)", "Endura (аналитическая)")
+        }
+        if settings.requestsSampledEndura && settings.displaysNegative {return strings.tr("NEGATIVE", "НЕГАТИВ")}
+        return selectedScanner.name
+    }
+    private var scannerOptions:[ScannerProfile] {
+        guard settings.supportsSampledEndura,paperAvailable,!settings.displaysNegative else {return ScannerProfile.all}
+        return ScannerProfile.all.flatMap { $0 == .kodakEnduraRA4 ? [$0,.kodakEnduraSampled] : [$0] }
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             // Top bar
@@ -34,7 +49,7 @@ struct DarkroomView: View {
                 }
                 Spacer()
                 VStack(spacing: 2) {
-                    Text(settings.referenceD76Minutes == nil ? "\(settings.stock.name) → \(settings.scanner.name)" : "\(settings.stock.name) · D‑76 N")
+                    Text(settings.referenceD76Minutes == nil ? "\(settings.stock.name) → \(scannerName)" : "\(settings.stock.name) · D‑76 N")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(amber).lineLimit(1)
                     Text(capture.label + strings.tr(" · Export ≤4096 px / 12 MP", " · Экспорт ≤4096 px / 12 Мп"))
@@ -166,15 +181,33 @@ struct DarkroomView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(ScannerProfile.all) { sc in
+                                ForEach(scannerOptions) { sc in
                                     Button { settings.scanner = sc } label: {
                                         Text(sc.name).font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .foregroundColor(sc.id == settings.scanner.id ? amber : .white)
+                                            .foregroundColor(sc.id == selectedScanner.id ? amber : .white)
                                             .padding(.horizontal, 10).padding(.vertical, 8)
                                             .background(Color(white: 0.14)).cornerRadius(10)
                                     }
+                                    .accessibilityIdentifier("scanner-"+sc.id)
                                 }
                             }
+                        }
+                        if paperActive {
+                            Text(strings.tr("C1+C2 paper model · Portra 400 only · not a lab calibration",
+                                            "Бумажная модель C1+C2 · только Portra 400 · не лабораторная калибровка"))
+                                .accessibilityIdentifier("sampled-paper-active")
+                                .font(.caption2).foregroundColor(cyan)
+                        } else if settings.requestsSampledEndura && settings.displaysNegative {
+                            Text(strings.tr("Paper is bypassed in Negative.", "В режиме «Негатив» бумага не применяется."))
+                                .font(.caption2).foregroundColor(cyan)
+                        } else if settings.requestsSampledEndura {
+                            Text(strings.tr("C1+C2 unavailable for this film or device. Showing analytic Endura.",
+                                            "C1+C2 недоступна для этой плёнки или устройства. Показана аналитическая Endura."))
+                                .accessibilityIdentifier("sampled-paper-fallback")
+                                .font(.caption2).foregroundColor(cyan)
+                        } else if settings.supportsSampledEndura && !paperAvailable && !settings.displaysNegative {
+                            Text(strings.tr("C1+C2 paper model unavailable.", "Бумажная модель C1+C2 недоступна."))
+                                .font(.caption2).foregroundColor(.gray)
                         }
                         Text(strings.tr("OUTPUT 3D LUT (33³ TETRAHEDRAL)", "ВЫХОДНОЙ 3D LUT (33³)"))
                             .font(.system(size: 9, design: .monospaced)).foregroundColor(.gray)
@@ -252,7 +285,14 @@ struct DarkroomView: View {
             .padding(.bottom, 6)
         }
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
-        .onAppear { decodeAndRender() }
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if settings.requestsSampledEndura && ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") {
+                activeTab=2
+            }
+            #endif
+            decodeAndRender()
+        }
         .onChange(of: settings) { _, _ in renderCurrent() }
         .onChange(of: assumedHp5Seconds) { _, _ in renderCurrent() }
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
@@ -282,7 +322,18 @@ struct DarkroomView: View {
             guard DispatchQueue.main.sync(execute: { generation == self.renderGeneration }) else { return }
             let img = MetalFilmEngine.shared.develop(source:frame,settings:curSettings,cropRect:crop,mcSamples:z > 1 ? 8 : 3,
                                                      hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:hp5Time)
-            DispatchQueue.main.async { if generation == self.renderGeneration { self.developedImage = img;self.previewError = img == nil } }
+            DispatchQueue.main.async {
+                guard generation == self.renderGeneration else {return}
+                self.developedImage=img; self.previewError=img == nil
+                #if DEBUG && targetEnvironment(simulator)
+                if img != nil, self.activeTab==2, self.paperActive,
+                   ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") {
+                    let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                    try? "C1+C2 selected; Darkroom preview rendered".write(
+                        to:folder.appendingPathComponent("sl-paper-ui.txt"),atomically:true,encoding:.utf8)
+                }
+                #endif
+            }
         }
     }
 

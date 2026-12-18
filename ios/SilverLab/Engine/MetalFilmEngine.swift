@@ -75,6 +75,9 @@ final class MetalFilmEngine {
     private let ciContext: CIContext?
     private var emulsionPipe: MTLComputePipelineState?
     private var lut3dPipe: MTLComputePipelineState?
+    private var enduraPipe: MTLComputePipelineState?
+    private var enduraPaper: EnduraPaperTextures?
+    var sampledEnduraAvailable:Bool {enduraPipe != nil && enduraPaper != nil}
 
     // Packed by MetalProfileTest from the same SLFP data and matrices used by GLES.
     private lazy var profiles: [String: MTLBuffer] = {
@@ -169,6 +172,15 @@ final class MetalFilmEngine {
                 if let fn2 = lib.makeFunction(name: "outputLut3dKernel") {
                     self.lut3dPipe = try? dev.makeComputePipelineState(function: fn2)
                 }
+                if let paperFn=lib.makeFunction(name:"emulsionEnduraPaperKernel"),
+                   let pipeline=try? dev.makeComputePipelineState(function:paperFn),
+                   let dir=Bundle.main.resourceURL?.appendingPathComponent("assets",isDirectory:true),
+                   let model=EnduraPaperModel.load(assets:dir),
+                   let tables=EnduraPaperTextures(model:model,device:dev) {
+                    self.enduraPaper=tables
+                    self.enduraPipe=pipeline
+                }
+
             }
         } else {
             self.ciContext = nil
@@ -265,7 +277,8 @@ final class MetalFilmEngine {
               let enc = cmd.makeComputeCommandEncoder() else { return nil }
 
         let s = settings.stock
-        let sc = settings.scanner
+        let useSampledEndura=settings.usesSampledEndura(available:sampledEnduraAvailable)
+        let sc=settings.effectiveScanner(paperAvailable:sampledEnduraAvailable)
         let (lutTex, lutSize, grainMat) = (!settings.displaysNegative && lut3dPipe != nil)
             ? resolveOutputLut(settings: settings) : (nil, 0, nil)
         let hp5EV=Hp5Reciprocity.resolve(profileID:s.profileId,enabled:settings.hp5Reciprocity,
@@ -312,7 +325,15 @@ final class MetalFilmEngine {
             opticalSourceRaster: SIMD2(source.rms48Geometry.width,source.rms48Geometry.height)
         )
 
-        enc.setComputePipelineState(pipe)
+        if useSampledEndura,let enduraPipe,let enduraPaper {
+            enc.setComputePipelineState(enduraPipe)
+            enc.setTexture(enduraPaper.c1,index:2)
+            enc.setTexture(enduraPaper.c2,index:3)
+            var p=enduraPaper.params
+            enc.setBytes(&p,length:MemoryLayout<EnduraPaperGPUParams>.stride,index:2)
+        } else {
+            enc.setComputePipelineState(pipe)
+        }
         enc.setTexture(linearTex, index: 0)
         enc.setTexture(stage1Tex, index: 1)
         enc.setBuffer(profile, offset: 0, index: 1)
