@@ -177,7 +177,8 @@ struct RawCodeLevelsSheet: View {
             try? json.write(to:folder.appendingPathComponent("sl-m14-visible-levels.json"),options:.atomic)
         }
         let close=folder.appendingPathComponent("sl-m14-close.mock")
-        for _ in 0..<150 {
+        // Keep the launch-specific listener alive through a slow host screenshot.
+        for _ in 0..<600 { // At most about 120 seconds; cancellation still ends the wait.
             if FileManager.default.fileExists(atPath:close.path) {
                 guard !Task.isCancelled else{return}
                 dismiss()

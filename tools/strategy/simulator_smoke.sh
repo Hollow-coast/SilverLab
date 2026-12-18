@@ -9,6 +9,24 @@ test -z "$(ls -A "$out")" || { echo "Output directory is not empty" >&2; exit 1;
 d="$(mktemp -d)"; udid=""
 cleanup(){ if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" >/dev/null || true; fi; rm -rf "$d"; }
 trap cleanup EXIT
+
+# A byte-exact dismissal marker is mandatory, even when the host is slow.
+wait_for_panel_close() {
+  local marker="$1" destination="$2" expected="$3" i
+  for ((i=0;i<40;i++)); do
+    [[ -s "$marker" ]] && break
+    sleep 1
+  done
+  if [[ ! -s "$marker" ]]; then
+    echo "Missing $expected close marker after 40s: $marker" >&2
+    return 1
+  fi
+  cp "$marker" "$destination"
+  if [[ "$(cat "$destination")" != "$expected" ]]; then
+    echo "Unexpected close marker in $destination (expected $expected)" >&2
+    return 1
+  fi
+}
 xcrun simctl list devices available -j >"$d/devices.json"
 read -r runtime devtype < <(python3 - "$d/devices.json" <<'PY'
 import json,re,sys
@@ -82,29 +100,31 @@ case "$status" in
         if [[ -s "$docs/sl-m14-import-error.txt" ]]; then cat "$docs/sl-m14-import-error.txt" >&2; exit 1; fi
         sleep 1
       done
+      if [[ ! -s "$docs/sl-m14-visible-levels.json" ]]; then
+        echo "Missing visible RAW levels for $variant" >&2; exit 1
+      fi
       panel=ready
       case "$variant" in denied|m16-incomplete|m16-multi) panel=refused;; esac
+      prefix="sl-m14-$variant"
+      if [[ "$variant" == m16-* ]]; then prefix="sl-$variant"; fi
+      # Freeze the appearance, then release the visible sheet before host OCR
+      # or numerical verification. Both checks still use this launch's evidence.
+      xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+      touch "$docs/sl-m14-close.mock"
+      cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
       if [[ "$variant" == m16-* ]]; then
-        prefix="sl-$variant"
         mode=${variant#m16-}
         cp "$docs/sl-m16-full.png" "$out/$prefix-full.png"
         cp "$docs/sl-m16-owned.txt" "$out/$prefix-owned.txt"
         cp "$docs/$prefix.dng" "$out/$prefix.dng"
-        cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
         PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sof3_fixture.py verify "$out/sl-m16-oracle.json" \
           "$out/$prefix-visible.json" "$out/$prefix-owned.txt" "$mode" | tee "$out/$prefix-proof.txt"
       else
-        prefix="sl-m14-$variant"
-        cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
         PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py verify \
           "$out/sl-m14-oracle.json" "$out/$prefix-visible.json" "$variant" | tee "$out/$prefix-proof.txt"
       fi
-      xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
       "$d/so-framework-check" panel "$out/$prefix-panel.png" "$panel" | tee "$out/$prefix-screen-proof.txt"
-      touch "$docs/sl-m14-close.mock"
-      for ((i=0;i<20;i++)); do test -s "$docs/sl-m14-closed.txt" && break; sleep 1; done
-      cp "$docs/sl-m14-closed.txt" "$out/$prefix-closed.txt"
-      test "$(cat "$out/$prefix-closed.txt")" = RAW_LEVELS_CLOSED_UNCHANGED
+      wait_for_panel_close "$docs/sl-m14-closed.txt" "$out/$prefix-closed.txt" RAW_LEVELS_CLOSED_UNCHANGED
     done
     for precision in 12 16; do
       "$d/so-framework-check" pair "$out/sl-m16-native$precision-full.png" "$out/sl-m16-plain$precision-full.png" \
@@ -127,20 +147,23 @@ case "$status" in
           if [[ -s "$docs/sl-m18-error.txt" ]]; then cat "$docs/sl-m18-error.txt" >&2; exit 1; fi
           sleep 1
         done
+        if [[ ! -s "$docs/$run_marker-visible.json" ]]; then
+          echo "Missing visible SFR panel for $mode round $round" >&2; exit 1
+        fi
+        if [[ "$round" == 1 ]]; then
+          panel=ready
+          case "$mode" in sharp) panel=no-crossing;; black|flat) panel=refused;; esac
+          xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+        fi
+        touch "$docs/$run_marker-close.mock"
         cp "$docs/$run_marker-visible.json" "$out/$prefix-r$round-visible.json"
         cp "$docs/sl-m18-owned.txt" "$out/$prefix-owned.txt"
         PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sfr_fixture.py verify "$out/sl-m18-oracle.json" \
           "$out/$prefix-r$round-visible.json" "$out/$prefix-owned.txt" "$mode" | tee "$out/$prefix-r$round-proof.txt"
         if [[ "$round" == 1 ]]; then
-          panel=ready
-          case "$mode" in sharp) panel=no-crossing;; black|flat) panel=refused;; esac
-          xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
           "$d/so-framework-check" sfr-panel "$out/$prefix-panel.png" "$panel" | tee "$out/$prefix-screen-proof.txt"
         fi
-        touch "$docs/$run_marker-close.mock"
-        for ((i=0;i<25;i++)); do test -s "$docs/$run_marker-closed.txt" && break; sleep 1; done
-        cp "$docs/$run_marker-closed.txt" "$out/$prefix-r$round-closed.txt"
-        test "$(cat "$out/$prefix-r$round-closed.txt")" = SFR_CLOSED_UNCHANGED
+        wait_for_panel_close "$docs/$run_marker-closed.txt" "$out/$prefix-r$round-closed.txt" SFR_CLOSED_UNCHANGED
       done
       cmp "$out/$prefix-r1-visible.json" "$out/$prefix-r2-visible.json"
       cp "$docs/sl-m18-full.png" "$out/$prefix-full.png"

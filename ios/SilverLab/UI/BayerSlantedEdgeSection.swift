@@ -156,7 +156,8 @@ struct BayerSlantedEdgeSection: View {
         guard let json=try? JSONSerialization.data(withJSONObject:values,options:.sortedKeys) else {return}
         try? json.write(to:f.appendingPathComponent("sl-m18-r\(smokeRound)-visible.json"),options:.atomic)
         let close=f.appendingPathComponent("sl-m18-r\(smokeRound)-close.mock")
-        for _ in 0..<150 {
+        // Each visible smoke round owns its own bounded host-close wait.
+        for _ in 0..<600 { // At most about 120 seconds; cancellation still ends the wait.
             if FileManager.default.fileExists(atPath:close.path) {
                 if !Task.isCancelled {smokeDismiss?()}
                 return
