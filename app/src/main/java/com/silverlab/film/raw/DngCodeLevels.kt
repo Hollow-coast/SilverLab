@@ -4,11 +4,16 @@ import java.nio.ByteBuffer
 
 /**
  * A fail-closed witness for code-space diagnostics, not a replacement for DngDecoder.
- * The first slice accepts a single primary CFA IFD with complete uncompressed strips.
+ * Uncompressed stays on the established path; SOF3 requires a separate lazy witness.
  * The app's existing renderer still opens any formats it previously supported.
  */
 internal object DngCodeLevels {
     private data class Tag(val type: Int, val count: Int, val start: Int)
+    private data class Strip(val offset: Int, val length: Int, val top: Int, val rows: Int)
+
+    private const val MAX_WITNESS_PIXELS = 60_000_000L
+    private const val MAX_WITNESS_BYTES = 128 * 1024 * 1024
+    private const val MAX_WITNESS_STRIPS = 4096
     private class Declined(val reason: RawCodeLevels.Reason) : RuntimeException(null, null, false, false)
     private fun reject(reason: RawCodeLevels.Reason): Nothing = throw Declined(reason)
     private val source = RawCodeLevels.Reason.SOURCE
@@ -20,11 +25,11 @@ internal object DngCodeLevels {
 
     fun inspect(
         b: ByteBuffer, ifd0: Int, fullWidth: Int, fullHeight: Int, outputWidth: Int, outputHeight: Int,
-        isUnambiguousPrimaryBayer: Boolean
+        isUnambiguousPrimaryBayer: Boolean, losslessPlane: ShortArray? = null
     ): RawCodeLevels {
         if (!isUnambiguousPrimaryBayer) return RawCodeLevels.Unavailable(source)
         return try {
-            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight)
+            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight, losslessPlane)
         } catch (e: Declined) {
             RawCodeLevels.Unavailable(e.reason)
         } catch (_: IndexOutOfBoundsException) {
@@ -32,7 +37,9 @@ internal object DngCodeLevels {
         }
     }
 
-    private fun validate(b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int): RawCodeLevels {
+    private fun validate(
+        b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int, losslessPlane: ShortArray?
+    ): RawCodeLevels {
         val capacity = b.capacity()
         if (start < 8 || start.toLong() + 2 > capacity || w !in 2..32768 || h !in 2..32768) reject(storage)
         fun ushort(at: Int) = b.getShort(at).toInt() and 0xFFFF
@@ -93,27 +100,41 @@ internal object DngCodeLevels {
         val version = integralTag(50706, 4, source, 1)
         if (integral(version, 0) != 1L || 330 in tags ||
             scalar(277, source, 3) != 1 || scalar(262, source, 3) != 32803) reject(source)
-        if (scalar(259, storage, 3) != 1 || listOf(322, 323, 324, 325).any { it in tags } ||
+        val compression = scalar(259, storage, 3)
+        if (compression !in listOf(1, 7) || listOf(322, 323, 324, 325).any { it in tags } ||
             (317 in tags && scalar(317, storage, 3) != 1) ||
             (284 in tags && scalar(284, storage, 3) != 1) ||
             (266 in tags && scalar(266, storage, 3) != 1) ||
             (339 in tags && scalar(339, storage, 3) != 1)) reject(storage)
+        if (compression == 7) {
+            if (losslessPlane == null || (254 in tags && scalar(254, source, 4) != 0)) reject(source)
+            if (integral(version, 1) < 1L || capacity > MAX_WITNESS_BYTES ||
+                w.toLong() * h > MAX_WITNESS_PIXELS || 347 in tags) reject(storage)
+            // Conservative diagnostic subset: do not infer native sample ordering or
+            // physical site when a DNG declares special layout or processing operators.
+            if (listOf(50974, 50975, 52547, 51008, 51009, 51022).any { it in tags }) reject(transform)
+        }
         if (scalar(256, storage, 3, 4) != w || scalar(257, storage, 3, 4) != h) reject(storage)
         val depth = scalar(258, storage, 3)
         if (depth !in setOf(10, 12, 14, 16)) reject(storage)
         val rows = scalar(278, storage, 3, 4)
         if (rows < 1) reject(storage)
         val nStrips = (h - 1) / rows + 1
+        if (compression == 7 && nStrips > MAX_WITNESS_STRIPS) reject(storage)
         val offsets = integralTag(273, nStrips, storage, 3, 4)
         val lengths = integralTag(279, nStrips, storage, 3, 4)
         val rowBytes = (w.toLong() * depth + 7) / 8
         val ranges = ArrayList<LongRange>(nStrips)
+        val strips = if (compression == 7) ArrayList<Strip>(nStrips) else null
         for (i in 0 until nStrips) {
             val off = integral(offsets, i)
             val len = integral(lengths, i)
-            if (len != rowBytes * minOf(rows, h - i * rows) || off < 8 || off + len > capacity)
-                reject(storage)
+            val top = i * rows
+            val stripRows = minOf(rows, h - top)
+            if (off < 8 || off + len > capacity ||
+                (if (compression == 7) len < 4 else len != rowBytes * stripRows)) reject(storage)
             ranges.add(off until off + len)
+            strips?.add(Strip(off.toInt(), len.toInt(), top, stripRows))
         }
         ranges.sortBy { it.first }
         for (i in 1 until ranges.size) if (ranges[i].first <= ranges[i-1].last) reject(storage)
@@ -178,9 +199,48 @@ internal object DngCodeLevels {
 
         // The shader/renderer uses DngDecoder's pre-existing cropped array.
         // Without a fractional/odd origin its first sample preserves CFA and black phase.
-        return RawLevelEligibility.checked(
+        val checked = RawLevelEligibility.checked(
             RawCodeLevels.Origin.DNG_DECLARED, cfa, RawCodeLevels.Region.full(outW, outH),
             outW, outH, white, black, limit, maximum
         )
+        if (strips == null || checked !is RawCodeLevels.Verified) return checked
+        val plane = losslessPlane ?: reject(source)
+
+        // Same owned original bytes already read by the DNG importer. Neither
+        // copy nor re-open the path. An unsupported or declined capture stores
+        // no compressed payload; only an eligible active capture owns this view.
+        val snapshot = b.asReadOnlyBuffer()
+        return RawCodeLevels.LosslessPending(plane) { active ->
+            try {
+                proveStrips(snapshot, w, depth, strips, area, outW, outH, plane, active)
+                checked
+            } catch (_: StrictLosslessStrip.Rejected) {
+                RawCodeLevels.Unavailable(storage)
+            }
+        }
+    }
+
+    private fun proveStrips(
+        snapshot: ByteBuffer, width: Int, depth: Int, strips: List<Strip>,
+        area: RawCodeLevels.Region, outW: Int, outH: Int, plane: ShortArray, checkActive: () -> Unit
+    ) {
+        checkActive()
+        if (plane.size.toLong() != outW.toLong() * outH)
+            throw StrictLosslessStrip.Rejected(StrictLosslessStrip.Stage.LEGACY_MISMATCH)
+        val rowA = IntArray(width)
+        val rowB = IntArray(width)
+        for (strip in strips) {
+            StrictLosslessStrip.walk(
+                snapshot, strip.offset, strip.length, width, strip.rows, depth, rowA, rowB, checkActive
+            ) { x, y, value ->
+                val imageY = strip.top + y
+                if (imageY >= area.top && imageY < area.bottom && x >= area.left && x < area.right) {
+                    val i = (imageY - area.top) * outW + x - area.left
+                    if ((plane[i].toInt() and 0xFFFF) != value)
+                        throw StrictLosslessStrip.Rejected(StrictLosslessStrip.Stage.LEGACY_MISMATCH)
+                }
+            }
+        }
+        checkActive()
     }
 }

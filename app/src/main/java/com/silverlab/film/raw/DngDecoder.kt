@@ -477,7 +477,8 @@ object DngDecoder {
                 rawCodeLevels = DngCodeLevels.inspect(
                     buf, ifd0Offset, fullW, fullH, finalW, finalH,
                     rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
-                        !ifd0.computational && exifIfd?.computational != true
+                        !ifd0.computational && exifIfd?.computational != true,
+                    losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa }
                 )
             )
         } else {

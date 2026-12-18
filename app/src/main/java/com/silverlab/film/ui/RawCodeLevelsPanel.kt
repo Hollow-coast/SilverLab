@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.silverlab.film.raw.RawCodeDiagnostic
 import com.silverlab.film.raw.RawCodeHistogram
 import com.silverlab.film.raw.RawCodeLevels
 import com.silverlab.film.raw.RawFrame
@@ -60,20 +61,20 @@ internal fun RawCodeLevelsAction(frame: RawFrame, modifier: Modifier = Modifier)
 
 @Composable
 private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () -> Unit) {
-    val checked = frame.rawCodeLevels as? RawCodeLevels.Verified
+    val evidence = frame.rawCodeLevels
     val raw = frame.bayerData
-    var result by remember(identity, checked) { mutableStateOf<List<RawCodeHistogram.Summary>?>(null) }
-    var failed by remember(identity, checked) { mutableStateOf(false) }
-    if (raw != null && checked != null) LaunchedEffect(identity, checked) {
+    var result by remember(identity, evidence) { mutableStateOf<RawCodeDiagnostic.Result?>(null) }
+    val canRead = raw != null && evidence !is RawCodeLevels.Unavailable
+    if (canRead) LaunchedEffect(identity, evidence) {
         try {
             result = withContext(Dispatchers.Default) {
                 val job = currentCoroutineContext()
-                RawCodeHistogram.analyze(frame.width, frame.height, raw, checked) { job.ensureActive() }
+                RawCodeDiagnostic.read(frame.width, frame.height, raw, evidence) { job.ensureActive() }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: IllegalArgumentException) {
-            failed = true
+            result = RawCodeDiagnostic.Result.Declined(RawCodeLevels.Reason.STORAGE)
         }
     }
     AlertDialog(
@@ -94,10 +95,12 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
                 Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val state = result
                 when {
-                    checked == null || raw == null -> ContentUnavailable(frame)
-                    failed -> Text(AppStrings.tr("Not measured: incompatible RAW buffer.", "Не измеряется: неподходящий буфер RAW."))
-                    else -> {
+                    !canRead -> ContentUnavailable(frame, (evidence as? RawCodeLevels.Unavailable)?.reason)
+                    state is RawCodeDiagnostic.Result.Declined -> ContentUnavailable(frame, state.reason)
+                    state is RawCodeDiagnostic.Result.Measured -> {
+                        val checked = state.levels
                         val title = when (checked.origin) {
                             RawCodeLevels.Origin.DNG_DECLARED -> AppStrings.tr(
                                 "Declared DNG levels · structural Bayer",
@@ -120,15 +123,18 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
                                 "В DNG указан нелинейный диапазон светов. Оценка запаса не выводится."
                             ))
                         }
-                        val stats = result
-                        if (stats == null) Text(AppStrings.tr("Reading active Bayer sites…", "Считаем отсчёты активных сайтов Bayer…"))
-                        else stats.forEach { row -> CodeLevelSite(row, checked.white) }
+                        state.sites.forEach { row -> CodeLevelSite(row, checked.white) }
                         Text(AppStrings.tr(
                             "Before white balance and development. p99.9 uses nearest rank; isolated high codes still count above. " +
                                 "Digital code margin, not an exposure recommendation, sensor full well or film latitude.",
                             "До баланса белого и проявки. p99.9 берётся по ближайшему рангу; одиночные яркие коды всё равно в счётчике. " +
                                 "Это цифровой запас, не рекомендация экспозиции, ёмкость сенсора или широта плёнки."
                         ), fontSize = 12.sp)
+                    }
+                    else -> if (evidence is RawCodeLevels.LosslessPending) {
+                        Text(AppStrings.tr("Verifying lossless Bayer strips…", "Проверяем сжатые полосы Bayer…"))
+                    } else {
+                        Text(AppStrings.tr("Reading active Bayer sites…", "Считаем отсчёты активных сайтов Bayer…"))
                     }
                 }
             }
@@ -137,8 +143,7 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
 }
 
 @Composable
-private fun ContentUnavailable(frame: RawFrame) {
-    val reason = (frame.rawCodeLevels as? RawCodeLevels.Unavailable)?.reason
+private fun ContentUnavailable(frame: RawFrame, reason: RawCodeLevels.Reason?) {
     val description = when {
         frame.burstFrameCount > 1 -> AppStrings.tr("merged RAW", "объединённый RAW")
         reason == RawCodeLevels.Reason.STORAGE -> AppStrings.tr(

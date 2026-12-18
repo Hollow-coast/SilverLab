@@ -17,6 +17,28 @@ sealed interface RawCodeLevels {
     }
 
     data class Unavailable(val reason: Reason) : RawCodeLevels
+    /** This capture is not verified until the off-main panel worker completes the full witness. */
+    class LosslessPending internal constructor(
+        private val originalPlane: ShortArray,
+        witness: (() -> Unit) -> RawCodeLevels
+    ) : RawCodeLevels {
+        private data class State(val witness: ((() -> Unit) -> RawCodeLevels)?, val result: RawCodeLevels?)
+        @Volatile private var state = State(witness, null)
+
+        internal fun verify(plane: ShortArray, checkActive: () -> Unit): RawCodeLevels {
+            checkActive()
+            if (plane !== originalPlane) return Unavailable(Reason.STORAGE)
+            val snapshot = state
+            snapshot.result?.let { return it }
+            val outcome = checkNotNull(snapshot.witness)(checkActive)
+            checkActive()
+            // Do not cache a cancelled/partial proof. After a completed attempt,
+            // retain only the verdict, dropping the original compressed bytes.
+            return synchronized(this) {
+                state.result ?: outcome.also { state = State(null, it) }
+            }
+        }
+    }
     class Verified internal constructor(
         val origin: Origin,
         val cfa: CfaPattern,
@@ -123,5 +145,26 @@ internal object RawCodeHistogram {
             }
             Summary(layouts[levels.cfa.code][index], black, n, clipped, below, threshold, headroom)
         }.sortedBy { it.site.ordinal }
+    }
+}
+
+/** Runs a capture's proof and histogram before the UI publishes any numeric result. */
+internal object RawCodeDiagnostic {
+    sealed interface Result {
+        data class Measured(val levels: RawCodeLevels.Verified, val sites: List<RawCodeHistogram.Summary>) : Result
+        data class Declined(val reason: RawCodeLevels.Reason) : Result
+    }
+
+    fun read(
+        width: Int, height: Int, plane: ShortArray, evidence: RawCodeLevels, checkActive: () -> Unit
+    ): Result {
+        val checked = if (evidence is RawCodeLevels.LosslessPending) evidence.verify(plane, checkActive) else evidence
+        return when (checked) {
+            is RawCodeLevels.Verified -> Result.Measured(
+                checked, RawCodeHistogram.analyze(width, height, plane, checked, checkActive)
+            )
+            is RawCodeLevels.Unavailable -> Result.Declined(checked.reason)
+            is RawCodeLevels.LosslessPending -> Result.Declined(RawCodeLevels.Reason.STORAGE)
+        }
     }
 }
