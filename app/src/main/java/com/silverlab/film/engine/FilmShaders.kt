@@ -24,7 +24,7 @@ void main() {
     /**
      * Pass 1A: Exact 16-bit Bayer RAW_SENSOR -> Linear sRGB via Malvar-He-Cutler 5x5 Demosaicing.
      */
-    const val DEMOSAIC_BAYER_FRAG = """#version 300 es
+    private const val BAYER_HEADER = """#version 300 es
 precision highp float;
 precision highp int;
 precision highp usampler2D;
@@ -39,7 +39,9 @@ uniform mat3 uColorMatrix;
 uniform int uRotation;
 uniform int uHasLensShading;
 uniform sampler2D uLensShadingTex;
+"""
 
+    private const val BAYER_FETCH = """
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -78,9 +80,13 @@ float fetchRaw(ivec2 p) {
     float bl = (phase == 0) ? uBlackLevel.r :
                (phase == 1) ? uBlackLevel.g :
                (phase == 2) ? uBlackLevel.b : uBlackLevel.a;
-    float denom = max(uWhiteLevel - bl, 1.0);
+"""
+
+    private const val BAYER_PHASE_BLACK = """    float denom = max(uWhiteLevel - bl, 1.0);
     return max((float(rawVal) - bl) / denom, 0.0);
-}
+"""
+
+    private const val BAYER_AFTER_FETCH = """}
 
 vec2 rotateUv(vec2 uv, int rot) {
     if (rot == 90) return vec2(uv.y, 1.0 - uv.x);
@@ -153,6 +159,24 @@ void main() {
     fragColor = vec4(linRgb, 1.0);
 }
 """
+
+    // The usual Bayer program stays byte-identical; only supported DNGs with
+    // nonzero row/column deltas compile the second version of the same demosaic.
+    const val DEMOSAIC_BAYER_FRAG = BAYER_HEADER + BAYER_FETCH + BAYER_PHASE_BLACK + BAYER_AFTER_FETCH
+
+    private const val BAYER_DNG_BLACK_UNIFORMS = """
+uniform highp sampler2D uDngBlackDeltas;
+uniform highp float uDngWhiteSpan;
+"""
+
+    private const val BAYER_DNG_BLACK = """    float deltaH = texelFetch(uDngBlackDeltas, ivec2(c.x, 0), 0).r;
+    float deltaV = texelFetch(uDngBlackDeltas, ivec2(c.y, 1), 0).r;
+    float signal = ((float(rawVal) - bl) - deltaH) - deltaV;
+    return clamp(signal / uDngWhiteSpan, 0.0, 1.0);
+"""
+
+    internal const val DEMOSAIC_DNG_BLACK_FRAG =
+        BAYER_HEADER + BAYER_DNG_BLACK_UNIFORMS + BAYER_FETCH + BAYER_DNG_BLACK + BAYER_AFTER_FETCH
 
     /**
      * Pass 1B: 3-channel 12/14/16-bit LinearRaw DNG -> Linear sRGB.

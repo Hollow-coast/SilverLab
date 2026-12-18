@@ -83,7 +83,8 @@ data class RawFrame(
     val rms48Phases: Rms48Phases? = null,
     val rawCodeLevels: RawCodeLevels = RawCodeLevels.Unavailable(RawCodeLevels.Reason.SOURCE),
     internal val ptcPrimary: PtcPrimary? = null,
-    internal val densityPrimary: DensityPrimary? = null
+    internal val densityPrimary: DensityPrimary? = null,
+    internal val dngBlackDeltas: DngBlackDeltas? = null
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null

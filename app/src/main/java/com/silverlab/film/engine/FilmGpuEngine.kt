@@ -10,6 +10,7 @@ import android.opengl.GLES30
 import android.opengl.GLUtils
 import android.util.Log
 import com.silverlab.film.raw.ColorScience
+import com.silverlab.film.raw.DngBlackDeltas
 import com.silverlab.film.raw.RawFrame
 import com.silverlab.film.storage.NegativeArchive
 import java.util.concurrent.CancellationException
@@ -77,6 +78,7 @@ class FilmGpuEngine {
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
     private var progDemosaic = 0
+    private var progDemosaicDngBlack = 0
     private var progLinearRgb16 = 0
     private var progLinearize = 0
     private var progChromaDenoise = 0
@@ -736,9 +738,10 @@ class FilmGpuEngine {
         if (!isInitialized) return
         deleteTexturesAndFbos()
         intArrayOf(
-            progDemosaic, progLinearRgb16, progLinearize, progChromaDenoise,
+            progDemosaic, progDemosaicDngBlack, progLinearRgb16, progLinearize, progChromaDenoise,
             progHalationExtract, progBlur, progEmulsion, progRawOriginal
         ).forEach { if (it != 0) GLES30.glDeleteProgram(it) }
+        progDemosaicDngBlack = 0
         if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
         if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
         // v3.4: delete the cached LUT textures while the EGL context is still current.
@@ -1167,6 +1170,37 @@ class FilmGpuEngine {
         return bmp
     }
 
+    /** One transient row per axis, no second raster and no dependence on EXIF rotation. */
+    private fun bindDngBlackDeltas(delta: DngBlackDeltas, width: Int, height: Int, program: Int, ids: IntArray) {
+        checkDngBlackGl("before texture upload")
+        val pitch = maxOf(width, height)
+        check((delta.horizontal?.size ?: width) == width && (delta.vertical?.size ?: height) == height)
+        val packed = ByteBuffer.allocateDirect(pitch * 2 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        for (i in 0 until pitch) packed.put(delta.horizontal?.getOrNull(i) ?: 0f)
+        for (i in 0 until pitch) packed.put(delta.vertical?.getOrNull(i) ?: 0f)
+        packed.position(0)
+        GLES30.glGenTextures(1, ids, 0)
+        check(ids[0] != 0) { "Could not allocate DNG black-level texture" }
+        // Unit 0 is unsigned raw; unit 1 is the existing optional lens shading map.
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        // Float rows are already divisible by the current unpack alignment (2 or 4).
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R32F, pitch, 2, 0, GLES30.GL_RED, GLES30.GL_FLOAT, packed)
+        GLES30.glUniform1i(loc(program, "uDngBlackDeltas"), 2)
+        GLES30.glUniform1f(loc(program, "uDngWhiteSpan"), delta.whiteSpan)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        checkDngBlackGl("texture upload")
+    }
+
+    private fun checkDngBlackGl(stage: String) {
+        val error = GLES30.glGetError()
+        check(error == GLES30.GL_NO_ERROR) { "DNG black-level $stage: GL 0x${error.toString(16)}" }
+    }
+
     private fun uploadAndLinearizeFrame(frame: RawFrame, maxDimension: Int, minimumSize: Int = 64) {
         deleteTexturesAndFbos()
 
@@ -1202,93 +1236,110 @@ class FilmGpuEngine {
         halationIs16 = halA.isHalfFloat && halB.isHalfFloat
 
         if (frame.isPureBayer && frame.bayerData != null) {
+            val dngBlack = frame.dngBlackDeltas
+            val demosaic = if (dngBlack == null) progDemosaic else {
+                if (progDemosaicDngBlack == 0) progDemosaicDngBlack = buildProgram(
+                    FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_DNG_BLACK_FRAG
+                )
+                progDemosaicDngBlack
+            }
             val rawTexIds = IntArray(1)
-            GLES30.glGenTextures(1, rawTexIds, 0)
-            val rawTex = rawTexIds[0]
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 2)
-
-            val sb: ShortBuffer = ByteBuffer.allocateDirect(frame.bayerData.size * 2)
-                .order(ByteOrder.nativeOrder()).asShortBuffer()
-            sb.put(frame.bayerData)
-            sb.position(0)
-
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16UI,
-                frame.width, frame.height, 0,
-                GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
-            )
-
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufAFbo)
-            GLES30.glViewport(0, 0, linearWidth, linearHeight)
-            GLES30.glUseProgram(progDemosaic)
-
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
-            GLES30.glUniform1i(loc(progDemosaic, "uRawTex"), 0)
-            GLES30.glUniform2i(loc(progDemosaic, "uRawSize"), frame.width, frame.height)
-            GLES30.glUniform1i(loc(progDemosaic, "uCfaPattern"), frame.cfaPattern.code)
-            GLES30.glUniform4f(
-                loc(progDemosaic, "uBlackLevel"),
-                frame.blackLevel[0], frame.blackLevel[1], frame.blackLevel[2], frame.blackLevel[3]
-            )
-            GLES30.glUniform1f(loc(progDemosaic, "uWhiteLevel"), frame.whiteLevel)
-            GLES30.glUniform3f(
-                loc(progDemosaic, "uWbGains"),
-                frame.wbGains[0], frame.wbGains[1], frame.wbGains[2]
-            )
-            GLES30.glUniformMatrix3fv(
-                loc(progDemosaic, "uColorMatrix"),
-                1, false, toGlMat3(frame.colorMatrix), 0
-            )
-            GLES30.glUniform1i(loc(progDemosaic, "uRotation"), frame.rotationDegrees)
-
-            // v3.6: Upload Camera2 Lens Shading Map if present (fixes edge color tint / vignette on RAW sensors)
+            val blackTexIds = dngBlack?.let { IntArray(1) }
             var lsmTex = 0
-            val lsm = frame.lensShadingMap
-            // v0.39.2 audit: Camera2 STATISTICS_LENS_SHADING_CORRECTION_MAP on OnePlus PJZ110 is not
-            // usable as a multiplicative gain here (median ~2.0 while the image centre is ~1.0, and
-            // the sampled centre picked up ~2x gain -> RAW linear median doubled, +1 EV mismatch
-            // against the saved DNG/ExposureMatcher). Apply it only behind an opt-in flag until the
-            // grid orientation/normalisation is calibrated per device.
-            if (APPLY_LENS_SHADING_MAP && lsm != null && frame.lsmWidth > 0 && frame.lsmHeight > 0 && lsm.size >= frame.lsmWidth * frame.lsmHeight * 4) {
-                val lsmIds = IntArray(1)
-                GLES30.glGenTextures(1, lsmIds, 0)
-                lsmTex = lsmIds[0]
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lsmTex)
-                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            try {
+                GLES30.glGenTextures(1, rawTexIds, 0)
+                val rawTex = rawTexIds[0]
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-                val normLsm = normalizeLensShadingMap(lsm, frame.lsmWidth, frame.lsmHeight)
-                val lsmFb = ByteBuffer.allocateDirect(normLsm.size * 4)
-                    .order(ByteOrder.nativeOrder()).asFloatBuffer().put(normLsm)
-                lsmFb.position(0)
-                GLES30.glTexImage2D(
-                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
-                    frame.lsmWidth, frame.lsmHeight, 0,
-                    GLES30.GL_RGBA, GLES30.GL_FLOAT, lsmFb
-                )
-                GLES30.glUniform1i(loc(progDemosaic, "uLensShadingTex"), 1)
-                GLES30.glUniform1i(loc(progDemosaic, "uHasLensShading"), 1)
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-            } else {
-                // The sampler must not default to texture unit 0: unit 0 holds the R16UI raw
-                // texture (usampler2D), and two different sampler types on one unit is undefined
-                // in GLES (Adreno returned an all-zero demosaic when LSM was disabled this way).
-                GLES30.glUniform1i(loc(progDemosaic, "uLensShadingTex"), 1)
-                GLES30.glUniform1i(loc(progDemosaic, "uHasLensShading"), 0)
-            }
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 2)
 
-            drawQuad()
-            if (lsmTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lsmTex), 0)
-            GLES30.glDeleteTextures(1, rawTexIds, 0)
+                val sb: ShortBuffer = ByteBuffer.allocateDirect(frame.bayerData.size * 2)
+                    .order(ByteOrder.nativeOrder()).asShortBuffer()
+                sb.put(frame.bayerData)
+                sb.position(0)
+
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16UI,
+                    frame.width, frame.height, 0,
+                    GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
+                )
+
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bufAFbo)
+                GLES30.glViewport(0, 0, linearWidth, linearHeight)
+                GLES30.glUseProgram(demosaic)
+
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rawTex)
+                GLES30.glUniform1i(loc(demosaic, "uRawTex"), 0)
+                GLES30.glUniform2i(loc(demosaic, "uRawSize"), frame.width, frame.height)
+                GLES30.glUniform1i(loc(demosaic, "uCfaPattern"), frame.cfaPattern.code)
+                val black = dngBlack?.baseBlack ?: frame.blackLevel
+                GLES30.glUniform4f(loc(demosaic, "uBlackLevel"), black[0], black[1], black[2], black[3])
+                if (dngBlack == null) GLES30.glUniform1f(loc(demosaic, "uWhiteLevel"), frame.whiteLevel)
+                GLES30.glUniform3f(
+                    loc(demosaic, "uWbGains"),
+                    frame.wbGains[0], frame.wbGains[1], frame.wbGains[2]
+                )
+                GLES30.glUniformMatrix3fv(
+                    loc(demosaic, "uColorMatrix"),
+                    1, false, toGlMat3(frame.colorMatrix), 0
+                )
+                GLES30.glUniform1i(loc(demosaic, "uRotation"), frame.rotationDegrees)
+
+                // v3.6: Upload Camera2 Lens Shading Map if present (fixes edge color tint / vignette on RAW sensors)
+                val lsm = frame.lensShadingMap
+                // v0.39.2 audit: Camera2 STATISTICS_LENS_SHADING_CORRECTION_MAP on OnePlus PJZ110 is not
+                // usable as a multiplicative gain here (median ~2.0 while the image centre is ~1.0, and
+                // the sampled centre picked up ~2x gain -> RAW linear median doubled, +1 EV mismatch
+                // against the saved DNG/ExposureMatcher). Apply it only behind an opt-in flag until the
+                // grid orientation/normalisation is calibrated per device.
+                if (APPLY_LENS_SHADING_MAP && lsm != null && frame.lsmWidth > 0 && frame.lsmHeight > 0 && lsm.size >= frame.lsmWidth * frame.lsmHeight * 4) {
+                    val lsmIds = IntArray(1)
+                    GLES30.glGenTextures(1, lsmIds, 0)
+                    lsmTex = lsmIds[0]
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lsmTex)
+                    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                    val normLsm = normalizeLensShadingMap(lsm, frame.lsmWidth, frame.lsmHeight)
+                    val lsmFb = ByteBuffer.allocateDirect(normLsm.size * 4)
+                        .order(ByteOrder.nativeOrder()).asFloatBuffer().put(normLsm)
+                    lsmFb.position(0)
+                    GLES30.glTexImage2D(
+                        GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
+                        frame.lsmWidth, frame.lsmHeight, 0,
+                        GLES30.GL_RGBA, GLES30.GL_FLOAT, lsmFb
+                    )
+                    GLES30.glUniform1i(loc(demosaic, "uLensShadingTex"), 1)
+                    GLES30.glUniform1i(loc(demosaic, "uHasLensShading"), 1)
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                } else {
+                    // The sampler must not default to texture unit 0: unit 0 holds the R16UI raw
+                    // texture (usampler2D), and two different sampler types on one unit is undefined
+                    // in GLES (Adreno returned an all-zero demosaic when LSM was disabled this way).
+                    GLES30.glUniform1i(loc(demosaic, "uLensShadingTex"), 1)
+                    GLES30.glUniform1i(loc(demosaic, "uHasLensShading"), 0)
+                }
+
+                if (dngBlack != null && blackTexIds != null) {
+                    bindDngBlackDeltas(dngBlack, frame.width, frame.height, demosaic, blackTexIds)
+                }
+                drawQuad()
+                if (dngBlack != null) checkDngBlackGl("demosaic")
+            } finally {
+                if (blackTexIds != null) {
+                    if (blackTexIds[0] != 0) GLES30.glDeleteTextures(1, blackTexIds, 0)
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                }
+                if (lsmTex != 0) GLES30.glDeleteTextures(1, intArrayOf(lsmTex), 0)
+                if (rawTexIds[0] != 0) GLES30.glDeleteTextures(1, rawTexIds, 0)
+            }
         } else if (frame.isLinearRgb16 && frame.linearRgb16Data != null) {
             val numPx = frame.width * frame.height
             val rgba16 = ShortArray(numPx * 4)
@@ -1922,32 +1973,42 @@ class FilmGpuEngine {
 
     private fun buildProgram(vertSrc: String, fragSrc: String): Int {
         val vs = compileShader(GLES30.GL_VERTEX_SHADER, vertSrc)
-        val fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc)
-        val prog = GLES30.glCreateProgram()
-        GLES30.glAttachShader(prog, vs)
-        GLES30.glAttachShader(prog, fs)
-        GLES30.glLinkProgram(prog)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
-        if (status[0] == 0) {
-            val log = GLES30.glGetProgramInfoLog(prog)
-            throw RuntimeException("Shader link error: $log")
+        var fs = 0
+        var prog = 0
+        var linked = false
+        try {
+            fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc)
+            prog = GLES30.glCreateProgram()
+            check(prog != 0) { "Could not allocate shader program" }
+            GLES30.glAttachShader(prog, vs)
+            GLES30.glAttachShader(prog, fs)
+            GLES30.glLinkProgram(prog)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
+            if (status[0] == 0) throw RuntimeException("Shader link error: ${GLES30.glGetProgramInfoLog(prog)}")
+            linked = true
+            return prog
+        } finally {
+            if (!linked && prog != 0) GLES30.glDeleteProgram(prog)
+            GLES30.glDeleteShader(vs)
+            if (fs != 0) GLES30.glDeleteShader(fs)
         }
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        return prog
     }
 
     private fun compileShader(type: Int, src: String): Int {
         val shader = GLES30.glCreateShader(type)
-        GLES30.glShaderSource(shader, src)
-        GLES30.glCompileShader(shader)
-        val status = IntArray(1)
-        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
-        if (status[0] == 0) {
-            val log = GLES30.glGetShaderInfoLog(shader)
-            throw RuntimeException("Shader compile error: $log")
+        check(shader != 0) { "Could not allocate shader" }
+        var compiled = false
+        try {
+            GLES30.glShaderSource(shader, src)
+            GLES30.glCompileShader(shader)
+            val status = IntArray(1)
+            GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
+            if (status[0] == 0) throw RuntimeException("Shader compile error: ${GLES30.glGetShaderInfoLog(shader)}")
+            compiled = true
+            return shader
+        } finally {
+            if (!compiled) GLES30.glDeleteShader(shader)
         }
-        return shader
     }
 }
