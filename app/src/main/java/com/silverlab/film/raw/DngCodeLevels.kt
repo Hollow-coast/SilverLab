@@ -25,11 +25,11 @@ internal object DngCodeLevels {
 
     fun inspect(
         b: ByteBuffer, ifd0: Int, fullWidth: Int, fullHeight: Int, outputWidth: Int, outputHeight: Int,
-        isUnambiguousPrimaryBayer: Boolean, losslessPlane: ShortArray? = null
+        isUnambiguousPrimaryBayer: Boolean, losslessPlane: ShortArray? = null, sfrFilesPlane: ShortArray? = null
     ): RawCodeLevels {
         if (!isUnambiguousPrimaryBayer) return RawCodeLevels.Unavailable(source)
         return try {
-            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight, losslessPlane)
+            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight, losslessPlane, sfrFilesPlane)
         } catch (e: Declined) {
             RawCodeLevels.Unavailable(e.reason)
         } catch (_: IndexOutOfBoundsException) {
@@ -38,7 +38,7 @@ internal object DngCodeLevels {
     }
 
     private fun validate(
-        b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int, losslessPlane: ShortArray?
+        b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int, losslessPlane: ShortArray?, sfrFilesPlane: ShortArray?
     ): RawCodeLevels {
         val capacity = b.capacity()
         if (start < 8 || start.toLong() + 2 > capacity || w !in 2..32768 || h !in 2..32768) reject(storage)
@@ -203,6 +203,17 @@ internal object DngCodeLevels {
             RawCodeLevels.Origin.DNG_DECLARED, cfa, RawCodeLevels.Region.full(outW, outH),
             outW, outH, white, black, limit, maximum
         )
+        // Extra e-SFR gates are deliberately not gates for the existing
+        // per-site RAW histogram. Neither a raw label nor NoiseProfile certifies
+        // whether a saved RAW underwent resampling, companding or denoising.
+        if (strips == null && checked is RawCodeLevels.Verified && sfrFilesPlane != null &&
+            limit?.let { it < 1.0 } != true && white >= 256 &&
+            sfrStorage(b, tags, occupied, ranges)
+        ) {
+            return RawCodeLevels.Verified(checked.origin, checked.cfa, checked.region,
+                checked.white, checked.black, checked.responseLimit,
+                BayerSfrInput(sfrFilesPlane, area, cfa, white, black))
+        }
         if (strips == null || checked !is RawCodeLevels.Verified) return checked
         val plane = losslessPlane ?: reject(source)
 
@@ -218,6 +229,68 @@ internal object DngCodeLevels {
                 RawCodeLevels.Unavailable(storage)
             }
         }
+    }
+
+    private fun sfrStorage(
+        b: ByteBuffer, tags: Map<Int, Tag>, metadata: List<LongRange>, raster: List<LongRange>
+    ): Boolean {
+        // Known code/spatial alterations, alternate layout, reconstructed
+        // geometry or disabled raw semantics. An identity LUT tolerated by the
+        // histogram is unnecessary for this stricter pilot.
+        val rawTransforms = setOf(255, 288, 289, 347, 50712, 50715, 50716,
+            50974, 50975, 51008, 51009, 51022, 51182, 52547, 52548)
+        if (rawTransforms.any(tags::containsKey)) return false
+        if (tags[254]?.let { it.type!=4 || it.count!=1 || b.getInt(it.start)!=0 } == true) return false
+        // Non-unit DefaultScale encodes a different intended sample geometry.
+        if (tags[50718]?.let {
+                if (it.type!=5 || it.count!=2) true
+                else (0..1).any { i ->
+                    val at=it.start+8*i
+                    b.getInt(at)==0 || b.getInt(at)!=b.getInt(at+4)
+                }
+            } == true) return false
+        val nr=tags[50935] ?: return false
+        if (nr.type!=5 || nr.count!=1 || b.getInt(nr.start)!=0 || b.getInt(nr.start+4)==0)
+            return false // explicit 0/nonzero only; absent, 0/0, malformed and applied refuse.
+        val exif=tags[34665] ?: return true
+        if (exif.type !in listOf(4,13) || exif.count!=1) return false
+        val start=b.getInt(exif.start).toLong() and 0xFFFF_FFFFL
+        if (start<8 || start+2>b.limit()) return false
+        val count=b.getShort(start.toInt()).toInt() and 0xFFFF
+        val end=start+2+12L*count+4
+        if (count !in 1..4096 || end>b.limit()) return false
+        fun intersectsRaster(lo: Long, hi: Long): Boolean {
+            var l=0
+            var r=raster.size
+            while(l<r) {
+                val mid=(l+r)/2
+                if(raster[mid].last<lo) l=mid+1 else r=mid
+            }
+            return l<raster.size && raster[l].first<hi
+        }
+        if (metadata.any { it.first<end && it.last>=start } || intersectsRaster(start,end)) return false
+        val conflicting=rawTransforms+setOf(254,256,257,258,259,262,273,277,278,279,330,
+            33422,34665,50706,50713,50714,50717,50718,50829,50935)
+        val seen=HashSet<Int>()
+        for(i in 0 until count) {
+            val at=start.toInt()+2+12*i
+            val key=b.getShort(at).toInt() and 0xFFFF
+            if(key in conflicting || !seen.add(key)) return false
+            val unit=when(b.getShort(at+2).toInt() and 0xFFFF) {
+                1,2,6,7 -> 1
+                3,8 -> 2
+                4,9,11,13 -> 4
+                5,10,12 -> 8
+                else -> return false
+            }
+            val size=(b.getInt(at+4).toLong() and 0xFFFF_FFFFL)*unit
+            if(size==0L || size>b.limit()) return false
+            if(size>4) {
+                val offset=b.getInt(at+8).toLong() and 0xFFFF_FFFFL
+                if(offset<8 || offset+size>b.limit() || intersectsRaster(offset,offset+size)) return false
+            }
+        }
+        return b.getInt(start.toInt()+2+12*count)==0
     }
 
     private fun proveStrips(

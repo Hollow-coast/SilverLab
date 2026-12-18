@@ -45,7 +45,8 @@ sealed interface RawCodeLevels {
         val region: Region,
         val white: Int,
         val black: List<Double>,
-        val responseLimit: Double?
+        val responseLimit: Double?,
+        internal val sfrInput: BayerSfrInput? = null
     ) : RawCodeLevels
 }
 

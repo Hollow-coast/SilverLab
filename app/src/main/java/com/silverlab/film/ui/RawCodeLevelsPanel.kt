@@ -95,6 +95,7 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
                 Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                BayerSfrSection(frame, identity)
                 val state = result
                 when {
                     !canRead -> ContentUnavailable(frame, (evidence as? RawCodeLevels.Unavailable)?.reason)

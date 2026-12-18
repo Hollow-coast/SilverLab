@@ -68,7 +68,7 @@ object DngDecoder {
         val rotation = readExifRotation(context, uri)
 
         try {
-            val rawFrame = parseHighBitDepthDng(bytes, rotation, null)
+            val rawFrame = parseHighBitDepthDng(bytes, rotation, null, fromFilesForSfr = true)
             if (rawFrame != null) {
                 Log.i(TAG, "Decoded high-bit-depth DNG: ${rawFrame.summaryString()}")
                 return rawFrame
@@ -211,7 +211,12 @@ object DngDecoder {
         return null
     }
 
-    internal fun parseHighBitDepthDng(bytes: ByteArray, fallbackRotation: Int, savedPath: String?): RawFrame? {
+    internal fun parseHighBitDepthDng(bytes: ByteArray, fallbackRotation: Int, savedPath: String?): RawFrame? =
+        parseHighBitDepthDng(bytes, fallbackRotation, savedPath, fromFilesForSfr = false)
+
+    internal fun parseHighBitDepthDng(
+        bytes: ByteArray, fallbackRotation: Int, savedPath: String?, fromFilesForSfr: Boolean
+    ): RawFrame? {
         if (bytes.size < 16) return null
         val order = when {
             bytes[0] == 'I'.code.toByte() && bytes[1] == 'I'.code.toByte() -> ByteOrder.LITTLE_ENDIAN
@@ -478,7 +483,10 @@ object DngDecoder {
                     buf, ifd0Offset, fullW, fullH, finalW, finalH,
                     rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
                         !ifd0.computational && exifIfd?.computational != true,
-                    losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa }
+                    losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa },
+                    sfrFilesPlane = croppedBuffer.takeIf {
+                        fromFilesForSfr && savedPath == null && rawIfd.compression == 1 && rawLooksSingleCfa
+                    }
                 )
             )
         } else {
