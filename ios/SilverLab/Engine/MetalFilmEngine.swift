@@ -423,6 +423,9 @@ final class MetalFilmEngine {
         return PreparedLinearFrame(texture:tex,rms48Geometry:original,rms48Phases:capture.rms48Phases)
     }
 
+    /// The public crop is normalized in display coordinates (origin at top-left).
+    /// Core Image writes the Metal raster bottom-up; keep its math and physical
+    /// sampling coordinates intact, and convert only at this UI/output boundary.
     func develop(
         source: PreparedLinearFrame,
         settings: DevelopmentSettings,
@@ -431,7 +434,8 @@ final class MetalFilmEngine {
         hp5Shutter: Hp5Shutter = .unknown,
         assumedHp5Seconds: Double? = nil
     ) -> UIImage? {
-        guard let final=try? developedTexture(source:source,settings:settings,cropRect:cropRect,mcSamples:mcSamples,
+        let textureCrop=SIMD4(cropRect.x,1-cropRect.y-cropRect.w,cropRect.z,cropRect.w)
+        guard let final=try? developedTexture(source:source,settings:settings,cropRect:textureCrop,mcSamples:mcSamples,
                                              hp5Shutter:hp5Shutter,assumedHp5Seconds:assumedHp5Seconds,
                                              strict16:false,checkActive:{}) else {return nil}
         return textureToUIImage(final)
@@ -673,10 +677,26 @@ final class MetalFilmEngine {
         let w = tex.width
         let h = tex.height
         let bytesPerRow = w * 4
-        var bytes = [UInt8](repeating: 0, count: bytesPerRow * h)
-        tex.getBytes(&bytes, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        var bytes=Data(count:bytesPerRow*h)
+        // CGImage expects top-first scanlines, unlike our Core Image-backed
+        // texture. Swap rows in-place with one row of scratch, not a second image.
+        bytes.withUnsafeMutableBytes { (p:UnsafeMutableRawBufferPointer) in
+            guard let base=p.baseAddress else {return}
+            tex.getBytes(base,bytesPerRow:bytesPerRow,from:MTLRegionMake2D(0,0,w,h),mipmapLevel:0)
+            var row=[UInt8](repeating:0,count:bytesPerRow)
+            row.withUnsafeMutableBytes { (r:UnsafeMutableRawBufferPointer) in
+                guard let tmp=r.baseAddress else {return}
+                for y in 0..<(h/2) {
+                    let top=base.advanced(by:y*bytesPerRow)
+                    let bottom=base.advanced(by:(h-1-y)*bytesPerRow)
+                    memcpy(tmp,top,bytesPerRow)
+                    memcpy(top,bottom,bytesPerRow)
+                    memcpy(bottom,tmp,bytesPerRow)
+                }
+            }
+        }
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+        guard let provider = CGDataProvider(data:bytes as CFData),
               let cg = CGImage(
                 width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
                 bytesPerRow: bytesPerRow, space: cs,

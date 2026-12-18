@@ -484,6 +484,12 @@ struct DarkroomView: View {
                 guard generation == self.renderGeneration else {return}
                 self.developedImage=img; self.previewError=img == nil
                 #if DEBUG && targetEnvironment(simulator)
+                if let live=img?.cgImage,live.height>live.width,self.capture.dngData != nil,
+                   ProcessInfo.processInfo.arguments.contains("--silverlab-orientation-smoke") {
+                    let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                    try? "Native portrait Darkroom preview assigned; Photos JPEG encoder tested separately (no Photos save)".write(
+                        to:folder.appendingPathComponent("sl-m11-ui.txt"),atomically:true,encoding:.utf8)
+                }
                 if img != nil,self.activeTab==2,let pair=self.activeSampledPrint {
                     let launch=ProcessInfo.processInfo.arguments
                     let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]

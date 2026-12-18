@@ -65,3 +65,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [iOS Vision3 500T → Kodak 2383](VISION2383_PRINT.md): opt-in projection C1+C2, verified shared cube/H&D sources, and existing analytic fallback.
 
 [iOS color PNG16 print master](COLOR_PRINT_MASTER.md): strict high-bit sRGB Files export from an eligible native-looking Bayer positive, separate from ordinary JPEG and linear Gray16.
+
+[iOS Darkroom orientation](IOS_ORIENTATION.md): absolute EXIF and loupe geometry for RAW/bitmap, upright legacy JPEG, and independent high-bit/archive boundaries.

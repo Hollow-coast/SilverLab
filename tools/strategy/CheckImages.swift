@@ -20,14 +20,17 @@ func read(_ path:String)->[UInt8] {
     return data
 }
 let on=read(CommandLine.arguments[1]),off=read(CommandLine.arguments[2])
+let flipSecondY=CommandLine.arguments.count==8 && CommandLine.arguments[7]=="--flip-second-y"
 var changed=0
 var maxDelta=0
 for i in stride(from:0,to:on.count,by:4) {
-    let rChanged: Bool = on[i] != off[i]
-    let gChanged: Bool = on[i+1] != off[i+1]
-    let bChanged: Bool = on[i+2] != off[i+2]
+    let y=i/(4*width), x=i%(4*width)
+    let j=flipSecondY ? (height-1-y)*width*4+x : i
+    let rChanged: Bool = on[i] != off[j]
+    let gChanged: Bool = on[i+1] != off[j+1]
+    let bChanged: Bool = on[i+2] != off[j+2]
     if rChanged || gChanged || bChanged { changed += 1 }
-    for channel in 0..<3 {maxDelta=max(maxDelta,abs(Int(on[i+channel])-Int(off[i+channel])))}
+    for channel in 0..<3 {maxDelta=max(maxDelta,abs(Int(on[i+channel])-Int(off[j+channel])))}
 }
 let scenario = CommandLine.arguments.count>3 ? CommandLine.arguments[3] : "RMS48 control vs candidate"
 if CommandLine.arguments.count>6 {

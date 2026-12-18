@@ -124,7 +124,9 @@ PY_CHECK
     cp "$docs/sl-negative-ui.txt" "$out/negative-ui.txt"
     xcrun simctl io "$udid" screenshot "$out/negative-view.png"
     cp "$docs/sl-negative-native.slneg" "$docs/sl-negative-independent.slneg" "$docs/sl-negative-old-transmission.png" "$docs/sl-negative-archive-transmission.png" "$docs/sl-negative-independent-transmission.png" "$out"
-    swift tools/strategy/CheckImages.swift "$out/sl-negative-old-transmission.png" "$out/sl-negative-archive-transmission.png" "Saved D-76 archive vs native light table" 256 384 1 | tee "$out/negative-transmission-pixels.txt"
+    # M11 presents ordinary JPEG/preview top-first. Existing SLD1 writing and viewing are unchanged.
+    # Compare the very same D-76 values with only this documented axis alignment, still at 1 code tolerance.
+    swift tools/strategy/CheckImages.swift "$out/sl-negative-old-transmission.png" "$out/sl-negative-archive-transmission.png" "Existing D-76 archive vs upright native light table, aligned Y" 256 384 1 --flip-second-y | tee "$out/negative-transmission-pixels.txt"
     python3 tools/strategy/negative_wire.py inspect "$out/sl-negative-native.slneg" | tee "$out/negative-density.json"
     python3 - "$out/negative-density.json" <<'PY_NEGATIVE'
 import json,sys
@@ -225,6 +227,25 @@ while pos<len(j):
 else:
     raise ValueError("missing JPEG frame header")
 PY_COLOR_MASTER
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$docs" <<'PY_ORIENTATION'
+from pathlib import Path
+import sys
+sys.path.insert(0,"tools/strategy")
+from color16_master import fixture
+root=Path(sys.argv[1])
+for o in (1,3,6,8):
+    fixture(root/f"sl-m11-bayer-o{o}.dng",o)
+PY_ORIENTATION
+    swift tools/strategy/OrientationCheck.swift generate "$docs"
+    xcrun simctl terminate "$udid" "$bid"
+    xcrun simctl launch "$udid" "$bid" --silverlab-orientation-smoke
+    for ((i=0;i<65;i++)); do test -s "$docs/sl-m11-status.txt" && break; sleep 1; done
+    cp "$docs/sl-m11-status.txt" "$out/m11-status.txt"
+    test "$(cat "$out/m11-status.txt")" = UPRIGHT_DARKROOM_JPEG
+    for ((i=0;i<25;i++)); do test -s "$docs/sl-m11-ui.txt" && break; sleep 1; done
+    cp "$docs/sl-m11-ui.txt" "$docs"/sl-m11-*-full.png "$docs"/sl-m11-*-full.jpg "$docs"/sl-m11-*-preview.png "$docs"/sl-m11-*-offset-crop.png "$out"
+    swift tools/strategy/OrientationCheck.swift verify "$out" | tee "$out/m11-orientation.txt"
+    xcrun simctl io "$udid" screenshot "$out/m11-portrait-darkroom.png"
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;

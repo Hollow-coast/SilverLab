@@ -51,6 +51,10 @@ struct SilverLabApp: App {
                     colorMasterSmoke(folder:folder)
                     return
                 }
+                if arguments.contains("--silverlab-orientation-smoke") {
+                    orientationSmoke(folder:folder)
+                    return
+                }
                 guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
@@ -355,6 +359,42 @@ struct SilverLabApp: App {
             try "S_RGB16_FILES_RENDERED".write(to:result,atomically:true,encoding:.utf8)
         } catch {
             try? "S_RGB16_FILES_FAILED: \(error)".write(to:result,atomically:true,encoding:.utf8)
+        }
+    }
+
+    @MainActor private func orientationSmoke(folder:URL) {
+        let status=folder.appendingPathComponent("sl-m11-status.txt")
+        let engine=MetalFilmEngine.shared
+        do {
+            var printModel=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+            printModel.grainScale=0;printModel.halationScale=0;printModel.conservativeOptics=true
+            for (key,ext) in [("bayer-o1","dng"),("bayer-o3","dng"),("bayer-o6","dng"),("bayer-o8","dng"),
+                              ("bitmap-o1","png"),("bitmap-o6","jpg")] {
+                let prefix="sl-m11-"+key
+                let file=folder.appendingPathComponent(prefix+"."+ext)
+                let c=try RawCaptureData.importedFile(file)
+                guard ((c.dngData != nil) == (ext=="dng")),
+                      let working=engine.prepareLinearFrame(from:c,maxDim:193),
+                      let preview=engine.develop(source:working,settings:printModel),
+                      let rendered=engine.renderExport(capture:c,settings:printModel),
+                      let full=rendered.pngData(),let small=preview.pngData(),
+                      let jpg=engine.jpegForExport(image:rendered,reportedShutter:c.reportedShutterSeconds,reciprocity:nil)
+                else {throw RawCaptureData.ImportError.unsupported}
+                if key.hasSuffix("1") || key.hasSuffix("6") {
+                    guard let loupe=engine.develop(source:working,settings:printModel,cropRect:SIMD4(0.08,0.08,0.42,0.50)),
+                          let crop=loupe.pngData(),engine.renderExport(capture:c,settings:printModel)?.pngData()==full
+                    else {throw RawCaptureData.ImportError.unsupported}
+                    try crop.write(to:folder.appendingPathComponent(prefix+"-offset-crop.png"),options:.atomic)
+                }
+                try full.write(to:folder.appendingPathComponent(prefix+"-full.png"),options:.atomic)
+                try jpg.write(to:folder.appendingPathComponent(prefix+"-full.jpg"),options:.atomic)
+                try small.write(to:folder.appendingPathComponent(prefix+"-preview.png"),options:.atomic)
+            }
+            let portrait=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-m11-bayer-o6.dng"))
+            settings=printModel;currentCapture=portrait;showSplash=false
+            try "UPRIGHT_DARKROOM_JPEG".write(to:status,atomically:true,encoding:.utf8)
+        } catch {
+            try? "UPRIGHT_DARKROOM_FAILED".write(to:status,atomically:true,encoding:.utf8)
         }
     }
 
