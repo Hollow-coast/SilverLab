@@ -50,7 +50,7 @@ class HiBitFormatsTest {
         for (h in halves) halfSrc.putShort(h.toShort())
         val f = ByteArray(12)
         val h = ByteArray(12)
-        Rgb16Pack.rgbaFloatsToRgb16Be(floatSrc, 1, 2, f)
+        Rgb16Pack.rgbaFloatsToRgb16Be(floatSrc, 1, 2, f, FloatArray(4))
         Rgb16Pack.rgbaHalvesToRgb16Be(halfSrc, 1, 2, h)
         assertTrue(f.contentEquals(h))
         assertEquals(listOf(0x80,0,0xff,0xff,0x40,0,0,0,0,0,0,0), f.map { it.toInt() and 0xff })
@@ -95,7 +95,7 @@ class HiBitFormatsTest {
                 }
                 val packed = ByteArray(6 * rows)
                 if (bytesPerPixel == 8) Rgb16Pack.rgbaHalvesToRgb16Be(buf, 1, rows, packed)
-                else Rgb16Pack.rgbaFloatsToRgb16Be(buf, 1, rows, packed)
+                else Rgb16Pack.rgbaFloatsToRgb16Be(buf, 1, rows, packed, FloatArray(4))
                 for (j in 0 until rows) {
                     out.add(((packed[6 * j].toInt() and 0xff) shl 8) or (packed[6 * j + 1].toInt() and 0xff))
                 }

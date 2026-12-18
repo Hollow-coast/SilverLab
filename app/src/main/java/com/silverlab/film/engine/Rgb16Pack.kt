@@ -1,5 +1,6 @@
 package com.silverlab.film.engine
 
+import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -42,25 +43,35 @@ internal object Rgb16Pack {
     /**
      * Converts a native-order RGBA float buffer (width * rows * 4 floats) into tightly packed
      * big-endian RGB16 rows: rowBytes = width * 6, R then G then B per pixel, top row first.
+     * [row] is a single RGBA row allocated once by the caller and reused across strips.
      */
-    fun rgbaFloatsToRgb16Be(src: ByteBuffer, width: Int, rows: Int, dst: ByteArray) {
-        val need = width * rows * 6
-        require(dst.size >= need) { "dst too small: ${dst.size} < $need" }
-        val fb = src.duplicate().order(ByteOrder.nativeOrder())
-        fb.rewind()
-        var p = 0
+    fun rgbaFloatsToRgb16Be(src: ByteBuffer, width: Int, rows: Int, dst: ByteArray, row: FloatArray) {
         val pixels = width * rows
-        for (i in 0 until pixels) {
-            val r = toU16(fb.float)
-            val g = toU16(fb.float)
-            val b = toU16(fb.float)
-            fb.float // skip alpha
-            dst[p++] = (r ushr 8).toByte()
-            dst[p++] = r.toByte()
-            dst[p++] = (g ushr 8).toByte()
-            dst[p++] = g.toByte()
-            dst[p++] = (b ushr 8).toByte()
-            dst[p++] = b.toByte()
+        val need = pixels * 6
+        require(dst.size >= need) { "dst too small: ${dst.size} < $need" }
+        val rowFloats = width * 4
+        require(row.size == rowFloats) { "scratch must be one RGBA row" }
+        val bytes = src.duplicate().order(ByteOrder.nativeOrder())
+        bytes.rewind()
+        val rgba = bytes.asFloatBuffer()
+        // Honor the caller's byte limit, including the last pixel's discarded alpha word.
+        if (pixels > rgba.remaining() / 4) throw BufferUnderflowException()
+        var p = 0
+        repeat(rows) {
+            rgba.get(row, 0, rowFloats)
+            var input = 0
+            repeat(width) {
+                val r = toU16(row[input])
+                val g = toU16(row[input + 1])
+                val b = toU16(row[input + 2])
+                input += 4 // Alpha is never quantized or written.
+                dst[p++] = (r ushr 8).toByte()
+                dst[p++] = r.toByte()
+                dst[p++] = (g ushr 8).toByte()
+                dst[p++] = g.toByte()
+                dst[p++] = (b ushr 8).toByte()
+                dst[p++] = b.toByte()
+            }
         }
     }
 

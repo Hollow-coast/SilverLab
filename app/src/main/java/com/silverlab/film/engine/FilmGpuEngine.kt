@@ -1764,6 +1764,7 @@ class FilmGpuEngine {
         val preview = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(stripRows * srcW)
         val out = ByteArray(stripRows * srcW * 6)
+        val floatRow = if (mode == HiBitExportPrecision.Readback.FLOAT) FloatArray(srcW * 4) else null
         val readType = when (mode) {
             HiBitExportPrecision.Readback.FLOAT -> GLES30.GL_FLOAT
             HiBitExportPrecision.Readback.HALF -> GLES30.GL_HALF_FLOAT
@@ -1779,7 +1780,7 @@ class FilmGpuEngine {
             }
             buf.rewind()
             when (mode) {
-                HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, rows, out)
+                HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, rows, out, checkNotNull(floatRow))
                 HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, rows, out)
             }
             Rgb16Pack.toPreview(out, srcW * rows, pixels)
