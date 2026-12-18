@@ -105,6 +105,35 @@ func checkSfrPanel(_ path:String,_ type:String) throws {
     }
     print(type,"actual SwiftUI e-SFR section readable, no camera overlay")
 }
+func checkDensityPanel(_ path:String,_ mode:String) throws {
+    let img=try read(path)
+    guard img.width>=600,img.height>img.width,["odd","mixed","too-small"].contains(mode)
+    else {throw Check.screenshot}
+    let request=VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages=["en-US"]
+    try VNImageRequestHandler(cgImage:img).perform([request])
+    let text=(request.results?.compactMap{$0.topCandidates(1).first?.string.lowercased()} ?? [])
+        .joined(separator:" ")
+    let readable:Bool
+    switch mode {
+    case "odd":
+        readable=text.contains("mean d") && text.contains("mean transmission") &&
+                 text.contains("1.26302") && text.contains("1.26256")
+    case "mixed":
+        readable=text.contains("mean d") && text.contains("mean transmission") &&
+                 text.contains("2.00000") && text.contains("0.30099")
+    default:
+        readable=text.contains("cannot measure this area") && !text.contains("mean transmission")
+    }
+    guard text.contains("central density"),!text.contains("access the camera"),
+          !text.contains("would like to access"),!text.contains("allow access"),readable else {
+        fputs("Density panel text not readable: \(text)\n",stderr)
+        throw Check.screenshot
+    }
+    print(mode,"actual SwiftUI density panel readable, no camera overlay")
+}
+
 do {
     let args=CommandLine.arguments
     guard args.count==4 else {throw Check.input}
@@ -113,6 +142,7 @@ do {
     case "panel":try verifyPanel(args[2],args[3])
     case "sfr-raster":try checkSfrRaster(args[2],args[3])
     case "sfr-panel":try checkSfrPanel(args[2],args[3])
+    case "density-panel":try checkDensityPanel(args[2],args[3])
     default:throw Check.input
     }
 } catch {

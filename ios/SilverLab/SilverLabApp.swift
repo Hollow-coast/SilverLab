@@ -42,6 +42,27 @@ struct SilverLabApp: App {
                 // Exercise the same Files decoder, Metal renderer and Darkroom UI as users.
                 let arguments=ProcessInfo.processInfo.arguments
                 let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                if let i=arguments.firstIndex(of:"--silverlab-negative-density-smoke") {
+                    let n=i+1
+                    guard n<arguments.count,["odd","mixed","too-small","corrupt"].contains(arguments[n]) else {return}
+                    let mode=arguments[n]
+                    let url=folder.appendingPathComponent("sl-m20-"+mode+".slneg")
+                    do {
+                        let capture=try RawCaptureData.importedFile(url)
+                        let original=try Data(contentsOf:url)
+                        guard mode != "corrupt",capture.dngData==nil,capture.fallbackImage==nil,
+                              let negative=capture.archivedNegative,negative.archive.encoded()==original
+                        else {throw NegativeArchive.FormatError.unsupported}
+                        currentCapture=capture;showSplash=false
+                    } catch NegativeArchive.FormatError.checksum where mode=="corrupt" {
+                        try? "DENSITY_FILES_BAD_CRC_REFUSED".write(
+                            to:folder.appendingPathComponent("sl-m20-rejected.txt"),atomically:true,encoding:.utf8)
+                    } catch {
+                        try? "M20 unexpected Files import result".write(
+                            to:folder.appendingPathComponent("sl-m20-error.txt"),atomically:true,encoding:.utf8)
+                    }
+                    return
+                }
                 if arguments.contains("--silverlab-negative-smoke") {
                     negativeArchiveSmoke(folder:folder)
                     return

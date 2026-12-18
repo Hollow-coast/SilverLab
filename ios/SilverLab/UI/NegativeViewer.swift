@@ -35,6 +35,7 @@ struct LinearTransmissionFile:FileDocument {
 }
 
 struct NegativeDisplay {
+    let id=UUID()
     let archive:NegativeArchive
     var meta:NegativeArchive.Metadata {archive.meta}
     let image:UIImage
@@ -73,6 +74,15 @@ struct NegativeViewer:View {
     @State private var linearFile:LinearTransmissionFile?
     @State private var showExporter=false
     @State private var status:String?
+    @State private var density:DensityPresentation?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var densitySmokeBaseline:DensitySmokeBaseline?
+    #endif
+
+    private struct DensityPresentation:Identifiable {
+        let id=UUID()
+        let archive:NegativeArchive
+    }
     var body:some View {
         VStack(spacing:10) {
             HStack {
@@ -102,9 +112,15 @@ struct NegativeViewer:View {
             .tint(.orange)
             .accessibilityIdentifier("linear-transmission-export")
             if let status {Text(status).font(.caption).foregroundColor(.secondary)}
+            Button(action:showDensity) {Text(strings.tr("Central density","Плотность в центре"))}
+                .tint(.orange).accessibilityIdentifier("negative-density-action")
         }
         .padding(.vertical,8).background(Color(white:0.044).ignoresSafeArea())
         .accessibilityIdentifier("negative-archive-view")
+        .onChange(of:negative.id) {_,_ in density=nil}
+        .sheet(item:$density,onDismiss:densityDismissed) { item in
+            NegativeDensityPanel(archive:item.archive).id(item.id)
+        }
         .onDisappear {preparation?.cancel()}
         .fileExporter(isPresented:$showExporter,document:linearFile,contentTypes:[.png],
                       defaultFilename:"SilverLab-D76-Linear",onCompletion:{ result in
@@ -115,6 +131,7 @@ struct NegativeViewer:View {
             }
         },onCancellation:{linearFile=nil})
         #if DEBUG && targetEnvironment(simulator)
+        .task(id:negative.id) {beginDensitySmokeIfRequested()}
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("--silverlab-negative-smoke") {
                 let dir=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
@@ -124,6 +141,65 @@ struct NegativeViewer:View {
         }
         #endif
     }
+
+    @MainActor private func showDensity() {
+        guard density == nil else {return}
+        density=DensityPresentation(archive:negative.archive)
+    }
+
+    @MainActor private func densityDismissed() {
+        #if DEBUG && targetEnvironment(simulator)
+        guard let first=densitySmokeBaseline else {return}
+        densitySmokeBaseline=nil
+        let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        do {
+            let last=try makeDensitySmokeBaseline(folder)
+            guard first==last,!showExporter,linearFile==nil else {throw NegativeArchive.FormatError.density}
+            // Separate, explicit QA evidence after the no-side-effects check; not a click on Files.
+            try last.gray16.write(to:folder.appendingPathComponent("sl-m20-gray16.png"),options:.atomic)
+            try "DENSITY_CLOSED_UNCHANGED".write(to:folder.appendingPathComponent("sl-m20-closed.txt"),
+                                                atomically:true,encoding:.utf8)
+        } catch {
+            try? "DENSITY_CLOSE_FAILED".write(to:folder.appendingPathComponent("sl-m20-closed.txt"),
+                                              atomically:true,encoding:.utf8)
+        }
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private struct DensitySmokeBaseline:Equatable {
+        let archiveID:UUID
+        let archive:Data
+        let preview:Data
+        let gray16:Data
+        let ordinaryFiles:Set<String>
+    }
+
+    @MainActor private func makeDensitySmokeBaseline(_ folder:URL)throws->DensitySmokeBaseline {
+        guard let preview=negative.image.pngData() else {throw NegativeArchive.FormatError.density}
+        let document=try LinearTransmissionFile(StagedLinearTransmission(negative.archive))
+        let gray16=try document.stagedWrapper().regularFileContents
+        guard let gray16 else {throw NegativeArchive.FormatError.density}
+        withExtendedLifetime(document) {}
+        let names=Set(try FileManager.default.contentsOfDirectory(atPath:folder.path))
+            .subtracting(["sl-m20-visible.json","sl-m20-close.mock"])
+        return DensitySmokeBaseline(archiveID:negative.id,archive:negative.archive.encoded(),
+                                    preview:preview,gray16:gray16,ordinaryFiles:names)
+    }
+
+    @MainActor private func beginDensitySmokeIfRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("--silverlab-negative-density-smoke"),
+              densitySmokeBaseline==nil else {return}
+        let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        do {
+            densitySmokeBaseline=try makeDensitySmokeBaseline(folder)
+            showDensity()
+        } catch {
+            try? "M20 could not make the original viewer proof".write(
+                to:folder.appendingPathComponent("sl-m20-error.txt"),atomically:true,encoding:.utf8)
+        }
+    }
+    #endif
 
     @MainActor private func prepareExport() {
         guard preparation == nil,linearFile == nil else {return}
