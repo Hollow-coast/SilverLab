@@ -71,23 +71,23 @@ internal object Rgb16Pack {
         }
     }
 
-    /**
-     * Reverses the order of [rows] rows of [rowBytes] bytes each inside [buf] (in place).
-     * GL reads rows bottom-up while PNG/TIFF expect the top row first.
-     */
-    fun reverseRowsInPlace(buf: ByteArray, rowBytes: Int, rows: Int) {
-        if (rows <= 1) return
-        val tmp = ByteArray(rowBytes)
-        var a = 0
-        var b = rows - 1
-        while (a < b) {
-            val offA = a * rowBytes
-            val offB = b * rowBytes
-            System.arraycopy(buf, offA, tmp, 0, rowBytes)
-            System.arraycopy(buf, offB, buf, offA, rowBytes)
-            System.arraycopy(tmp, 0, buf, offB, rowBytes)
-            a++
-            b--
+    /** Number of rows in one bounded GPU read (direct buffer ≤ 8 MiB). */
+    fun maxStripRows(width: Int, height: Int, bytesPerPixel: Int): Int {
+        require(width > 0 && height > 0 && (bytesPerPixel == 8 || bytesPerPixel == 16))
+        val limit = 8 * 1024 * 1024
+        val rowBytes = width.toLong() * bytesPerPixel
+        require(rowBytes <= limit) { "readback row exceeds strip budget" }
+        return minOf(256, height, (limit / rowBytes).toInt())
+    }
+
+    /** Logical source row 0 is already the top of the image in SilverLab's offscreen FBO. */
+    inline fun forEachTopDownStrip(height: Int, stripRows: Int, read: (firstRow: Int, rows: Int) -> Unit) {
+        require(height > 0 && stripRows > 0)
+        var first = 0
+        while (first < height) {
+            val rows = minOf(stripRows, height - first)
+            read(first, rows)
+            first += rows
         }
     }
 

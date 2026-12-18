@@ -1643,31 +1643,28 @@ class FilmGpuEngine {
         HiBitExportPrecision.requireTarget(srcIs16, "bound readback target")
         val mode = HiBitExportPrecision.requireReadback(read16Mode)
         val bytesPerRow = srcW * mode.bytesPerPixel
-        val stripRows = (8 * 1024 * 1024 / bytesPerRow.coerceAtLeast(1)).coerceIn(1, 256).coerceAtMost(srcH)
+        val stripRows = Rgb16Pack.maxStripRows(srcW, srcH, mode.bytesPerPixel)
         val buf = ByteBuffer.allocateDirect(stripRows * bytesPerRow).order(ByteOrder.nativeOrder())
         val out = ByteArray(stripRows * srcW * 6)
-        val rowBytes = srcW * 6
-        // GL row 0 is the bottom row: read strips from the top of the image downwards and flip
-        // rows inside every strip so the sink always receives rows in top-to-bottom order.
-        var glTop = srcH
-        while (glTop > 0) {
-            val sh = minOf(stripRows, glTop)
-            glTop -= sh
+        val readType = when (mode) {
+            HiBitExportPrecision.Readback.FLOAT -> GLES30.GL_FLOAT
+            HiBitExportPrecision.Readback.HALF -> GLES30.GL_HALF_FLOAT
+        }
+        // As with readFramebufferToBitmap: this offscreen pipeline maps source top row
+        // to texture v=0 and then to framebuffer row 0. DNG rotation is already baked
+        // into the uploaded linear frame. The output LUT uses the same fullscreen UV quad.
+        // Do not reverse bands or rows: PNG/TIFF need the same logical order as JPEG.
+        Rgb16Pack.forEachTopDownStrip(srcH, stripRows) { firstRow, rows ->
             buf.rewind()
-            val readType = when (mode) {
-                HiBitExportPrecision.Readback.FLOAT -> GLES30.GL_FLOAT
-                HiBitExportPrecision.Readback.HALF -> GLES30.GL_HALF_FLOAT
-            }
-            HiBitExportPrecision.readStrip(glTop, { GLES30.glGetError() }) {
-                GLES30.glReadPixels(0, glTop, srcW, sh, GLES30.GL_RGBA, readType, buf)
+            HiBitExportPrecision.readStrip(firstRow, { GLES30.glGetError() }) {
+                GLES30.glReadPixels(0, firstRow, srcW, rows, GLES30.GL_RGBA, readType, buf)
             }
             buf.rewind()
             when (mode) {
-                HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, sh, out)
-                HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, sh, out)
+                HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, rows, out)
+                HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, rows, out)
             }
-            Rgb16Pack.reverseRowsInPlace(out, rowBytes, sh)
-            sink.onStrip(out, srcW, srcH, sh)
+            sink.onStrip(out, srcW, srcH, rows)
         }
     }
 

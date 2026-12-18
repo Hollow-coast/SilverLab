@@ -41,27 +41,67 @@ class HiBitFormatsTest {
     }
 
     @Test
-    fun packConvertsFloatRgbaToBigEndianRgb16AndFlipsRows() {
-        val floats = floatArrayOf(
-            // row 0 (bottom in GL): black
-            0f, 0f, 0f, 1f,
-            // row 1 (top): red-ish with 16-bit precision
-            0.5f, 1f, 0.25f, 1f
-        )
-        val src = ByteBuffer.allocateDirect(floats.size * 4).order(ByteOrder.nativeOrder())
-        for (f in floats) src.putFloat(f)
-        val dst = ByteArray(2 * 6)
-        Rgb16Pack.rgbaFloatsToRgb16Be(src, 1, 2, dst)
-        // Before flip: row0 = 0000 0000 0000, row1 = 8000 FFFF 4000 (exact f*65535 roundings)
-        assertEquals(0x8000, ((dst[6].toInt() and 0xFF) shl 8) or (dst[7].toInt() and 0xFF))
-        assertEquals(0xFFFF, ((dst[8].toInt() and 0xFF) shl 8) or (dst[9].toInt() and 0xFF))
-        assertEquals(0x4000, ((dst[10].toInt() and 0xFF) shl 8) or (dst[11].toInt() and 0xFF))
-        Rgb16Pack.reverseRowsInPlace(dst, 6, 2)
-        // After flip the 0.5/1.0/0.25 row is first (top)
-        assertEquals(0x8000, ((dst[0].toInt() and 0xFF) shl 8) or (dst[1].toInt() and 0xFF))
-        assertEquals(0xFFFF, ((dst[2].toInt() and 0xFF) shl 8) or (dst[3].toInt() and 0xFF))
-        assertEquals(0x4000, ((dst[4].toInt() and 0xFF) shl 8) or (dst[5].toInt() and 0xFF))
-        for (i in 6..11) assertEquals(0, dst[i].toInt())
+    fun packKeepsLogicalTopRowInBothReadbackModes() {
+        val floats = floatArrayOf(0.5f, 1f, 0.25f, 1f, 0f, 0f, 0f, 1f)
+        val halves = intArrayOf(0x3800, 0x3c00, 0x3400, 0x3c00, 0, 0, 0, 0x3c00)
+        val floatSrc = ByteBuffer.allocateDirect(floats.size * 4).order(ByteOrder.nativeOrder())
+        val halfSrc = ByteBuffer.allocateDirect(halves.size * 2).order(ByteOrder.nativeOrder())
+        for (f in floats) floatSrc.putFloat(f)
+        for (h in halves) halfSrc.putShort(h.toShort())
+        val f = ByteArray(12)
+        val h = ByteArray(12)
+        Rgb16Pack.rgbaFloatsToRgb16Be(floatSrc, 1, 2, f)
+        Rgb16Pack.rgbaHalvesToRgb16Be(halfSrc, 1, 2, h)
+        assertTrue(f.contentEquals(h))
+        assertEquals(listOf(0x80,0,0xff,0xff,0x40,0,0,0,0,0,0,0), f.map { it.toInt() and 0xff })
+    }
+
+    @Test
+    fun readbackBandsStartAtLogicalTopAndKeepTheShortTail() {
+        for ((height, limit, want) in listOf(
+            Triple(19, 256, listOf(0 to 19)),
+            Triple(257, 256, listOf(0 to 256, 256 to 1)),
+            Triple(641, 256, listOf(0 to 256, 256 to 256, 512 to 129)),
+            Triple(641, 128, listOf(0 to 128, 128 to 128, 256 to 128, 384 to 128, 512 to 128, 640 to 1))
+        )) {
+            val seen = mutableListOf<Pair<Int, Int>>()
+            val rows = mutableListOf<Int>()
+            Rgb16Pack.forEachTopDownStrip(height, limit) { origin, count ->
+                seen.add(origin to count)
+                rows.addAll(origin until origin + count)
+            }
+            assertEquals(want, seen)
+            assertEquals((0 until height).toList(), rows)
+        }
+        assertEquals(128, Rgb16Pack.maxStripRows(4096, 641, 16))
+        assertEquals(256, Rgb16Pack.maxStripRows(4096, 641, 8))
+        assertEquals(19, Rgb16Pack.maxStripRows(640, 19, 8))
+    }
+
+    @Test
+    fun floatingAndHalfStripsKeepEveryUniqueRowAcrossBoundaries() {
+        val height = 641
+        for (bytesPerPixel in listOf(8,16)) {
+            val out = mutableListOf<Int>()
+            // Small one-pixel row memory; use the real 4096-column band sizing to
+            // cover distinct float and half strip boundaries without a large allocation.
+            val stripRows = Rgb16Pack.maxStripRows(4096, height, bytesPerPixel)
+            Rgb16Pack.forEachTopDownStrip(height, stripRows) { at, rows ->
+                val buf = ByteBuffer.allocateDirect(bytesPerPixel * rows).order(ByteOrder.nativeOrder())
+                for (y in at until at + rows) {
+                    val marker = 0x3800 + y
+                    if (bytesPerPixel == 8) repeat(4) { buf.putShort(marker.toShort()) }
+                    else repeat(4) { buf.putFloat(Rgb16Pack.halfToFloat(marker)) }
+                }
+                val packed = ByteArray(6 * rows)
+                if (bytesPerPixel == 8) Rgb16Pack.rgbaHalvesToRgb16Be(buf, 1, rows, packed)
+                else Rgb16Pack.rgbaFloatsToRgb16Be(buf, 1, rows, packed)
+                for (j in 0 until rows) {
+                    out.add(((packed[6 * j].toInt() and 0xff) shl 8) or (packed[6 * j + 1].toInt() and 0xff))
+                }
+            }
+            assertEquals((0 until height).map { Rgb16Pack.toU16(Rgb16Pack.halfToFloat(0x3800 + it)) },out)
+        }
     }
 
     // ------------------------------------------------------------------ helpers
