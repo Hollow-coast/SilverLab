@@ -1,0 +1,119 @@
+--- a/app/src/main/java/com/silverlab/film/Probe.kt
++++ b/app/src/main/java/com/silverlab/film/Probe.kt
+@@ -23,0 +24,22 @@
++    if(intent.getBooleanExtra("sparse-rgb",false)) {
++        try {
++            val input=com.silverlab.film.raw.DngDecoder.decodeFromFile(File(filesDir,"full.dng"))
++            val values=linkedMapOf<Pair<Int,Int>,FloatArray>()
++            for(line in File(filesDir,"trace.csv").readLines().drop(1)) {
++                val a=line.split(",")
++                if(a[3]!="half") continue
++                val key=a[0].toInt() to a[1].toInt()
++                values.getOrPut(key){FloatArray(3)}[a[4].toInt()]=Float.fromBits(a[5].toUInt(16).toInt())
++            }
++            gpu.sampledRgb=values.map{(xy,v)->FilmGpuEngine.SparseSample(xy.first,xy.second,v)}
++            val settings=DevelopmentSettings(spectral81=true,scanner=ScannerProfiles.KODAK_ENDURA_PREMIER_LUT)
++            for(vk in listOf(false,true)) {
++                gpu.useSparseVk=vk
++                gpu.develop(input,settings,maxDimension=maxOf(input.width,input.height),monteCarloRays=16,output16Bit=true)
++                File(filesDir,if(vk) "sample-vulkan.csv" else "sample-gles.csv").writeText(checkNotNull(gpu.sparseRgbLog))
++            }
++            Log.i("RawExport","v042 RGB16 sparse DONE")
++        } finally {gpu.release()}
++        runOnUiThread {finish()}
++        return@Thread
++    }
+--- a/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt
++++ b/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt
+@@ -310 +310 @@
+-            check(on16BitStrip != null) { "16-bit export requires a row sink" }
++            check(on16BitStrip != null || sampledRgb != null) { "16-bit export requires a row sink" }
+@@ -442,0 +443,64 @@
++    data class SparseSample(val x:Int,val top:Int,val input:FloatArray)
++    var sampledRgb:List<SparseSample>? = null
++    var useSparseVk=false
++    var sparseRgbLog:String?=null
++    private fun captureSparseRgb(samples:List<SparseSample>,w:Int,h:Int,p:Int,field:GrainField,rays:Int) {
++        val vkTex=IntArray(1)
++        val vkIn=ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
++        val vkOut=ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
++        val out=StringBuilder("x,yTop,yGL,r,g,b,vkQR,vkQG,vkQB\n")
++        val normalized=ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
++        val wire=ByteArray(6)
++        val mode=HiBitExportPrecision.requireReadback(read16Mode)
++        val type=if (mode==HiBitExportPrecision.Readback.FLOAT) GLES30.GL_FLOAT else GLES30.GL_HALF_FLOAT
++        fun sample16(offset:Int):Int = ((wire[offset].toInt() and 255) shl 8) or (wire[offset+1].toInt() and 255)
++        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
++        val vkQ=mutableMapOf<Pair<Int,Int>,List<Int>>()
++        try {
++            if (useSparseVk) {
++                GLES30.glGenTextures(1,vkTex,0)
++                GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
++                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D,vkTex[0])
++                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D,GLES30.GL_TEXTURE_MAG_FILTER,GLES30.GL_NEAREST)
++                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D,GLES30.GL_TEXTURE_MIN_FILTER,GLES30.GL_NEAREST)
++                GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D,1,GLES30.GL_RGBA16F,w,h)
++                check(GLES30.glGetError()==GLES30.GL_NO_ERROR)
++                for (s in samples) {
++                    for (i in 0..2) vkIn.putShort(2*i,android.util.Half.toHalf(s.input[i]))
++                    vkIn.putShort(6,android.util.Half.toHalf(1f))
++                    val y=s.top
++                    check(VulkanComputeBridge.runParity(vkIn,vkOut,field,rays,s.x,y,0))
++                    vkQ[s.x to s.top]=(0..2).map{android.util.Half.toFloat(vkOut.getShort(2*it)).toRawBits()}
++                    vkOut.position(0)
++                    GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D,0,s.x,y,1,1,GLES30.GL_RGBA,GLES30.GL_HALF_FLOAT,vkOut)
++                    check(GLES30.glGetError()==GLES30.GL_NO_ERROR)
++                }
++                GLES30.glUniform1i(loc(p,"uHasVkGrainDir"),1)
++            }
++            for (s in samples) {
++                val y=s.top
++                require(s.x in 0 until w && y in 0 until h)
++                GLES30.glScissor(s.x,y,1,1)
++                drawQuad()
++                normalized.clear()
++                HiBitExportPrecision.readStrip(y,{GLES30.glGetError()}) {
++                    GLES30.glReadPixels(s.x,y,1,1,GLES30.GL_RGBA,type,normalized)
++                }
++                normalized.rewind()
++                when(mode) {
++                    HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(normalized,1,1,wire)
++                    HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(normalized,1,1,wire)
++                }
++                val q=vkQ[s.x to s.top] ?: listOf(0,0,0)
++                out.append("${s.x},${s.top},$y,${sample16(0)},${sample16(2)},${sample16(4)},")
++                out.append(q.joinToString(","){it.toUInt().toString(16).padStart(8,'0')})
++                out.append('\n')
++            }
++        } finally {
++            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
++            if(vkTex[0]!=0) GLES30.glDeleteTextures(1,vkTex,0)
++        }
++        sparseRgbLog=out.toString()
++        android.util.Log.i("RawExport","v042 RGB16 ${if(useSparseVk) "VULKAN" else "GLES"} $w x $h rays=$rays ${samples.size} points")
++    }
++
+@@ -1639,0 +1704,6 @@
++        sampledRgb?.let { points ->
++            GLES30.glViewport(0,0,renderW,renderH)
++            GLES30.glUniform2f(vpLoc,renderW.toFloat(),renderH.toFloat())
++            captureSparseRgb(points,renderW,renderH,p,field,monteCarloSamples)
++            return null
++        }
+--- a/app/src/main/java/com/silverlab/film/engine/VulkanComputeBridge.kt
++++ b/app/src/main/java/com/silverlab/film/engine/VulkanComputeBridge.kt
+@@ -310,0 +311,4 @@
++    fun runParity(input:ByteBuffer,output:ByteBuffer,film:GrainField,rays:Int,x:Int,y:Int,tap:Int):Boolean =
++        probe() && nativeRunUltraGrainDirField(input,output,1,1,intArrayOf(rays,if (film.mono) 1 else 0,y,0,x,tap),
++                                               film.grid+film.model,null)
++
+--- a/app/src/main/cpp/vulkan_jni.cpp
++++ b/app/src/main/cpp/vulkan_jni.cpp
+@@ -219,0 +220,7 @@
++    if (env->GetArrayLength(intParams) == 6) {
++        jint extra[2];
++        env->GetIntArrayRegion(intParams,4,2,extra);
++        if (extra[0] < 0 || extra[0]>32768 || extra[1]<0 || extra[1]>3 || u.rms48PhaseVersion!=0) return JNI_FALSE;
++        u.reserved[0]=extra[0];
++        u.rms48Phases[31]=float(extra[1]);
++    }

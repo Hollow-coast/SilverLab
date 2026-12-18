@@ -67,3 +67,78 @@ Use the same isolated probe and public full.dng as above. Run each backend separ
     adb shell am start -S -n "$pkg/com.silverlab.film.Probe" --ez lab true
 
 The master checks use numpy, tifffile, pypng and Pillow. Each run exports PNG16 then TIFF16 on the same engine, renders two RMS48 + conservative optics previews and round-trips the D-76 archive. D-76 uses its own GLES path in both runs. The lab check uses the GLES outputs, exercises recipe storage, contact sheet and transmission, then displays the production Research Lab control. It does not open a camera or use a personal roll.
+
+### Android v0.42 sparse Vulkan/GLES diagnosis
+
+This stages separate, camera-free **temporary** Android builds. It does not patch
+the original checkout, iOS, SensorLab, or original application. Use JDK 17,
+the local Android SDK and Gradle wrapper (or local 8.9 with --offline). For
+the original FULL case choose only raw.pixls.us **#4128** (OnePlus A6003, CC0);
+the command below rejects any other bytes. Keep trace data private until
+reviewed. AVD software drivers and physical Adreno are different evidence.
+
+    tool=tools/p2/v042_gpu_parity.py
+    raw=_devlog/science/v0.41/inputs/raw/full.dng
+    work=$(mktemp -d)
+    python3 "$tool" verify-input "$raw"
+    python3 "$tool" points _devlog/qa/v042/sensor/residual.csv "$work/targets.csv"
+    python3 "$tool" prepare trace "$work/trace"
+    python3 "$tool" prepare rgb-control "$work/rgb-control"
+    (cd "$work/trace" && ./gradlew --offline :app:assembleDebug -PsilverlabDeviceTest=true)
+    (cd "$work/rgb-control" && ./gradlew --offline :app:assembleDebug -PsilverlabDeviceTest=true)
+
+With a pre-authorized ADB target, explicitly select its serial (adb -s "$serial"
+for **every** command). Confirm that aapt dump badging <apk> identifies
+**com.silverlab.film.test042** before installing either **Debug** APK. Do not
+start SensorLab, record anything, or read/delete unrelated device files.
+Probe uses only these sandbox paths and writes no MediaStore entries:
+
+1. Install the trace Debug APK. Run run-as com.silverlab.film.test042 mkdir -p files
+   and stream the verified public DNG to files/full.dng and the selected CSV to
+   files/targets.csv via the same application sandbox. For example:
+
+       adb -s "$serial" shell "run-as com.silverlab.film.test042 sh -c 'cat > files/full.dng'" < "$raw"
+       adb -s "$serial" shell "run-as com.silverlab.film.test042 sh -c 'cat > files/targets.csv'" < "$work/targets.csv"
+       adb -s "$serial" shell run-as com.silverlab.film.test042 sha256sum files/full.dng
+
+2. Confirm the stored RAW checksum, then launch the trace. Require the exact
+   log marker **v042 typed taps DONE Vulkan=true** before pulling the CSV.
+   Scope logs to the current process ID after this launch. Probe clears only
+   its own previous trace CSV before reading the RAW.
+
+       adb -s "$serial" shell am start -S -n com.silverlab.film.test042/com.silverlab.film.Probe --ez parity true
+       pid=$(adb -s "$serial" shell pidof com.silverlab.film.test042 | tr -d '\r')
+       adb -s "$serial" logcat -d --pid="$pid" -s RawExport:I P1Probe:E AndroidRuntime:E
+       adb -s "$serial" exec-out run-as com.silverlab.film.test042 cat files/trace.csv > "$work/trace.csv"
+
+3. Install the RGB control Debug APK, retaining the probe inputs. Launch the
+   same activity with the control flag; require **v042 RGB16 sparse DONE**
+   before pulling both control CSVs.
+   Use the new process ID after this launch as above; only the two previous
+   control CSVs in this package are cleared at its start.
+
+       adb -s "$serial" shell am start -S -n com.silverlab.film.test042/com.silverlab.film.Probe --ez sparse-rgb true
+       adb -s "$serial" exec-out run-as com.silverlab.film.test042 cat files/sample-gles.csv > "$work/sample-gles.csv"
+       adb -s "$serial" exec-out run-as com.silverlab.film.test042 cat files/sample-vulkan.csv > "$work/sample-vulkan.csv"
+
+4. Compare both controls with the same trace and retain the actual
+   backend/driver, package and tool hashes, provenance JSON from both scratch
+   copies and the source and archive checksums with the report.
+
+       python3 "$tool" compare "$work/trace.csv" --gles-rgb16 "$work/sample-gles.csv" --vulkan-rgb16 "$work/sample-vulkan.csv"
+
+The diagnostic records full-quality pre-grain normD, the shared 1/2048 grain
+input, actual half-float transport, both residuals before and after the
+existing 1/4096 quantizer, and actual gl_FragCoord.xy as Float32 bits. The
+absolute export raster retains all 4656×3496 coordinates and a 16-ray field,
+but only selected pixels are drawn or dispatched. Top-down TIFF/PNG row
+numbers equal the offscreen FBO row number here; do not flip by screen
+origin. Samples include the prior 111 error locations and known row-strip
+boundary controls; they do not prove full-strip behavior. The separately
+built RGB control uses byte-unchanged production shaders and the production
+RGBA16F read/packing path, inserting exactly the verified half-float grain
+input at the traced positions. The control bypasses the rest of the full
+Vulkan transfer, so a zero sparse result is **not** a full-frame comparison,
+nor a replacement for the untouched PNG16/TIFF16 and long-soak checks.
+Do not infer a production fix, physical profile, or device calibration from
+this tool.
