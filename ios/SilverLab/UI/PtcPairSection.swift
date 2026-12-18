@@ -13,14 +13,14 @@ struct PtcPairSection:View {
     @State private var confirmed=false
     @State private var picker=false
     @State private var selected:Pick?
-    @State private var state:State = .idle
+    @State private var state:PairState = .idle
     private let amber=Color(red:0.91,green:0.55,blue:0.31)
 
     private struct Pick:Identifiable {
         let id=UUID()
         let url:URL
     }
-    private enum State:Hashable {
+    private enum PairState:Hashable {
         case idle,working,ready(PtcPairStats.Report),refused(PtcRefusal)
     }
 
