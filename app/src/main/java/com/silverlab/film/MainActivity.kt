@@ -42,6 +42,7 @@ import com.silverlab.film.raw.DngDecoder
 import com.silverlab.film.raw.RawFrame
 import com.silverlab.film.storage.FilmRollManager
 import com.silverlab.film.storage.GalleryExporter
+import com.silverlab.film.storage.LatestDocumentImport
 import com.silverlab.film.storage.NegativeFiles
 import com.silverlab.film.storage.NegativePreview
 import com.silverlab.film.ui.CameraScreen
@@ -74,6 +75,11 @@ private data class PendingExposure(
     val width: Int,
     val height: Int
 )
+
+private sealed interface ImportedDocument {
+    data class Raw(val frame: RawFrame) : ImportedDocument
+    data class Negative(val preview: NegativePreview) : ImportedDocument
+}
 
 class MainActivity : ComponentActivity() {
     private val glDispatcher = Executors.newSingleThreadExecutor { r ->
@@ -214,7 +220,9 @@ private fun SilverLabApp(
     var crystalsBillions by remember { mutableFloatStateOf(0f) }
     var monteCarloProgress by remember { mutableStateOf<Int?>(null) }
 
-    var isCapturingOrLoading by remember { mutableStateOf(false) }
+    var cameraOrRollBusy by remember { mutableStateOf(false) }
+    var filesImportBusy by remember { mutableStateOf(false) }
+    val isCapturingOrLoading by remember { derivedStateOf { cameraOrRollBusy || filesImportBusy } }
     // v0.39.3: 6x Burst RAW enabled by default on supported devices (persists across capture -> darkroom -> back).
     var burstModeEnabled by remember {
         mutableStateOf(com.silverlab.film.engine.DeviceTier.current.recommendedBurstFrames >= 3)
@@ -235,41 +243,50 @@ private fun SilverLabApp(
         }
     }
 
+    val filesImport = remember(scope, activity) {
+        LatestDocumentImport<Uri, ImportedDocument>(
+            scope = scope,
+            read = { uri ->
+                withContext(Dispatchers.IO) {
+                    val importContext = currentCoroutineContext()
+                    val checkActive = { importContext.ensureActive() }
+                    val negative = NegativeFiles.openIfNegative(activity, uri, checkActive)
+                    if (negative != null) ImportedDocument.Negative(negative)
+                    else ImportedDocument.Raw(DngDecoder.decodeFromUri(activity, uri, checkActive))
+                }
+            },
+            onStarted = {
+                filesImportBusy = true
+                errorMessage = null
+            },
+            onOpened = { document ->
+                when (document) {
+                    is ImportedDocument.Negative -> savedNegative = document.preview
+                    is ImportedDocument.Raw -> {
+                        val decoded = document.frame
+                        val savedAutoEv = decoded.savedDngPath?.let { autoEvPrefs.getFloat("auto_ev_$it", 0f) } ?: 0f
+                        val frame = if (savedAutoEv != 0f) decoded.copy(autoExposureEv = savedAutoEv) else decoded
+                        microscopeZoom = 1
+                        microscopeCenter = Offset(0.5f, 0.5f)
+                        is3dComplete = false
+                        developedIsFinal = false
+                        developedBitmap = null
+                        developedTargetViewport = 0
+                        currentRawFrame = frame
+                        savedNegative = null
+                    }
+                }
+            },
+            onFailure = { errorMessage = "Import error: ${it.message}" },
+            onFinished = { filesImportBusy = false }
+        )
+    }
+    DisposableEffect(filesImport) {
+        onDispose { filesImport.cancel() }
+    }
     val dngPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        isCapturingOrLoading = true
-        errorMessage = null
-        scope.launch {
-            try {
-                val negative=withContext(Dispatchers.IO) { NegativeFiles.openIfNegative(activity,uri) }
-                if (negative != null) {
-                    savedNegative=negative
-                    return@launch
-                }
-                val decoded = withContext(Dispatchers.IO) {
-                    val importContext = currentCoroutineContext()
-                    DngDecoder.decodeFromUri(activity, uri) { importContext.ensureActive() }
-                }
-                val savedAutoEv = decoded.savedDngPath?.let { autoEvPrefs.getFloat("auto_ev_$it", 0f) } ?: 0f
-                val frame = if (savedAutoEv != 0f) decoded.copy(autoExposureEv = savedAutoEv) else decoded
-                microscopeZoom = 1
-                microscopeCenter = Offset(0.5f, 0.5f)
-                is3dComplete = false
-                developedIsFinal = false
-                developedBitmap = null
-                developedTargetViewport = 0
-                currentRawFrame = frame
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = "Import error: ${e.message}"
-            } finally {
-                isCapturingOrLoading = false
-            }
-        }
-    }
+    ) { uri: Uri? -> filesImport.select(uri) }
 
     // Two-Stage Progressive Darkroom Pipeline:
     //  1) Immediate 2-ray preview at an interactive working resolution (<= 2048 px on the long
@@ -520,7 +537,10 @@ private fun SilverLabApp(
     }
 
     savedNegative?.let { negative ->
-        NegativeViewer(negative) { savedNegative=null }
+        NegativeViewer(negative) {
+            filesImport.cancel()
+            savedNegative = null
+        }
         return
     }
     val activeFrame = currentRawFrame
@@ -840,6 +860,7 @@ private fun SilverLabApp(
                 dngPicker.launch(arrayOf("image/*", "*/*"))
             },
             onBack = {
+                filesImport.cancel()
                 renderEpoch.incrementAndGet()
                 currentRawFrame = null
                 developedBitmap = null
@@ -889,7 +910,7 @@ private fun SilverLabApp(
                 }
             },
             onOpenExposure = { exp ->
-                isCapturingOrLoading = true
+                cameraOrRollBusy = true
                 showRollArchive = false
                 scope.launch {
                     try {
@@ -911,7 +932,7 @@ private fun SilverLabApp(
                     } catch (e: Exception) {
                         errorMessage = "Failed to reopen DNG: ${e.message}"
                     } finally {
-                        isCapturingOrLoading = false
+                        cameraOrRollBusy = false
                     }
                 }
             },
@@ -963,7 +984,7 @@ private fun SilverLabApp(
 
         val performCapture: () -> Unit = {
             if (!isCapturingOrLoading) {
-                isCapturingOrLoading = true
+                cameraOrRollBusy = true
                 errorMessage = null
                 val onCaptured: (Result<RawFrame>) -> Unit = { result ->
                     activity.runOnUiThread {
@@ -986,7 +1007,7 @@ private fun SilverLabApp(
                             developedBitmap = null
                             developedTargetViewport = 0
                             currentRawFrame = matchedFrame
-                            isCapturingOrLoading = false
+                            cameraOrRollBusy = false
 
                             val dngPath = matchedFrame.savedDngPath
                             if (dngPath != null) {
@@ -1003,7 +1024,7 @@ private fun SilverLabApp(
                                 )
                             }
                         }.onFailure { err ->
-                            isCapturingOrLoading = false
+                            cameraOrRollBusy = false
                             errorMessage = "Capture failed: ${err.message}"
                         }
                     }
@@ -1070,7 +1091,7 @@ private fun SilverLabApp(
                     .flatMap { it.exposures.asReversed().asSequence() }
                     .firstOrNull { java.io.File(it.dngPath).exists() }
                 if (latestExp != null) {
-                    isCapturingOrLoading = true
+                    cameraOrRollBusy = true
                     errorMessage = null
                     scope.launch {
                         try {
@@ -1088,7 +1109,7 @@ private fun SilverLabApp(
                         } catch (e: Exception) {
                             errorMessage = "Darkroom open failed: ${e.message}"
                         } finally {
-                            isCapturingOrLoading = false
+                            cameraOrRollBusy = false
                         }
                     }
                 } else {

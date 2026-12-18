@@ -19,28 +19,33 @@ internal data class NegativePreview(val archive: NegativeArchive, val image: Bit
 
 internal object NegativeFiles {
     /** Own the validated archive and its bounded visual preview, never a mutable external source. */
-    fun openIfNegative(context: Context, uri: Uri): NegativePreview? {
+    fun openIfNegative(context: Context, uri: Uri, checkActive: () -> Unit = {}): NegativePreview? {
+        checkActive()
         val resolver = context.contentResolver
         val byType = resolver.getType(uri) == NegativeArchive.MIME
+        checkActive()
         val name = runCatching {
             resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull()
         val expected = byType || name?.endsWith(".${NegativeArchive.EXT}",ignoreCase=true)==true
+        checkActive()
         val archive=resolver.openInputStream(uri)?.buffered()?.use { input ->
             val mark=ByteArray(4)
             input.mark(4)
             var n=0
             while (n<4) {
+                checkActive()
                 val k=input.read(mark,n,4-n)
                 if (k<=0) break
                 n+=k
             }
             input.reset()
             if (!expected && (n!=4 || !NegativeArchive.matchesMagic(mark))) return null
-            NegativeArchive.read(input)
+            NegativeArchive.read(input.withImportReadChecks(checkActive))
         } ?: return null
+        checkActive()
         val m=archive.meta
         val scale=minOf(1.0,1600.0/maxOf(m.width,m.height))
         val width=(m.width*scale).roundToInt().coerceAtLeast(1)
@@ -49,6 +54,7 @@ internal object NegativeFiles {
         val row=IntArray(width)
         val levels=NegativeArchive.displayGray
         for (y in 0 until height) {
+            checkActive()
             val sy=((2*y+1).toLong()*m.height/(2*height)).toInt().coerceAtMost(m.height-1)
             for (x in 0 until width) {
                 val sx=((2*x+1).toLong()*m.width/(2*width)).toInt().coerceAtMost(m.width-1)
@@ -57,6 +63,7 @@ internal object NegativeFiles {
             }
             bmp.setPixels(row,0,width,0,y,width,1)
         }
+        checkActive()
         return NegativePreview(archive,bmp)
     }
 

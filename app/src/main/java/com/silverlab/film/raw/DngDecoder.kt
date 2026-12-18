@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
+import com.silverlab.film.storage.withImportReadChecks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -63,10 +64,14 @@ object DngDecoder {
     }
 
     fun decodeFromUri(context: Context, uri: Uri, checkActive: () -> Unit = {}): RawFrame {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Cannot read selected file")
+        checkActive()
+        val bytes = context.contentResolver.openInputStream(uri)?.use {
+            it.withImportReadChecks(checkActive).readBytes()
+        } ?: throw IllegalStateException("Cannot read selected file")
+        checkActive()
 
         val rotation = readExifRotation(context, uri)
+        checkActive()
 
         try {
             val rawFrame = parseHighBitDepthDng(bytes, rotation, null, fromFilesForSfr = true, checkActive=checkActive)
@@ -82,6 +87,7 @@ object DngDecoder {
             Log.w(TAG, "Native 16-bit DNG parse skipped (${e.message}), using ImageDecoder fallback")
         }
 
+        checkActive()
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val argbBitmap = decodeFallbackBitmap(source)
 
