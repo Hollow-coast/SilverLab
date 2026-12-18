@@ -44,6 +44,13 @@ struct DarkroomView: View {
     @State private var filesDocument:DarkroomFilesDocument?
     @State private var showFilesExporter=false
     @State private var colorCancellation:ColorMasterCancellation?
+    @State private var rawCodeSheet:RawCodeLevelsRequest?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var rawCodeSmokeOpened=false
+    @State private var rawCodeSmokeSettings:DevelopmentSettings?
+    @State private var rawCodeSmokeZoom:Int?
+    @State private var rawCodeSmokePreview:Data?
+    #endif
 
     private let amber = Color(red: 0.91, green: 0.55, blue: 0.31)
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
@@ -85,8 +92,18 @@ struct DarkroomView: View {
                         .foregroundColor(amber).lineLimit(1)
                     Text(capture.label + strings.tr(" · Export ≤4096 px / 12 MP", " · Экспорт ≤4096 px / 12 Мп"))
                         .font(.system(size: 9, design: .monospaced)).foregroundColor(.gray)
-                    if capture.dngData != nil {
-                        Text(rawNoiseCaption).font(.system(size: 8, design: .monospaced)).foregroundColor(.secondary).lineLimit(1)
+                    HStack(spacing:5) {
+                        if capture.dngData != nil {
+                            Text(rawNoiseCaption).font(.system(size:8,design:.monospaced)).foregroundColor(.secondary).lineLimit(1)
+                        }
+                        Button {rawCodeSheet=capture.rawCodeRequest} label:{
+                            Text(strings.tr("RAW levels","Уровни RAW")).font(.system(size:10,weight:.semibold,design:.monospaced))
+                                .fixedSize(horizontal:true,vertical:false)
+                                .padding(.vertical,5).padding(.horizontal,3).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(amber)
+                        .disabled(isExporting || showFilesExporter)
+                        .accessibilityIdentifier("raw-code-levels-open")
                     }
                 }
                 Spacer()
@@ -342,6 +359,8 @@ struct DarkroomView: View {
         .onChange(of: assumedHp5Seconds) { _, _ in renderCurrent() }
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
         .onDisappear {colorCancellation?.cancel()}
+        .onChange(of:capture.rawCodesIdentity) { _, _ in rawCodeSheet=nil }
+        .sheet(item:$rawCodeSheet,onDismiss:rawCodeDismissed) { input in RawCodeLevelsSheet(input:input).id(input.id) }
         .fileExporter(isPresented:$showFilesExporter,document:filesDocument,
                       contentTypes:[filesDocument?.type ?? .silverLabNegative],
                       defaultFilename:filesDocument?.filename ?? "SilverLab-D76",onCompletion:{ result in
@@ -484,6 +503,13 @@ struct DarkroomView: View {
                 guard generation == self.renderGeneration else {return}
                 self.developedImage=img; self.previewError=img == nil
                 #if DEBUG && targetEnvironment(simulator)
+                if img != nil,!rawCodeSmokeOpened,
+                   ProcessInfo.processInfo.arguments.contains("--silverlab-raw-levels-smoke") {
+                    rawCodeSmokeOpened=true
+                    rawCodeSmokeSettings=settings;rawCodeSmokeZoom=grainZoom
+                    rawCodeSmokePreview=img?.pngData()
+                    rawCodeSheet=capture.rawCodeRequest
+                }
                 if let live=img?.cgImage,live.height>live.width,self.capture.dngData != nil,
                    ProcessInfo.processInfo.arguments.contains("--silverlab-orientation-smoke") {
                     let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
@@ -508,6 +534,17 @@ struct DarkroomView: View {
                 #endif
             }
         }
+    }
+
+    private func rawCodeDismissed() {
+        #if DEBUG && targetEnvironment(simulator)
+        guard rawCodeSmokeOpened,ProcessInfo.processInfo.arguments.contains("--silverlab-raw-levels-smoke") else{return}
+        let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        let unchanged=rawCodeSmokeSettings==settings && rawCodeSmokeZoom==grainZoom &&
+            rawCodeSmokePreview != nil && rawCodeSmokePreview==developedImage?.pngData()
+        try? (unchanged ? "RAW_LEVELS_CLOSED_UNCHANGED" : "RAW_LEVELS_CLOSE_FAILED")
+            .write(to:folder.appendingPathComponent("sl-m14-closed.txt"),atomically:true,encoding:.utf8)
+        #endif
     }
 
     private func exportCurrent() {

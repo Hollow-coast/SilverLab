@@ -256,7 +256,28 @@ PY_ORIENTATION
     cp "$docs/sl-m11-ui.txt" "$docs"/sl-m11-*-full.png "$docs"/sl-m11-*-full.jpg "$docs"/sl-m11-*-preview.png "$docs"/sl-m11-*-offset-crop.png "$out"
     swift tools/strategy/OrientationCheck.swift verify "$out" | tee "$out/m11-orientation.txt"
     xcrun simctl io "$udid" screenshot "$out/m11-portrait-darkroom.png"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py fixtures "$docs"
+    cp "$docs/sl-m14-oracle.json" "$out/"
+    for variant in rggb bggr denied; do
+      # This is a dedicated simulator container. Each visible/closed marker is per launch.
+      rm -f "$docs/sl-m14-visible-levels.json" "$docs/sl-m14-close.mock" "$docs/sl-m14-closed.txt" "$docs/sl-m14-import-error.txt"
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-raw-levels-smoke "$variant"
+      for ((i=0;i<70;i++)); do
+        test -s "$docs/sl-m14-visible-levels.json" && break
+        if [[ -s "$docs/sl-m14-import-error.txt" ]]; then cat "$docs/sl-m14-import-error.txt" >&2; exit 1; fi
+        sleep 1
+      done
+      cp "$docs/sl-m14-visible-levels.json" "$out/sl-m14-$variant-visible.json"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py verify         "$out/sl-m14-oracle.json" "$out/sl-m14-$variant-visible.json" "$variant" | tee "$out/sl-m14-$variant-proof.txt"
+      xcrun simctl io "$udid" screenshot "$out/sl-m14-$variant-panel.png"
+      touch "$docs/sl-m14-close.mock"
+      for ((i=0;i<20;i++)); do test -s "$docs/sl-m14-closed.txt" && break; sleep 1; done
+      cp "$docs/sl-m14-closed.txt" "$out/sl-m14-$variant-closed.txt"
+      test "$(cat "$out/sl-m14-$variant-closed.txt")" = RAW_LEVELS_CLOSED_UNCHANGED
+    done
     ;;
+
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;
 esac

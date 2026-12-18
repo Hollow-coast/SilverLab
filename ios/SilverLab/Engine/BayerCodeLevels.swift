@@ -1,0 +1,369 @@
+import Foundation
+
+/// A separate code-space diagnostic. No method in this type takes a CIImage,
+/// RGB texture, Photos rendition or a rendered fallback.
+enum BayerCodeLevels {
+    enum Unavailable: Error, Sendable {
+        case source, storage, cfa, activeArea, declaredLevels, transform
+    }
+    enum Site: Int, CaseIterable, Sendable { case red, greenRed, greenBlue, blue }
+    struct Statistics: Sendable {
+        let site: Site
+        let samples, clipped, atOrUnderBlack, percentile: Int
+        let black: Double
+        let codeStops: Double?
+    }
+    struct Report: Sendable {
+        let activeWidth, activeHeight, white: Int
+        let linearResponseLimit: Double?
+        let sites: [Statistics]
+    }
+
+    private struct RepeatingArea {
+        let top, left, bottom, right: Int
+        var width: Int { right - left }
+        var height: Int { bottom - top }
+    }
+    private struct Layout {
+        let mosaicWidth, mosaicHeight, bitDepth, stripRows, rowBytes: Int
+        let strips: [Range<Int>]
+        let area: RepeatingArea
+        let cfa: [Site]
+        let black: [Double]
+        let white: Int
+        let linearResponseLimit: Double?
+    }
+
+    static func analyze(_ data: Data, checkActive: () throws -> Void = {}) throws -> Report {
+        try withPlane(data, checkActive: checkActive) { reader, layout in
+            var hist = [UInt32](repeating: 0, count: 4 * 65536)
+            var totals = [Int](repeating: 0, count: 4)
+            try reader.walk(layout, checkActive: checkActive) { site, code in
+                hist[site * 65536 + Int(code)] += 1
+                totals[site] += 1
+            }
+            var sites = [Statistics]()
+            for i in 0..<4 {
+                try checkActive()
+                let target = (999 * totals[i] + 999) / 1000
+                var sum = 0, high = 0, low = 0, p = 0
+                for q in 0..<65536 {
+                    let hits = Int(hist[i * 65536 + q])
+                    if sum < target && sum + hits >= target { p = q }
+                    sum += hits
+                    if q >= layout.white { high += hits }
+                    if Double(q) <= layout.black[i] { low += hits }
+                }
+                let b = layout.black[i]
+                let w = Double(layout.white)
+                let stops: Double?
+                if let limit = layout.linearResponseLimit, limit < 1 { stops = nil }
+                else if Double(p) <= b { stops = nil }
+                else if Double(p) >= w { stops = 0 }
+                else { stops = log2((w - b) / (Double(p) - b)) }
+                sites.append(Statistics(site: layout.cfa[i], samples: totals[i], clipped: high,
+                                        atOrUnderBlack: low, percentile: p, black: b, codeStops: stops))
+            }
+            return Report(activeWidth: layout.area.width, activeHeight: layout.area.height, white: layout.white,
+                          linearResponseLimit: layout.linearResponseLimit, sites: sites.sorted { $0.site.rawValue < $1.site.rawValue })
+        }
+    }
+
+    #if DEBUG
+    // Independent QA can compare the actual bit stream in row order. Production
+    // statistics use the same walker, without ever materializing a mosaic.
+    static func visitActiveCodes(_ data: Data, visitor: (UInt16) throws -> Void) throws {
+        try withPlane(data, checkActive: {}) { reader, layout in
+            try reader.walk(layout, checkActive: {}) { _, code in try visitor(code) }
+        }
+    }
+    #endif
+
+    private static func withPlane<T>(
+        _ data: Data, checkActive: () throws -> Void, _ body: (Reader, Layout) throws -> T
+    ) throws -> T {
+        try checkActive()
+        guard (16...(160 * 1024 * 1024)).contains(data.count) else { throw Unavailable.storage }
+        return try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            let reader = try Reader(bytes)
+            return try body(reader, reader.layout(checkActive: checkActive))
+        }
+    }
+
+    private struct Tag {
+        let type, count, start: Int
+    }
+    private struct Directory {
+        let fields: [Int: Tag]
+        let occupied: [Range<Int>]
+        let next: Int
+    }
+
+    private struct Reader {
+        let bytes: UnsafeRawBufferPointer
+        let littleEndian: Bool
+        init(_ bytes: UnsafeRawBufferPointer) throws {
+            self.bytes = bytes
+            if bytes[0] == 0x49 && bytes[1] == 0x49 { littleEndian = true }
+            else if bytes[0] == 0x4D && bytes[1] == 0x4D { littleEndian = false }
+            else { throw Unavailable.source }
+            guard u16(2) == 42 else { throw Unavailable.source }
+        }
+        func u16(_ at: Int) -> Int {
+            let v = bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self)
+            return Int(littleEndian ? UInt16(littleEndian: v) : UInt16(bigEndian: v))
+        }
+        func u32(_ at: Int) -> Int {
+            let v = bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self)
+            return Int(littleEndian ? UInt32(littleEndian: v) : UInt32(bigEndian: v))
+        }
+        func region(_ at: Int, _ length: Int) throws -> Range<Int> {
+            guard at >= 0, length >= 0, at <= bytes.count, length <= bytes.count - at else {
+                throw Unavailable.storage
+            }
+            return at..<(at + length)
+        }
+
+        func directory(_ at: Int, checkActive: () throws -> Void) throws -> Directory {
+            guard at >= 8 else { throw Unavailable.storage }
+            _ = try region(at, 2)
+            let count = u16(at)
+            guard (1...4096).contains(count) else { throw Unavailable.storage }
+            let loc = try region(at, 2 + 12 * count + 4)
+            var fields = [Int: Tag]()
+            var occupied = [loc]
+            for i in 0..<count {
+                if i % 64 == 0 { try checkActive() }
+                let pos = at + 2 + 12 * i
+                let key = u16(pos), type = u16(pos + 2), n = u32(pos + 4)
+                let item: Int
+                switch type {
+                case 1,2,6,7: item = 1
+                case 3,8: item = 2
+                case 4,9,11,13: item = 4
+                case 5,10,12: item = 8
+                default: throw Unavailable.storage
+                }
+                guard n > 0, n <= bytes.count / item, fields[key] == nil else { throw Unavailable.storage }
+                let size = n * item
+                let pointer = size <= 4 ? pos + 8 : u32(pos + 8)
+                guard pointer >= 8 else { throw Unavailable.storage }
+                let entry = try region(pointer, size)
+                if size > 4 { occupied.append(entry) }
+                fields[key] = Tag(type: type, count: n, start: pointer)
+            }
+            return Directory(fields: fields, occupied: occupied, next: u32(loc.upperBound - 4))
+        }
+
+        func integral(_ t: Tag, _ i: Int) -> Int {
+            switch t.type {
+            case 1: return Int(bytes[t.start + i])
+            case 3: return u16(t.start + 2*i)
+            default: return u32(t.start + 4*i) // Caller explicitly checks allowed types.
+            }
+        }
+        func fraction(_ t: Tag, _ i: Int) throws -> Double {
+            let p=t.start + 8*i
+            let d=u32(p + 4)
+            guard d > 0 else { throw Unavailable.declaredLevels }
+            return Double(u32(p)) / Double(d)
+        }
+
+        func hasProcessedMarker(_ fields: [Int: Tag]) -> Bool {
+            for key in [270, 272, 305, 50708] {
+                guard let t=fields[key], t.type==2 else { continue }
+                // Long descriptions need not be asserted as native.
+                if t.count>256 { return true }
+                let desc=String(decoding:bytes[t.start..<(t.start+t.count)],as:UTF8.self).lowercased()
+                if ["burst","stack","hdr","proraw","multi-frame","multiframe","pixel shift","computational"]
+                    .contains(where:{desc.contains($0)}) || (key==305 && desc.hasPrefix("silverlab ")) {return true}
+            }
+            return false
+        }
+
+        func layout(checkActive: () throws -> Void) throws -> Layout {
+            let d=try directory(u32(4),checkActive:checkActive)
+            let f=d.fields
+            guard d.next==0, f[330]==nil, !hasProcessedMarker(f) else { throw Unavailable.source }
+            var occupied=d.occupied
+            occupied.append(0..<8)
+            if let exif=f[34665] {
+                guard [4,13].contains(exif.type),exif.count==1 else { throw Unavailable.source }
+                let local=try directory(integral(exif,0),checkActive:checkActive)
+                guard local.next==0,!hasProcessedMarker(local.fields),
+                      ![256,257,258,262,273,279,330,33422,50713,50714,50717,50829].contains(where:{local.fields[$0] != nil})
+                else { throw Unavailable.source }
+                occupied.append(contentsOf:local.occupied)
+            }
+            func tag(_ k:Int,_ n:Int,_ types:[Int],_ reason:Unavailable)throws->Tag {
+                guard let t=f[k], t.count==n, types.contains(t.type) else { throw reason }
+                return t
+            }
+            func scalar(_ k:Int,_ types:[Int],_ reason:Unavailable)throws->Int {
+                integral(try tag(k,1,types,reason),0)
+            }
+            func oneWhenPresent(_ k:Int)throws {
+                if f[k] != nil {
+                    guard try scalar(k,[3],.storage)==1 else { throw Unavailable.storage }
+                }
+            }
+
+            let version=try tag(50706,4,[1],.source)
+            guard integral(version,0)==1 else { throw Unavailable.source }
+            guard try scalar(262,[3],.source)==32803, try scalar(277,[3],.source)==1
+            else { throw Unavailable.source }
+            guard try scalar(259,[3],.storage)==1,
+                  ![322,323,324,325].contains(where:{f[$0] != nil})
+            else { throw Unavailable.storage }
+            try oneWhenPresent(266);try oneWhenPresent(284);try oneWhenPresent(317);try oneWhenPresent(339)
+            let w=try scalar(256,[3,4],.storage), h=try scalar(257,[3,4],.storage)
+            guard (2...32768).contains(w),(2...32768).contains(h),w*h<=60_000_000
+            else { throw Unavailable.storage }
+            let bits=try scalar(258,[3],.storage)
+            guard [10,12,14,16].contains(bits) else { throw Unavailable.storage }
+
+            let rows=try scalar(278,[3,4],.storage)
+            guard rows>=1 else { throw Unavailable.storage }
+            let n=(h-1)/rows+1
+            let offsets=try tag(273,n,[3,4],.storage)
+            let sizes=try tag(279,n,[3,4],.storage)
+            let rowBytes=(w*bits+7)/8
+            var strips=[Range<Int>]()
+            strips.reserveCapacity(n)
+            for i in 0..<n {
+                if i%64==0 { try checkActive() }
+                let off=integral(offsets,i),size=integral(sizes,i)
+                guard off>=8, size==rowBytes*min(rows,h-i*rows) else { throw Unavailable.storage }
+                strips.append(try region(off,size))
+            }
+            let sorted=strips.sorted{$0.lowerBound<$1.lowerBound}
+            for i in 1..<sorted.count {
+                if sorted[i].lowerBound<sorted[i-1].upperBound { throw Unavailable.storage }
+            }
+            for place in occupied {
+                var left=0,right=sorted.count
+                while left<right {
+                    let mid=(left+right)/2
+                    if sorted[mid].upperBound<=place.lowerBound { left=mid+1 } else { right=mid }
+                }
+                if left<sorted.count && sorted[left].lowerBound<place.upperBound {throw Unavailable.storage}
+            }
+
+            let cfaSize=try tag(33421,2,[3],.cfa)
+            guard integral(cfaSize,0)==2,integral(cfaSize,1)==2 else { throw Unavailable.cfa }
+            if f[50711] != nil {
+                guard try scalar(50711,[3],.cfa)==1 else {throw Unavailable.cfa}
+            }
+            if f[50710] != nil {
+                let map=try tag(50710,3,[1],.cfa)
+                guard (0..<3).allSatisfy({integral(map,$0)==$0}) else { throw Unavailable.cfa }
+            }
+            let pattern=try tag(33422,4,[1],.cfa)
+            let cfa:[Site]
+            switch (0..<4).map({integral(pattern,$0)}) {
+            case [0,1,1,2]: cfa=[.red,.greenRed,.greenBlue,.blue]
+            case [1,0,2,1]: cfa=[.greenRed,.red,.blue,.greenBlue]
+            case [1,2,0,1]: cfa=[.greenBlue,.blue,.red,.greenRed]
+            case [2,1,1,0]: cfa=[.blue,.greenBlue,.greenRed,.red]
+            default: throw Unavailable.cfa
+            }
+
+            if f[50830] != nil {throw Unavailable.activeArea}
+            let area:RepeatingArea
+            if f[50829] != nil {
+                let a=try tag(50829,4,[3,4],.activeArea)
+                area=RepeatingArea(top:integral(a,0),left:integral(a,1),
+                                   bottom:integral(a,2),right:integral(a,3))
+            } else {
+                area=RepeatingArea(top:0,left:0,bottom:h,right:w)
+            }
+            guard area.top%2==0,area.left%2==0,area.right<=w,area.bottom<=h,
+                  area.width>=2,area.height>=2 else {throw Unavailable.activeArea}
+            if [50715,50716,51008,51009,51022].contains(where:{f[$0] != nil}) {throw Unavailable.transform}
+            if f[50935] != nil {
+                // A known noise-reduced Bayer source is outside this conservative pilot.
+                let nr=try tag(50935,1,[5],.transform)
+                if u32(nr.start)>0 {throw Unavailable.transform}
+            }
+            let maxCode=(1<<bits)-1
+            if f[50712] != nil {
+                let linear=try tag(50712,maxCode+1,[3],.transform)
+                for i in 0...maxCode {
+                    if i%4096==0 {try checkActive()}
+                    guard integral(linear,i)==i else {throw Unavailable.transform}
+                }
+            }
+            let blackCount:Int
+            if f[50713] != nil {
+                let dim=try tag(50713,2,[3],.declaredLevels)
+                let (a,b)=(integral(dim,0),integral(dim,1))
+                if a==1 && b==1 {blackCount=1}
+                else if a==2 && b==2 {blackCount=4}
+                else {throw Unavailable.declaredLevels}
+            } else {blackCount=1}
+            let bl=try tag(50714,blackCount,[3,4,5],.declaredLevels)
+            let black=try (0..<4).map { i -> Double in
+                let n=i%blackCount
+                return bl.type==5 ? try fraction(bl,n) : Double(integral(bl,n))
+            }
+            let white=try scalar(50717,[3,4],.declaredLevels)
+            guard (1...maxCode).contains(white), black.allSatisfy({$0.isFinite && $0>=0 && $0<Double(white)})
+            else {throw Unavailable.declaredLevels}
+            var limit:Double?
+            if f[50734] != nil {
+                let t=try fraction(tag(50734,1,[5],.declaredLevels),0)
+                guard t>0,t<=1 else {throw Unavailable.declaredLevels}
+                limit=t
+            }
+            return Layout(mosaicWidth:w,mosaicHeight:h,bitDepth:bits,stripRows:rows,rowBytes:rowBytes,
+                          strips:strips,area:area,cfa:cfa,black:black,white:white,linearResponseLimit:limit)
+        }
+
+        func walk(_ p: Layout, checkActive: () throws -> Void, visit: (Int, UInt16) throws -> Void)throws {
+            let a=p.area
+            let bits=p.bitDepth
+            let mask=(1<<bits)-1
+            for y in a.top..<a.bottom {
+                try checkActive()
+                let row=p.strips[y/p.stripRows].lowerBound + (y%p.stripRows)*p.rowBytes
+                let phase=(y&1)*2
+                if bits==16 {
+                    for x in a.left..<a.right {
+                        try visit(phase+(x&1),UInt16(u16(row+2*x)))
+                    }
+                } else {
+                    // Per TIFF/DNG, packed integer strips carry a byte-aligned
+                    // MSB-first stream for each row, independent of TIFF endian.
+                    for x in a.left..<a.right {
+                        let start=x*bits
+                        let spill=(start&7)+bits
+                        let addr=row+(start>>3)
+                        var word=(Int(bytes[addr])<<8)|Int(bytes[addr+1])
+                        let capacity:Int
+                        if spill>16 {word=(word<<8)|Int(bytes[addr+2]);capacity=24}
+                        else {capacity=16}
+                        let q=(word>>(capacity-spill))&mask
+                        try visit(phase+(x&1),UInt16(q))
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct RawCodeLevelsRequest: Identifiable, Sendable {
+    let id: UUID
+    let filesDng: Data?
+
+    func analyze() async throws -> BayerCodeLevels.Report {
+        try Task.checkCancellation()
+        guard let data=filesDng else { throw BayerCodeLevels.Unavailable.source }
+        let worker=Task.detached(priority:.userInitiated) {
+            try BayerCodeLevels.analyze(data,checkActive:{try Task.checkCancellation()})
+        }
+        let report=try await withTaskCancellationHandler(operation:{try await worker.value},
+                                                          onCancel:{worker.cancel()})
+        try Task.checkCancellation()
+        return report
+    }
+}

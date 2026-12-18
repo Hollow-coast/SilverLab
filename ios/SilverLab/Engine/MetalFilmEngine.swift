@@ -22,6 +22,12 @@ struct RawCaptureData {
     var archivedNegative: NegativeDisplay? = nil
     var rms48Phases: Rms48Phases? = nil
     var bayerOrigin:BayerOriginalOrigin = .unverified
+    let rawCodesIdentity=UUID()
+    var rawCodesFromFiles=false
+
+    var rawCodeRequest:RawCodeLevelsRequest {
+        RawCodeLevelsRequest(id:rawCodesIdentity,filesDng:rawCodesFromFiles ? dngData:nil)
+    }
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -45,7 +51,7 @@ struct RawCaptureData {
             return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW",
                                   hp5Shutter:shutter,reportedShutterSeconds:reported,noiseAssessment:DngNoiseAssessment.inspect(bytes),
                                   rms48Phases:verifiedBytes ? Rms48Phases.fromOriginalContainer(bytes):nil,
-                                  bayerOrigin:verifiedBytes ? .structuralFiles : .unverified)
+                                  bayerOrigin:verifiedBytes ? .structuralFiles : .unverified,rawCodesFromFiles:originalRawContainer)
         }
         // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
         let longest=max(w,h)

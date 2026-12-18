@@ -55,6 +55,22 @@ struct SilverLabApp: App {
                     orientationSmoke(folder:folder)
                     return
                 }
+                if let index=arguments.firstIndex(of:"--silverlab-raw-levels-smoke") {
+                    let n=index+1
+                    guard n<arguments.count,["rggb","bggr","denied"].contains(arguments[n]) else{return}
+                    do {
+                        let url=folder.appendingPathComponent("sl-m14-"+arguments[n]+".dng")
+                        let c=try RawCaptureData.importedFile(url)
+                        guard c.rawCodeRequest.filesDng != nil else {throw RawCaptureData.ImportError.unsupported}
+                        var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+                        model.grainScale=0;model.halationScale=0
+                        settings=model;currentCapture=c;showSplash=false
+                    } catch {
+                        try? "RAW levels fixture import failed".write(to:folder.appendingPathComponent("sl-m14-import-error.txt"),
+                                                                      atomically:true,encoding:.utf8)
+                    }
+                    return
+                }
                 guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
