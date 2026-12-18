@@ -45,12 +45,12 @@ struct NegativeArchive {
 
     static func matchesMagic(_ data:Data)->Bool {
         guard data.count>=4 else {return false}
-        return data.withUnsafeBytes{UInt32(littleEndian:$0.loadUnaligned(as:UInt32.self))==magic}
+        return data.withUnsafeBytes{(bytes:UnsafeRawBufferPointer) in UInt32(littleEndian:bytes.loadUnaligned(as:UInt32.self))==magic}
     }
 
     static func read(_ data:Data)throws->Self {
         guard (headerBytes...maxBytes).contains(data.count),matchesMagic(data) else {throw FormatError.length}
-        let parsed=try data.withUnsafeBytes { b -> (Metadata,UInt32) in
+        let parsed=try data.withUnsafeBytes { (b:UnsafeRawBufferPointer) -> (Metadata,UInt32) in
             func u16(_ o:Int)->UInt16 {UInt16(littleEndian:b.loadUnaligned(fromByteOffset:o,as:UInt16.self))}
             func u32(_ o:Int)->UInt32 {UInt32(littleEndian:b.loadUnaligned(fromByteOffset:o,as:UInt32.self))}
             guard u16(4)==1,u16(6)==3,u16(18)==2000 else {throw FormatError.unsupported}
@@ -87,7 +87,7 @@ struct NegativeArchive {
         mutating func append(row:Int,density:(Int)->Float)throws {
             guard row==next,row<meta.height,payload != nil else {throw FormatError.rows}
             let offset=2*row*meta.width, width=meta.width
-            try payload!.withUnsafeMutableBytes { b in
+            try payload!.withUnsafeMutableBytes { (b:UnsafeMutableRawBufferPointer) in
                 for x in 0..<width {
                     let q=try NegativeArchive.quantize(Double(density(x)))
                     let at=offset+2*x
@@ -114,7 +114,7 @@ struct NegativeArchive {
     }
     func codeAt(_ x:Int,_ y:Int)->UInt16 {
         precondition((0..<meta.width).contains(x) && (0..<meta.height).contains(y))
-        return payload.withUnsafeBytes{UInt16(littleEndian:$0.loadUnaligned(fromByteOffset:2*(y*meta.width+x),as:UInt16.self))}
+        return payload.withUnsafeBytes{(bytes:UnsafeRawBufferPointer) in UInt16(littleEndian:bytes.loadUnaligned(fromByteOffset:2*(y*meta.width+x),as:UInt16.self))}
     }
     func densityAt(_ x:Int,_ y:Int)->Double {4*Double(codeAt(x,y))/65535}
 
