@@ -21,13 +21,21 @@ func read(_ path:String)->[UInt8] {
 }
 let on=read(CommandLine.arguments[1]),off=read(CommandLine.arguments[2])
 var changed=0
+var maxDelta=0
 for i in stride(from:0,to:on.count,by:4) {
     let rChanged: Bool = on[i] != off[i]
     let gChanged: Bool = on[i+1] != off[i+1]
     let bChanged: Bool = on[i+2] != off[i+2]
     if rChanged || gChanged || bChanged { changed += 1 }
+    for channel in 0..<3 {maxDelta=max(maxDelta,abs(Int(on[i+channel])-Int(off[i+channel])))}
 }
 let scenario = CommandLine.arguments.count>3 ? CommandLine.arguments[3] : "RMS48 control vs candidate"
-precondition(changed>100,"\(scenario): images unexpectedly identical")
+if CommandLine.arguments.count>6 {
+    let limit=Int(CommandLine.arguments[6]) ?? -1
+    precondition((0...255).contains(limit) && maxDelta<=limit,"\(scenario): sRGB preview mismatch")
+    print("Maximum absolute sRGB code difference:",maxDelta)
+} else {
+    precondition(changed>100,"\(scenario): images unexpectedly identical")
+}
 print("\(scenario): Synthetic import → Darkroom → native render, \(width)×\(height); differing RGB pixels:",changed)
 

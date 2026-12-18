@@ -346,6 +346,22 @@ float slD76DensityFromLinear(float3 rgb, float exposureEv, float minutes) {
 }
 // END GENERATED D76
 
+// Archive only: write the same modeled absolute visual D directly, not a
+// transfer-encoded RGB display value. Metal R32Float stores the first component.
+kernel void d76ArchiveDensityKernel(
+    texture2d<float,access::sample> source [[texture(0)]],
+    texture2d<float,access::write> density [[texture(1)]],
+    constant float2& exposureAndTime [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint w=density.get_width(),h=density.get_height();
+    if (gid.x>=w || gid.y>=h) return;
+    constexpr sampler s(mag_filter::linear,min_filter::linear,address::clamp_to_edge);
+    float2 uv=(float2(gid)+0.5f)/float2(w,h);
+    float D=slD76DensityFromLinear(source.sample(s,uv).rgb,exposureAndTime.x,exposureAndTime.y);
+    density.write(float4(D,0,0,1),gid);
+}
+
 struct DevelopedState {
     float3 density, dMin, dMax, gamma;
 };

@@ -1,5 +1,6 @@
 import Metal
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DarkroomView: View {
     let capture: RawCaptureData
@@ -20,6 +21,8 @@ struct DarkroomView: View {
     private static let renderer = DispatchQueue(label: "org.silverlab.darkroom.render", qos: .userInitiated)
     @State private var saveBanner: String?
     @State private var isExporting=false
+    @State private var negativeFile:NegativeFile?
+    @State private var showNegativeExporter=false
 
     private let amber = Color(red: 0.91, green: 0.55, blue: 0.31)
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
@@ -59,11 +62,7 @@ struct DarkroomView: View {
                     }
                 }
                 Spacer()
-                Button { exportCurrent() } label: {
-                    Image(systemName: "square.and.arrow.down").foregroundColor(amber).font(.title3)
-                }
-                .disabled(isExporting || linearFrame == nil)
-                .accessibilityLabel(strings.tr("Save full frame, up to 4096 px and 12 MP","Сохранить полный кадр, до 4096 пикселей и 12 Мп"))
+                exportControl
             }
             .padding(.horizontal, 12)
 
@@ -296,6 +295,58 @@ struct DarkroomView: View {
         .onChange(of: settings) { _, _ in renderCurrent() }
         .onChange(of: assumedHp5Seconds) { _, _ in renderCurrent() }
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
+        .fileExporter(isPresented:$showNegativeExporter,document:negativeFile,contentTypes:[.silverLabNegative],
+                      defaultFilename:"SilverLab-D76",onCompletion:{ result in
+            negativeFile=nil
+            switch result {
+            case .success:saveBanner=strings.tr("Density negative saved in Files","Негатив плотности сохранён в «Файлах»")
+            case .failure:saveBanner=strings.tr("Could not save the density negative.","Не удалось сохранить негатив плотности.")
+            }
+        },onCancellation:{ negativeFile=nil })
+
+    }
+
+    @ViewBuilder private var exportControl:some View {
+        if settings.referenceD76Minutes != nil {
+            Menu {
+                Button(strings.tr("Save image to Photos","Сохранить изображение в «Фото»"),action:exportCurrent)
+                Button(strings.tr("Density negative (.slneg) · full frame","Негатив плотности (.slneg) · полный кадр"),action:exportDensity)
+            } label: {
+                Image(systemName:"square.and.arrow.down").foregroundColor(amber).font(.title3)
+            }
+            .disabled(isExporting || linearFrame == nil)
+            .accessibilityIdentifier("reference-negative-export-menu")
+        } else {
+            Button {exportCurrent()} label: {
+                Image(systemName:"square.and.arrow.down").foregroundColor(amber).font(.title3)
+            }
+            .disabled(isExporting || linearFrame == nil)
+            .accessibilityLabel(strings.tr("Save full frame, up to 4096 px and 12 MP","Сохранить полный кадр, до 4096 пикселей и 12 Мп"))
+        }
+    }
+
+    private func exportDensity() {
+        guard !isExporting,settings.referenceD76Minutes != nil else {return}
+        let input=capture,snapshot=settings
+        isExporting=true
+        saveBanner=strings.tr("Rendering full-frame density…","Проявка плотности полного кадра…")
+        Self.renderer.async {
+            do {
+                let archive=try MetalFilmEngine.shared.renderD76Archive(capture:input,settings:snapshot)
+                DispatchQueue.main.async {
+                    isExporting=false
+                    saveBanner=nil
+                    negativeFile=NegativeFile(archive)
+                    showNegativeExporter=true
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    isExporting=false
+                    saveBanner=strings.tr("Could not save the density negative. Image export is unchanged.",
+                                          "Не удалось сохранить негатив плотности. Экспорт изображения не изменён.")
+                }
+            }
+        }
     }
 
     private func decodeAndRender() {

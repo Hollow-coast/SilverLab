@@ -71,7 +71,7 @@ object AppStrings {
         "Доступ к камере нужен для съёмки сырых 16-битных RAW-данных напрямую с матрицы смартфона."
     )
     val grantCameraBtn get() = tr("GRANT CAMERA ACCESS", "РАЗРЕШИТЬ КАМЕРУ")
-    val orImportDng get() = tr("OR IMPORT DNG FILE", "ИЛИ ОТКРЫТЬ DNG ФАЙЛ")
+    val orImportDng get() = tr("OR OPEN RAW / DENSITY NEGATIVE", "ИЛИ ОТКРЫТЬ RAW / НЕГАТИВ ПЛОТНОСТИ")
 
     // Export menu (roadmap 1.2)
     val exportMenuTitle get() = tr("Export image", "Экспорт снимка")

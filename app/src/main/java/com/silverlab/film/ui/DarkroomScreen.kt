@@ -95,6 +95,8 @@ fun DarkroomScreen(
     rawCompareMode: Int = 0, // 0 = Film, 1 = Split Curtain (RAW | FILM), 2 = Full Original RAW
     onCycleRawCompareMode: () -> Unit = {},
     onImportDng: (() -> Unit)? = null,
+    onSaveNegative: (() -> Unit)? = null,
+    isSavingNegative: Boolean = false,
     onSaveToGallery: (ExportFormat) -> Unit,
     onBack: () -> Unit
 ) {
@@ -184,7 +186,7 @@ fun DarkroomScreen(
                 IconButton(onClick = onImportDng) {
                     Icon(
                         Icons.Default.PhotoLibrary,
-                        contentDescription = "Import DNG",
+                        contentDescription = AppStrings.tr("Import RAW or density negative", "Открыть RAW или негатив плотности"),
                         tint = Color(0xFFB8B8C8),
                         modifier = Modifier.size(20.dp)
                     )
@@ -195,7 +197,7 @@ fun DarkroomScreen(
             val uhdrActive = settings.referenceD76Minutes == null && settings.ultraHdrEnabled &&
                 android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             Box {
-                IconButton(onClick = { showExportMenu = true }, enabled = developedBitmap != null) {
+                IconButton(onClick = { showExportMenu = true }, enabled = developedBitmap != null && !isSavingNegative) {
                     Icon(
                         Icons.Default.Download,
                         contentDescription = AppStrings.exportMenuTitle,
@@ -207,6 +209,20 @@ fun DarkroomScreen(
                     onDismissRequest = { showExportMenu = false },
                     containerColor = PanelBg
                 ) {
+                    if (settings.referenceD76Minutes != null && onSaveNegative != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(AppStrings.tr("Density negative (.slneg)","Негатив плотности (.slneg)"),
+                                        color=Color.White,fontSize=12.sp,fontFamily=FontFamily.Monospace)
+                                    Text(AppStrings.tr("Full frame · Downloads/SilverLab","Полный кадр · Downloads/SilverLab"),
+                                        color=Color(0xFF8E8E9A),fontSize=9.sp,fontFamily=FontFamily.Monospace)
+                                }
+                            },
+                            onClick = {showExportMenu=false; onSaveNegative()}
+                        )
+                        HorizontalDivider(color = Color(0xFF2A2A32))
+                    }
                     DropdownMenuItem(
                         text = {
                             Text(

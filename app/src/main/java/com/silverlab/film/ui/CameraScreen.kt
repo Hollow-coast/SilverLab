@@ -419,8 +419,8 @@ fun CameraScreen(
                 } else {
                     Text(
                         text = AppStrings.tr(
-                            "RAW_SENSOR camera unavailable.\nUse Import DNG below.",
-                            "Камера RAW_SENSOR недоступна.\nИспользуйте Импорт DNG ниже."
+                            "RAW_SENSOR camera unavailable.\nUse Files to open RAW or a density negative.",
+                            "Камера RAW_SENSOR недоступна.\nОткройте RAW или негатив плотности через «Файлы»."
                         ),
                         color = Color(0xFF9A9AA6),
                         fontFamily = FontFamily.Monospace,

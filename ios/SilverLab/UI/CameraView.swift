@@ -212,7 +212,7 @@ struct CameraView: View {
             .padding(.bottom, 8)
         }
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
-        .fileImporter(isPresented:$pickFile,allowedContentTypes:[.image,.rawImage]) { result in
+        .fileImporter(isPresented:$pickFile,allowedContentTypes:[.image,.rawImage,.silverLabNegative]) { result in
             guard case .success(let url)=result else { return }
             Task {
                 do {
@@ -223,7 +223,7 @@ struct CameraView: View {
         }
         .alert(strings.tr("Cannot open this image","Не удалось открыть изображение"),isPresented:$importFailed) {
             Button("OK",role:.cancel){}
-        } message: { Text(strings.tr("Choose a supported image under 160 MiB (RAW: up to 60 MP).","Выберите изображение до 160 МиБ (RAW: до 60 Мп).")) }
+        } message: { Text(strings.tr("Choose a supported image (RAW: up to 60 MP) or a valid D-76 density negative (.slneg).","Выберите поддерживаемое изображение (RAW: до 60 Мп) или корректный негатив плотности D‑76 (.slneg).")) }
         .alert("SilverLab 0.40.1 — iOS Metal Diagnostics", isPresented: $showDiagnostics) {
             Button("OK", role: .cancel) {}
         } message: {

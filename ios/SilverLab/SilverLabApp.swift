@@ -16,8 +16,12 @@ struct SilverLabApp: App {
         WindowGroup {
             ZStack {
                 if let capture = currentCapture {
-                    DarkroomView(capture: capture, settings: $settings) {
-                        currentCapture = nil
+                    if let negative=capture.archivedNegative {
+                        NegativeViewer(negative:negative) { currentCapture=nil }
+                    } else {
+                        DarkroomView(capture: capture, settings: $settings) {
+                            currentCapture = nil
+                        }
                     }
                 } else {
                     CameraView(camera: camera, settings: $settings) { captured in
@@ -33,8 +37,13 @@ struct SilverLabApp: App {
             .task {
                 // A fixed file in this throwaway simulator's Documents directory.
                 // Exercise the same Files decoder, Metal renderer and Darkroom UI as users.
-                guard ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") else { return }
+                let arguments=ProcessInfo.processInfo.arguments
                 let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                if arguments.contains("--silverlab-negative-smoke") {
+                    negativeArchiveSmoke(folder:folder)
+                    return
+                }
+                guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
                     let controls: [(String,DngNoiseAssessment,Bool)] = [
@@ -190,4 +199,44 @@ struct SilverLabApp: App {
             #endif
         }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor private func negativeArchiveSmoke(folder:URL) {
+        let e=MetalFilmEngine.shared
+        let result=folder.appendingPathComponent("sl-negative-result.txt")
+        do {
+            let source=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-rms48-rotated.dng"))
+            let golden=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-negative-independent.slneg"))
+            guard source.dngData != nil,golden.dngData == nil,golden.fallbackImage == nil,
+                  let other=golden.archivedNegative,other.meta.width==7,other.meta.height==517
+            else {throw NegativeArchive.FormatError.unsupported}
+            guard let small=e.prepareLinearFrame(from:source,maxDim:193) else {throw NegativeArchive.FormatError.unsupported}
+            var set=DevelopmentSettings(stock:.kodakTmax100)
+            set.d76Minutes=8.75;set.exposureEv = -0.333
+            set.conservativeOptics=true;set.grainScale=2;set.outputLutId="olut_D12_sk"
+            let archived=try e.renderD76Archive(capture:source,settings:set)
+            let bytes=archived.encoded()
+            guard archived.meta.width==256,archived.meta.height==384,
+                  archived.meta.minutesCenti==875,archived.meta.evMilli == -333,
+                  let _=e.develop(source:small,settings:set,cropRect:SIMD4(0.37,0.37,0.25,0.25)),
+                  try e.renderD76Archive(capture:source,settings:set).encoded()==bytes,
+                  let old=e.renderExport(capture:source,settings:set)?.pngData()
+            else {throw NegativeArchive.FormatError.unsupported}
+            let url=folder.appendingPathComponent("sl-negative-native.slneg")
+            try bytes.write(to:url,options:.atomic)
+            let opened=try RawCaptureData.importedFile(url)
+            guard opened.dngData == nil,opened.fallbackImage == nil,
+                  let view=opened.archivedNegative,view.meta==archived.meta,let png=view.image.pngData(),
+                  let independent=other.image.pngData()
+            else {throw NegativeArchive.FormatError.unsupported}
+            try old.write(to:folder.appendingPathComponent("sl-negative-old-transmission.png"),options:.atomic)
+            try png.write(to:folder.appendingPathComponent("sl-negative-archive-transmission.png"),options:.atomic)
+            try independent.write(to:folder.appendingPathComponent("sl-negative-independent-transmission.png"),options:.atomic)
+            currentCapture=opened;showSplash=false
+            try "DENSITY_FILES_ROUNDTRIP".write(to:result,atomically:true,encoding:.utf8)
+        } catch {
+            try? "DENSITY_FILES_FAILED".write(to:result,atomically:true,encoding:.utf8)
+        }
+    }
+    #endif
 }

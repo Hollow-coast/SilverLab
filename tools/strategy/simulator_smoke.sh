@@ -109,6 +109,24 @@ PY_CHECK
     swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-analytic.png" "Endura C1+C2 vs analytic paper, native Bayer" 384 256 | tee "$out/paper-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-with-output-lut.png" "Endura plus separate output 3D LUT" 384 256 | tee "$out/paper-output-lut-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-hp5-off.png" "$out/sl-hp5-on.png" "HP5: base vs confirmed 10 s" 384 256 | tee "$out/hp5-pixels.txt"
+    python3 tools/strategy/negative_wire.py fixture "$docs/sl-negative-independent.slneg"
+    xcrun simctl terminate "$udid" "$bid"
+    xcrun simctl launch "$udid" "$bid" --silverlab-negative-smoke
+    for ((i=0;i<60;i++)); do test -s "$docs/sl-negative-result.txt" && break; sleep 1; done
+    cp "$docs/sl-negative-result.txt" "$out/negative-status.txt"
+    test "$(cat "$out/negative-status.txt")" = DENSITY_FILES_ROUNDTRIP
+    for ((i=0;i<25;i++)); do test -s "$docs/sl-negative-ui.txt" && break; sleep 1; done
+    cp "$docs/sl-negative-ui.txt" "$out/negative-ui.txt"
+    xcrun simctl io "$udid" screenshot "$out/negative-view.png"
+    cp "$docs/sl-negative-native.slneg" "$docs/sl-negative-independent.slneg" "$docs/sl-negative-old-transmission.png" "$docs/sl-negative-archive-transmission.png" "$docs/sl-negative-independent-transmission.png" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-negative-old-transmission.png" "$out/sl-negative-archive-transmission.png" "Saved D-76 archive vs native light table" 256 384 1 | tee "$out/negative-transmission-pixels.txt"
+    python3 tools/strategy/negative_wire.py inspect "$out/sl-negative-native.slneg" | tee "$out/negative-density.json"
+    python3 - "$out/negative-density.json" <<'PY_NEGATIVE'
+import json,sys
+a=json.load(open(sys.argv[1]))
+assert (a["width"],a["height"],a["centimin"],a["milli_ev"])==(256,384,875,-333)
+assert .15<a["min_D"]<.4 and a["max_D"]>1. and a["max_D"]-a["min_D"]>.3
+PY_NEGATIVE
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;

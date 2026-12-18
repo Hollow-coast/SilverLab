@@ -16,6 +16,7 @@ struct RawCaptureData {
     // A large bitmap import may be shrunk and oriented during ImageIO thumbnail decode.
     // Preserve geometry from the same source header before that lossy size rounding.
     var importedBitmapGeometry: Rms48Geometry? = nil
+    var archivedNegative: NegativeDisplay? = nil
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -57,6 +58,17 @@ struct RawCaptureData {
         guard url.isFileURL,
               let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
               size>0, size<=maxImportBytes else { throw ImportError.tooLarge }
+        let stream=try FileHandle(forReadingFrom:url)
+        let prefix:Data
+        do { prefix=try stream.read(upToCount:4) ?? Data() }
+        catch { try? stream.close(); throw error }
+        try stream.close()
+        if NegativeArchive.matchesMagic(prefix) || url.pathExtension.lowercased()==NegativeArchive.ext {
+            guard size<=NegativeArchive.maxBytes else {throw ImportError.tooLarge}
+            let archive=try NegativeArchive.read(Data(contentsOf:url,options:.mappedIfSafe))
+            let display=try NegativeDisplay(archive)
+            return RawCaptureData(dngData:nil,fallbackImage:nil,label:"D-76 density negative",archivedNegative:display)
+        }
         return try imported(Data(contentsOf:url))
     }
 }
@@ -75,6 +87,7 @@ final class MetalFilmEngine {
     private let ciContext: CIContext?
     private var emulsionPipe: MTLComputePipelineState?
     private var lut3dPipe: MTLComputePipelineState?
+    private var d76ArchivePipe: MTLComputePipelineState?
     private var enduraPipe: MTLComputePipelineState?
     private var enduraPaper: EnduraPaperTextures?
     var sampledEnduraAvailable:Bool {enduraPipe != nil && enduraPaper != nil}
@@ -172,6 +185,9 @@ final class MetalFilmEngine {
                 if let fn2 = lib.makeFunction(name: "outputLut3dKernel") {
                     self.lut3dPipe = try? dev.makeComputePipelineState(function: fn2)
                 }
+                if let archiveFn=lib.makeFunction(name:"d76ArchiveDensityKernel") {
+                    self.d76ArchivePipe=try? dev.makeComputePipelineState(function:archiveFn)
+                }
                 if let paperFn=lib.makeFunction(name:"emulsionEnduraPaperKernel"),
                    let pipeline=try? dev.makeComputePipelineState(function:paperFn),
                    let dir=Bundle.main.resourceURL?.appendingPathComponent("assets",isDirectory:true),
@@ -196,6 +212,42 @@ final class MetalFilmEngine {
             guard let source=prepareLinearFrame(from:capture,maxDim:Self.exportMaxDimension,maxPixels:Self.exportMaxPixels) else { return nil }
             return develop(source:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
                            hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:assumedHp5Seconds)
+        }
+    }
+
+    /// Full-frame, independent of the current preview/loupe and output format.
+    func renderD76Archive(capture:RawCaptureData,settings:DevelopmentSettings)throws->NegativeArchive {
+        try autoreleasepool {
+            guard let minute=settings.referenceD76Minutes,settings.stock.profileId=="tmax100",
+                  capture.archivedNegative==nil,let dev=device,let q=queue,let pipe=d76ArchivePipe,
+                  let frame=prepareLinearFrame(from:capture,maxDim:NegativeArchive.maxDimension,maxPixels:NegativeArchive.maxPixels)
+            else {throw NegativeArchive.FormatError.unsupported}
+            let w=frame.texture.width,h=frame.texture.height
+            let meta=try NegativeArchive.Metadata(width:w,height:h,minutes:minute,ev:settings.exposureEv)
+            let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r32Float,width:w,height:h,mipmapped:false)
+            d.storageMode = .shared; d.usage=[.shaderWrite]
+            guard let density=dev.makeTexture(descriptor:d),
+                  let command=q.makeCommandBuffer(),let encoder=command.makeComputeCommandEncoder()
+            else {throw NegativeArchive.FormatError.unsupported}
+            var p=SIMD2(meta.ev,meta.minutes)
+            encoder.setComputePipelineState(pipe)
+            encoder.setTexture(frame.texture,index:0);encoder.setTexture(density,index:1)
+            encoder.setBytes(&p,length:MemoryLayout<SIMD2<Float>>.stride,index:0)
+            encoder.dispatchThreads(MTLSize(width:w,height:h,depth:1),threadsPerThreadgroup:MTLSize(width:16,height:16,depth:1))
+            encoder.endEncoding();command.commit();command.waitUntilCompleted()
+            guard command.status == .completed else {throw NegativeArchive.FormatError.density}
+            var rows=NegativeArchive.Rows(meta:meta)
+            let stripRows=min(h,128)
+            var strip=[Float](repeating:0,count:w*stripRows)
+            for y in stride(from:0,to:h,by:stripRows) {
+                if Task.isCancelled {throw CancellationError()}
+                let count=min(stripRows,h-y)
+                strip.withUnsafeMutableBytes { b in
+                    density.getBytes(b.baseAddress!,bytesPerRow:w*4,from:MTLRegionMake2D(0,y,w,count),mipmapLevel:0)
+                }
+                for r in 0..<count {try rows.append(row:y+r) {x in strip[r*w+x]}}
+            }
+            return try rows.finish()
         }
     }
 

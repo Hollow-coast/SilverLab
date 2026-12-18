@@ -42,10 +42,17 @@ import com.silverlab.film.raw.DngDecoder
 import com.silverlab.film.raw.RawFrame
 import com.silverlab.film.storage.FilmRollManager
 import com.silverlab.film.storage.GalleryExporter
+import com.silverlab.film.storage.NegativeFiles
+import com.silverlab.film.storage.NegativePreview
 import com.silverlab.film.ui.CameraScreen
 import com.silverlab.film.ui.DarkroomScreen
+import com.silverlab.film.ui.NegativeViewer
+import com.silverlab.film.ui.AppStrings
 import com.silverlab.film.ui.RollArchiveScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -215,6 +222,8 @@ private fun SilverLabApp(
     var lastDevelopMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var saveStatus by remember { mutableStateOf<String?>(null) }
+    var savedNegative by remember { mutableStateOf<NegativePreview?>(null) }
+    var isSavingNegative by remember { mutableStateOf(false) }
 
     // v0.40.1: Keep Camera2 Film ISO Priority & Fixed Film AWB synced to the loaded film stock.
     LaunchedEffect(devSettings.stock.id, currentRawFrame == null) {
@@ -233,6 +242,11 @@ private fun SilverLabApp(
         errorMessage = null
         scope.launch {
             try {
+                val negative=withContext(Dispatchers.IO) { NegativeFiles.openIfNegative(activity,uri) }
+                if (negative != null) {
+                    savedNegative=negative
+                    return@launch
+                }
                 val decoded = withContext(Dispatchers.IO) {
                     DngDecoder.decodeFromUri(activity, uri)
                 }
@@ -501,6 +515,10 @@ private fun SilverLabApp(
         }
     }
 
+    savedNegative?.let { negative ->
+        NegativeViewer(negative) { savedNegative=null }
+        return
+    }
     val activeFrame = currentRawFrame
     val activeCustomName = customName.takeIf { RecipeCodec.validId(activeRecipeId.orEmpty()) }
     if (activeFrame != null) {
@@ -548,6 +566,32 @@ private fun SilverLabApp(
             originalRawBitmap = originalRawBitmap,
             rawCompareMode = rawCompareMode,
             onCycleRawCompareMode = { rawCompareMode = (rawCompareMode + 1) % 3 },
+            isSavingNegative=isSavingNegative,
+            onSaveNegative = {
+                if (!isSavingNegative) {
+                    val snapshot=devSettings
+                    isSavingNegative=true
+                    saveStatus=null
+                    errorMessage=null
+                    scope.launch {
+                        try {
+                            val archive=withContext(glDispatcher) {
+                                val request=currentCoroutineContext()
+                                gpuEngine.renderD76Archive(activeFrame,snapshot, tier.saveDimension(activeFrame.width,activeFrame.height)) {!request.isActive}
+                            }
+                            val name=withContext(Dispatchers.IO) {NegativeFiles.saveToDownloads(activity,archive)}
+                            saveStatus=AppStrings.tr("Saved: Downloads/SilverLab/","Сохранено: Downloads/SilverLab/")+name
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            errorMessage=AppStrings.tr("Could not save the density negative. Regular image export is unchanged.",
+                                "Не удалось сохранить негатив плотности. Обычный экспорт изображения не затронут.")
+                        } finally {
+                            isSavingNegative=false
+                        }
+                    }
+                }
+            },
             onSaveToGallery = { format ->
                 scope.launch {
                     saveStatus = null

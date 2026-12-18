@@ -11,6 +11,9 @@ import android.opengl.GLUtils
 import android.util.Log
 import com.silverlab.film.raw.ColorScience
 import com.silverlab.film.raw.RawFrame
+import com.silverlab.film.storage.NegativeArchive
+import java.util.concurrent.CancellationException
+import kotlin.math.sqrt
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -190,6 +193,111 @@ class FilmGpuEngine {
         }
     }
 
+    /**
+     * Export one absolute visual D plane from the early D-76-only shader path.
+     * Other material in uDensityOnly is grainInput(normD), which is not a negative.
+     * Uses the same oriented linear source, independent of the current loupe/output LUT.
+     */
+    internal fun renderD76Archive(
+        frame: RawFrame, settings: DevelopmentSettings, deviceMaxDimension: Int, cancelled: () -> Boolean
+    ): NegativeArchive {
+        val d76 = requireNotNull(settings.referenceD76Minutes) { "D-76 reference required for a density negative" }
+        require(settings.stock.profileId == "tmax100")
+        ensureEglAndShaders()
+        HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "density export start")
+        val source = Rms48Geometry.fromSource(frame.width, frame.height, frame.rotationDegrees)
+        val w = source.width
+        val h = source.height
+        val long = maxOf(w, h).toDouble()
+        val areaCap = (long * sqrt(NegativeArchive.MAX_PIXELS / (w.toDouble() * h))).toInt()
+        val maxDimension = minOf(long.toInt(), NegativeArchive.MAX_DIMENSION, deviceMaxDimension, maxTextureSize, areaCap).coerceAtLeast(1)
+        val control = NegativeArchive.Metadata.fromSettings(1, 1, d76, settings.exposureEv)
+        var target: FboAlloc? = null
+        var completed = false
+        val pack = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_PACK_ALIGNMENT, pack, 0)
+        try {
+            if (cancelled()) throw CancellationException("Negative export cancelled")
+            // The archive deliberately excludes the legacy minimum-64 dimension
+            // upscaling. Invalidate the normal cache so its route remains unchanged.
+            cachedFrameRef = null
+            cachedChromaDenoise = -1f
+            uploadAndLinearizeFrame(frame, maxDimension, minimumSize = 1)
+            val meta = NegativeArchive.Metadata(linearWidth, linearHeight, control.minutesCenti, control.evMilli)
+            HiBitExportPrecision.requireTarget(rawLinearIs16, "density archive linear source")
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "density archive source")
+            target = createFboChecked(meta.width, meta.height, GLES30.GL_R32F, GLES30.GL_RED, GLES30.GL_FLOAT)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
+            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
+            GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, floatArrayOf(1.25f,0f,0f,1f), 0)
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "density FP32 target")
+            val probe = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
+            GLES30.glReadPixels(0,0,1,1,GLES30.GL_RED,GLES30.GL_FLOAT,probe)
+            val redError=GLES30.glGetError()
+            val format: Int
+            val components: Int
+            if (redError == GLES30.GL_NO_ERROR && probe.getFloat(0)==1.25f) {
+                format=GLES30.GL_RED;components=1
+            } else if (redError == GLES30.GL_INVALID_OPERATION || redError == GLES30.GL_INVALID_ENUM) {
+                probe.clear()
+                GLES30.glReadPixels(0,0,1,1,GLES30.GL_RGBA,GLES30.GL_FLOAT,probe)
+                HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "density FP32 readback")
+                check(probe.getFloat(0)==1.25f) { "Density readback did not preserve values above 1 D" }
+                format=GLES30.GL_RGBA;components=4
+            } else {
+                HiBitExportPrecision.requireCleanGl(redError, "density FP32 readback")
+                error("Density readback did not preserve values above 1 D")
+            }
+            // A leftover pixel can never silently turn into a valid encoded density.
+            GLES30.glClearBufferfv(GLES30.GL_COLOR,0,floatArrayOf(-1f,0f,0f,1f),0)
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "density sentinel")
+            val crop = floatArrayOf(0f,0f,1f,1f)
+            val snapshot = settings.copy(d76Minutes=meta.minutes, exposureEv=meta.ev, grainScale=0f,viewAsNegative=true)
+            check(snapshot.referenceD76Minutes != null)
+            val field = GrainField.build(snapshot, meta.width, meta.height, crop, meta.width, meta.height,
+                FilmProfileRepository.profileFor(snapshot.stock), false, source)
+            renderEmulsionToBitmap(snapshot, frame.sceneCct, crop, meta.width, meta.height, 1, field, source, null,
+                isCancelled=cancelled,onProgress=null,densityTarget=target.fbo)
+            HiBitExportPrecision.requireCleanGl(GLES30.glGetError(), "D-76 density pass")
+            val rows = NegativeArchive.Rows(meta)
+            val stripRows = minOf(128,meta.height)
+            val bytes=ByteBuffer.allocateDirect(meta.width*stripRows*4*components).order(ByteOrder.nativeOrder())
+            val samples=bytes.asFloatBuffer()
+            var y=0
+            while (y<meta.height) {
+                if (cancelled()) throw CancellationException("Negative export cancelled")
+                val count=minOf(stripRows,meta.height-y)
+                bytes.clear()
+                HiBitExportPrecision.readStrip(y,GLES30::glGetError) {
+                    GLES30.glReadPixels(0,y,meta.width,count,format,GLES30.GL_FLOAT,bytes)
+                }
+                // Preserve the same logical top-down order as the existing native
+                // bitmap/M2 print-master readback (GL row index already equals row).
+                for (local in 0 until count) rows.append(y+local) {x ->
+                    samples.get((local*meta.width+x)*components)
+                }
+                y+=count
+            }
+            if (cancelled()) throw CancellationException("Negative export cancelled")
+            val archive=rows.finish()
+            completed=true
+            return archive
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,0)
+            target?.let {
+                GLES30.glDeleteFramebuffers(1,intArrayOf(it.fbo),0)
+                GLES30.glDeleteTextures(1,intArrayOf(it.tex),0)
+            }
+            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT,pack[0])
+            if (!completed) {
+                // Allocation/driver failure has already made this archive fail.
+                // Do not poison a subsequent ordinary JPEG/PNG render with errors
+                // from the abandoned dedicated target.
+                for (attempt in 0 until 8) if (GLES30.glGetError()==GLES30.GL_NO_ERROR) break
+            }
+        }
+    }
+
     private fun developFrame(
         frame: RawFrame, settings: DevelopmentSettings, maxDimension: Int, cropUvRect: FloatArray,
         targetViewportWidth: Int, targetViewportHeight: Int, monteCarloRays: Int, useVulkanUltraLab: Boolean,
@@ -242,7 +350,7 @@ class FilmGpuEngine {
         } else {
             effSettings.chromaDenoise
         }
-        if ((!output16Bit || !referenceD76) &&
+        if (!referenceD76 &&
             (needReupload || kotlin.math.abs(cachedChromaDenoise - effectiveDenoise) > 0.005f)) {
             runChromaDenoise(effectiveDenoise, frame)
             cachedChromaDenoise = effectiveDenoise
@@ -1009,7 +1117,7 @@ class FilmGpuEngine {
         return bmp
     }
 
-    private fun uploadAndLinearizeFrame(frame: RawFrame, maxDimension: Int) {
+    private fun uploadAndLinearizeFrame(frame: RawFrame, maxDimension: Int, minimumSize: Int = 64) {
         deleteTexturesAndFbos()
 
         val rotated = frame.rotationDegrees == 90 || frame.rotationDegrees == 270
@@ -1020,8 +1128,8 @@ class FilmGpuEngine {
             maxDimension.toFloat() / maxOf(srcW, srcH).toFloat()
         } else 1.0f
 
-        linearWidth = (srcW * scale).toInt().coerceAtLeast(64)
-        linearHeight = (srcH * scale).toInt().coerceAtLeast(64)
+        linearWidth = (srcW * scale).toInt().coerceAtLeast(minimumSize)
+        linearHeight = (srcH * scale).toInt().coerceAtLeast(minimumSize)
         halWidth = (linearWidth / 4).coerceAtLeast(32)
         halHeight = (linearHeight / 4).coerceAtLeast(32)
 
@@ -1391,8 +1499,11 @@ class FilmGpuEngine {
         val hasPaperLut = ensurePaperLut(paperLutPair)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        // F-01: pass 3 reads the denoised linear buffer B (turbidity is evaluated inline).
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bufBTex)
+        // Ordinary emulsion reads denoised linear B. The early D-76 reference
+        // bypasses that pass and must read the original oriented linear buffer A.
+        // In particular, a cold high-bit/native-density export has no valid B.
+        val d76Linear = settings.referenceD76Minutes != null
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (d76Linear) bufATex else bufBTex)
         GLES30.glUniform1i(loc(p, "uTurbidTex"), 0)
         GLES30.glUniform1i(loc(p, "uD76Linear"), 0)
 
