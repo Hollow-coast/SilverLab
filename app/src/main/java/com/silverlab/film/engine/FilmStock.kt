@@ -201,7 +201,7 @@ object FilmStocks {
         profileId = "portra160",
         name = "Kodak Portra 160",
         process = "C-41",
-        subtitle = "Kodak E-4051 • Status M • RMS ≈9",
+        subtitle = "Kodak E-4051 • H&D (Status M)",
         isoRating = 160,
         isMonochrome = false,
         gammaR = 0.55f, gammaG = 0.56f, gammaB = 0.58f,

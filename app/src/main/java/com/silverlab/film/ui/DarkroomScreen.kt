@@ -783,6 +783,7 @@ fun DarkroomScreen(
 
                 1 -> {
                     val s = settings.stock
+                    val profile = FilmProfileRepository.profileFor(s)
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
@@ -807,7 +808,8 @@ fun DarkroomScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "RMS ≈${s.rmsGranularity} • DIR ${(s.dirCouplerStrength * 100).toInt()}%",
+                                    text = GrainProvenanceCaption.darkroom(settings, profile, settings.effectiveGrainMode, AppStrings.isRussian)
+                                        + " • DIR ${(s.dirCouplerStrength * 100).toInt()}%",
                                     color = Color(0xFF9EF0A8),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
@@ -844,7 +846,7 @@ fun DarkroomScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             val sampledStatus = FilmProfileRepository.statusLabel(s)
-                            val physical = FilmProfileRepository.profileFor(s)?.physical
+                            val physical = profile?.physical
                             if (physical?.spectrum != null) {
                                 val it8 = settings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(settings)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -870,6 +872,9 @@ fun DarkroomScreen(
                                 color = MicroscopeCyan, fontSize = 12.sp
                             )
                             if (details) {
+                                GrainProvenanceCaption.referenceDetails(settings, profile, AppStrings.isRussian)?.let { reference ->
+                                    Text(reference, color = MicroscopeCyan, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                }
                                 ReferenceMeasurements.mtfSummary(physical)?.let { summary ->
                                     Text(AppStrings.tr("Film reference · ", "Паспорт плёнки · ") + summary,
                                         color = MicroscopeCyan, fontFamily = FontFamily.Monospace, fontSize = 9.sp)

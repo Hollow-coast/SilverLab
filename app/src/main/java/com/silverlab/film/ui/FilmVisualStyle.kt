@@ -387,7 +387,8 @@ fun StyledFilmStockCard(
             )
             Spacer(Modifier.height(1.dp))
             Text(
-                text = "RMS ≈${stock.rmsGranularity} • ${FilmProfileRepository.statusLabel(stock)}",
+                text = GrainProvenanceCaption.stock(stock, FilmProfileRepository.profileFor(stock), AppStrings.isRussian)
+                    + " • ${FilmProfileRepository.statusLabel(stock)}",
                 color = Color(0xFF9E9EAA),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 8.sp,
