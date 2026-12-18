@@ -448,6 +448,7 @@ internal class Png16Encoder(
     private val drain = ByteArray(64 * 1024)
     private var rowsWritten = 0
     private var closed = false
+    private var deflaterEnded = false
 
     override fun writeRows(rgb16Be: ByteArray, rows: Int) {
         check(!closed) { "encoder closed" }
@@ -541,12 +542,16 @@ internal class Png16Encoder(
     }
 
     override fun abort() {
+        // The compressed file can already be closed while the PNG is still being written.
+        if (!deflaterEnded) {
+            deflaterEnded = true
+            try { deflater.end() } catch (_: Exception) {}
+        }
         if (!closed) {
             closed = true
-            try { deflater.end() } catch (_: Exception) {}
             try { tempOut.close() } catch (_: Exception) {}
         }
-        tempFile.delete()
+        try { tempFile.delete() } catch (_: SecurityException) {}
     }
 
     companion object {
