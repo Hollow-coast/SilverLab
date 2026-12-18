@@ -1,14 +1,21 @@
 package com.silverlab.film.raw
 
 import java.nio.ByteBuffer
+import kotlin.math.round
 
-/** Optional, render-only black correction in pre-rotation ActiveArea coordinates (Adobe DNG, §5). */
+/** Render-only sample-plane normalization in pre-rotation ActiveArea coordinates (Adobe DNG, §5). */
 class DngBlackDeltas private constructor(
     internal val horizontal: FloatArray?,
     internal val vertical: FloatArray?,
     internal val baseBlack: FloatArray,
     internal val whiteSpan: Float,
+    // These are populated only by the sampler-free variant to keep sub-DN
+    // black differences even when they are smaller than the ULP of the full DN.
+    internal val phaseBlackRemainder: FloatArray? = null,
 ) {
+    internal val hasAxes get() = horizontal != null || vertical != null
+    internal fun phaseBlackAnchor(phase: Int) = round(baseBlack[phase])
+
     // Read the payload only after validating the exact active dimensions. A present
     // but unusable field (including a duplicate) is distinct from a missing axis.
     internal data class Field(val type: Int, val count: Int, val valueSlot: Int) {
@@ -25,17 +32,22 @@ class DngBlackDeltas private constructor(
         internal fun read(
             input: ByteBuffer, width: Int, height: Int,
             hTag: Field?, vTag: Field?, blackTag: Field?, blackRepeat: IntArray?, whiteTag: Field?, defaultWhite: Float,
+            allowPhaseSpan: Boolean,
         ): DngBlackDeltas? {
-            if (hTag == null && vTag == null) return null
+            if (hTag == null && vTag == null && !allowPhaseSpan) return null
             val h = if (hTag == null) null else signedAxis(input, hTag, width) ?: return null
             val v = if (vTag == null) null else signedAxis(input, vTag, height) ?: return null
-            if (h?.any { it != 0.0 } != true && v?.any { it != 0.0 } != true) return null
+            val nonzeroAxes = h?.any { it != 0.0 } == true || v?.any { it != 0.0 } == true
+            // No-axis normalization is an opt-in for explicitly declared, trusted
+            // phase-varying input. Never treat an invalid present axis as missing.
+            if (!nonzeroAxes && (!allowPhaseSpan || blackTag == null || whiteTag == null)) return null
 
             val n = when (blackRepeat?.toList()) {
                 null, listOf(1, 1) -> 1
                 listOf(2, 2) -> 4
                 else -> return null
             }
+            if (!nonzeroAxes && n != 4) return null
             val b = if (blackTag == null) DoubleArray(n) else levels(input, blackTag, n, true) ?: return null
             if (b.any { it !in 0.0..U16_MAX }) return null
             val base = DoubleArray(4) { b[it % n] }
@@ -43,11 +55,19 @@ class DngBlackDeltas private constructor(
                 else (levels(input, whiteTag, 1, false) ?: return null)[0]
             if (white <= 0.0 || white > U16_MAX) return null
             val maxBlack = maximumBlack(width, height, base, h, v)
+            if (!nonzeroAxes && base.indices.none { p ->
+                    (p and 1) < width && (p ushr 1) < height && base[p] != maxBlack
+                }) return null
             val span = (white - maxBlack).toFloat()
             if (!span.isFinite() || span <= 0f) return null
+            val baseBlack = FloatArray(4) { base[it].toFloat() }
+            // Canonicalize valid explicit zeros to the same sampler-free path as absent axes.
+            if (!nonzeroAxes) {
+                val remainder = FloatArray(4) { (base[it] - round(baseBlack[it]).toDouble()).toFloat() }
+                return DngBlackDeltas(null, null, baseBlack, span, remainder)
+            }
             return DngBlackDeltas(h?.let { FloatArray(it.size) { x -> it[x].toFloat() } },
-                v?.let { FloatArray(it.size) { y -> it[y].toFloat() } },
-                FloatArray(4) { base[it].toFloat() }, span)
+                v?.let { FloatArray(it.size) { y -> it[y].toFloat() } }, baseBlack, span)
         }
 
         private fun signedAxis(input: ByteBuffer, tag: Field, length: Int): DoubleArray? {

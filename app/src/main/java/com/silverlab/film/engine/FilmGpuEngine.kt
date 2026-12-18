@@ -79,6 +79,7 @@ class FilmGpuEngine {
 
     private var progDemosaic = 0
     private var progDemosaicDngBlack = 0
+    private var progDemosaicDngPhaseSpan = 0
     private var progLinearRgb16 = 0
     private var progLinearize = 0
     private var progChromaDenoise = 0
@@ -738,10 +739,11 @@ class FilmGpuEngine {
         if (!isInitialized) return
         deleteTexturesAndFbos()
         intArrayOf(
-            progDemosaic, progDemosaicDngBlack, progLinearRgb16, progLinearize, progChromaDenoise,
+            progDemosaic, progDemosaicDngBlack, progDemosaicDngPhaseSpan, progLinearRgb16, progLinearize, progChromaDenoise,
             progHalationExtract, progBlur, progEmulsion, progRawOriginal
         ).forEach { if (it != 0) GLES30.glDeleteProgram(it) }
         progDemosaicDngBlack = 0
+        progDemosaicDngPhaseSpan = 0
         if (quadVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(quadVao), 0)
         if (quadVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
         // v3.4: delete the cached LUT textures while the EGL context is still current.
@@ -1237,14 +1239,23 @@ class FilmGpuEngine {
 
         if (frame.isPureBayer && frame.bayerData != null) {
             val dngBlack = frame.dngBlackDeltas
-            val demosaic = if (dngBlack == null) progDemosaic else {
-                if (progDemosaicDngBlack == 0) progDemosaicDngBlack = buildProgram(
-                    FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_DNG_BLACK_FRAG
-                )
-                progDemosaicDngBlack
+            val demosaic = when {
+                dngBlack == null -> progDemosaic
+                dngBlack.hasAxes -> {
+                    if (progDemosaicDngBlack == 0) progDemosaicDngBlack = buildProgram(
+                        FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_DNG_BLACK_FRAG
+                    )
+                    progDemosaicDngBlack
+                }
+                else -> {
+                    if (progDemosaicDngPhaseSpan == 0) progDemosaicDngPhaseSpan = buildProgram(
+                        FilmShaders.FULLSCREEN_VERT, FilmShaders.DEMOSAIC_DNG_PHASE_SPAN_FRAG
+                    )
+                    progDemosaicDngPhaseSpan
+                }
             }
             val rawTexIds = IntArray(1)
-            val blackTexIds = dngBlack?.let { IntArray(1) }
+            val blackTexIds = if (dngBlack?.hasAxes == true) IntArray(1) else null
             var lsmTex = 0
             try {
                 GLES30.glGenTextures(1, rawTexIds, 0)
@@ -1276,9 +1287,18 @@ class FilmGpuEngine {
                 GLES30.glUniform1i(loc(demosaic, "uRawTex"), 0)
                 GLES30.glUniform2i(loc(demosaic, "uRawSize"), frame.width, frame.height)
                 GLES30.glUniform1i(loc(demosaic, "uCfaPattern"), frame.cfaPattern.code)
-                val black = dngBlack?.baseBlack ?: frame.blackLevel
-                GLES30.glUniform4f(loc(demosaic, "uBlackLevel"), black[0], black[1], black[2], black[3])
-                if (dngBlack == null) GLES30.glUniform1f(loc(demosaic, "uWhiteLevel"), frame.whiteLevel)
+                val blackRemainder = dngBlack?.phaseBlackRemainder
+                if (dngBlack != null && blackRemainder != null) {
+                    GLES30.glUniform4f(loc(demosaic, "uBlackLevel"), dngBlack.phaseBlackAnchor(0),
+                        dngBlack.phaseBlackAnchor(1), dngBlack.phaseBlackAnchor(2), dngBlack.phaseBlackAnchor(3))
+                    GLES30.glUniform4f(loc(demosaic, "uDngBlackRemainder"), blackRemainder[0],
+                        blackRemainder[1], blackRemainder[2], blackRemainder[3])
+                    GLES30.glUniform1f(loc(demosaic, "uDngWhiteSpan"), dngBlack.whiteSpan)
+                } else {
+                    val black = dngBlack?.baseBlack ?: frame.blackLevel
+                    GLES30.glUniform4f(loc(demosaic, "uBlackLevel"), black[0], black[1], black[2], black[3])
+                    if (dngBlack == null) GLES30.glUniform1f(loc(demosaic, "uWhiteLevel"), frame.whiteLevel)
+                }
                 GLES30.glUniform3f(
                     loc(demosaic, "uWbGains"),
                     frame.wbGains[0], frame.wbGains[1], frame.wbGains[2]

@@ -160,6 +160,8 @@ object DngDecoder {
         var cfaLayout: Int? = null,
         var blackLevelRepeat: IntArray? = null,
         var sampleFormat: Int? = null,
+        var dngActiveArea: DngBlackDeltas.Field? = null,
+        var dngBlackRepeat: DngBlackDeltas.Field? = null,
         var dngBaseBlack: DngBlackDeltas.Field? = null,
         var dngWhite: DngBlackDeltas.Field? = null,
         var dngBlackDeltaH: DngBlackDeltas.Field? = null,
@@ -379,10 +381,22 @@ object DngDecoder {
         val crops = areaInside &&
             (active[0] > 0 || active[1] > 0 || active[2] < fullH || active[3] < fullW)
         val hasBlackDeltas = rawIfd.dngBlackDeltaH != null || rawIfd.dngBlackDeltaV != null
+        val allowPhaseSpan = fromFilesForSfr && savedPath == null &&
+            rawIfd.bitsPerSample in 8..16 &&
+            rawIfd.dngBlackRepeat?.let { it.type == 3 && it.count == 2 } == true &&
+            when (val declared = rawIfd.dngActiveArea) {
+                null -> active == null && ifd0.dngActiveArea == null
+                else -> declared.count == 4 && rawIfd.activeArea?.size == 4 &&
+                    when (declared.type) {
+                        3 -> declared.start(buf, 8L) != null  // SHORT
+                        4 -> declared.start(buf, 16L) != null // LONG
+                        else -> false
+                    }
+            }
         // DNG 1.7.1: CFAPattern and BlackLevel start at ActiveArea, not stored (0,0).
         // Keep the existing crop for non-Bayer and alternate layouts.
         val blackRepeat = rawIfd.blackLevelRepeat ?: ifd0.blackLevelRepeat
-        val exactBayer = (crops || hasBlackDeltas) && isBayer && rawIfd.samplesPerPixel == 1 &&
+        val exactBayer = (crops || hasBlackDeltas || allowPhaseSpan) && isBayer && rawIfd.samplesPerPixel == 1 &&
             (rawIfd.dngVersion || ifd0.dngVersion) &&
             (active == null || (areaInside && active.size == 4 && active[2] > active[0] && active[3] > active[1])) &&
             (rawIfd.cfaDimensions ?: ifd0.cfaDimensions)?.contentEquals(intArrayOf(2, 2)) == true &&
@@ -425,12 +439,12 @@ object DngDecoder {
         // A declared-but-unsupported or unusable correction leaves the original
         // best-effort renderer intact. Do not mix one trustworthy axis with a bad one,
         // or interpret preview-IFD geometry/levels as a RAW calibration.
-        val dngBlackDeltas = if (hasBlackDeltas && exactBayer &&
+        val dngBlackDeltas = if ((hasBlackDeltas || allowPhaseSpan) && exactBayer &&
             (rawIfd.sampleFormat ?: 1) == 1 && rawIfd.cfaPatternIsBayerSized &&
             rawIfd.cfaDimensions?.contentEquals(intArrayOf(2, 2)) == true &&
             (rawIfd.activeArea != null || !crops)
         ) DngBlackDeltas.read(buf, finalW, finalH, rawIfd.dngBlackDeltaH, rawIfd.dngBlackDeltaV,
-            rawIfd.dngBaseBlack, rawIfd.blackLevelRepeat, rawIfd.dngWhite, defaultWhite) else null
+            rawIfd.dngBaseBlack, rawIfd.blackLevelRepeat, rawIfd.dngWhite, defaultWhite, allowPhaseSpan) else null
         val neutral = ifd0.asShotNeutral ?: rawIfd.asShotNeutral
         val cm1 = ifd0.colorMatrix1 ?: rawIfd.colorMatrix1
         val cm2 = ifd0.colorMatrix2 ?: rawIfd.colorMatrix2
@@ -782,10 +796,12 @@ object DngDecoder {
             when (tag) {
                 339 -> info.sampleFormat = if (info.sampleFormat == null && type == 3 && num == 1)
                     readIntList(buf, type, num, valOrOffPos).firstOrNull() ?: 0 else 0
+                50713 -> info.dngBlackRepeat = rememberField(info.dngBlackRepeat)
                 50714 -> info.dngBaseBlack = rememberField(info.dngBaseBlack)
                 50715 -> info.dngBlackDeltaH = rememberField(info.dngBlackDeltaH)
                 50716 -> info.dngBlackDeltaV = rememberField(info.dngBlackDeltaV)
                 50717 -> info.dngWhite = rememberField(info.dngWhite)
+                50829 -> info.dngActiveArea = rememberField(info.dngActiveArea)
             }
             if (num < 0 || num > MAX_IFD_VALUES) {
                 pos += 12

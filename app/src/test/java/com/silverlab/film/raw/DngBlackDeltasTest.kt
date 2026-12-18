@@ -18,7 +18,10 @@ class DngBlackDeltasTest {
     private fun fixture(
         hAxis: IntArray? = null, vAxis: IntArray? = null, white: Int = 4095,
         order: ByteOrder = ByteOrder.LITTLE_ENDIAN, orientation: Int = 1,
-        top: Int = 3, left: Int = 5, scalar: Boolean = false
+        top: Int = 3, left: Int = 5, scalar: Boolean = false, uniform: Boolean = false,
+        baseFractions: IntArray? = null, baseDenominator: Int = 8, omitWhite: Boolean = false,
+        omitRepeat: Boolean = false, wholeArea: Boolean = false, omitArea: Boolean = false,
+        shortArea: Boolean = false,
     ): ByteArray {
         fun bytes(vararg v: Byte) = Tag(1,v.size,v)
         fun shorts(vararg v: Int) = Tag(3,v.size,ByteBuffer.allocate(2*v.size).order(order)
@@ -35,10 +38,20 @@ class DngBlackDeltasTest {
             279 to longs(storedW*storedH*2),284 to shorts(1),33421 to shorts(2,2),33422 to bytes(1,0,2,1),
             50706 to bytes(1,4,0,0),50707 to bytes(1,1,0,0),50708 to ascii("Synthetic signed black"),
             50710 to bytes(0,1,2),50711 to shorts(1),50713 to shorts(if(scalar) 1 else 2,if(scalar) 1 else 2),
-            50714 to (if(scalar) shorts(black[0]) else shorts(*black)),50717 to longs(white),
+            50714 to when {
+                scalar -> shorts(black[0])
+                uniform -> shorts(*IntArray(4) { black[0] })
+                baseFractions != null -> fractions(5, baseDenominator, *baseFractions)
+                else -> shorts(*black)
+            },50717 to longs(white),
             50721 to fractions(10,1,1,0,0,0,1,0,0,0,1),50728 to fractions(5,1,1,1,1),50778 to shorts(21),
             50829 to longs(top,left,top+height,left+width),50935 to fractions(5,1,0)
         )
+        if (omitWhite) tags.remove(50717)
+        if (omitRepeat) tags.remove(50713)
+        if (omitArea) tags.remove(50829)
+        else if (shortArea) tags[50829] = shorts(top,left,top+height,left+width)
+        else if (wholeArea) tags[50829] = longs(0,0,storedH,storedW)
         if(hAxis!=null) tags[50715]=fractions(10,4,*hAxis)
         if(vAxis!=null) tags[50716]=fractions(10,4,*vAxis)
         val b=ByteBuffer.allocate(start+storedW*storedH*2).order(order)
@@ -96,18 +109,80 @@ class DngBlackDeltasTest {
         assertEquals(11.5,DngBlackDeltas.maximumBlack(1,2,four,doubleArrayOf(2.5),null),0.0)
     }
 
-    @Test fun allZeroMissingOrAnUnusablePairDoNotOptInAndDoNotChangeLegacySamples() {
+    @Test fun benignLegacyFallbacksNeverOptInOrChangeLegacySamples() {
+        val uniform=decode(fixture(uniform=true))
+        val uniformZero=decode(fixture(IntArray(width),IntArray(height),uniform=true))
+        assertNull(uniform.dngBlackDeltas)
+        assertNull(uniformZero.dngBlackDeltas)
+        assertArrayEquals(uniform.bayerData,uniformZero.bayerData)
+        assertArrayEquals(uniform.blackLevel,uniformZero.blackLevel,0f)
+
         val bare=decode(fixture())
-        val zeros=decode(fixture(IntArray(width),IntArray(height)))
         val mismatch=decode(fixture(horizontal,IntArray(height-1)))
         val exhausted=decode(fixture(horizontal,vertical,white=324))
-        for(f in listOf(bare,zeros,mismatch,exhausted)) {
+        val noWhite=decode(fixture(omitWhite=true))
+        val noRepeat=decode(fixture(omitRepeat=true))
+        val noPositiveSpan=decode(fixture(white=301))
+        val camera=checkNotNull(DngDecoder.parseHighBitDepthDng(fixture(),0,null,fromFilesForSfr=false))
+        val saved=checkNotNull(DngDecoder.parseHighBitDepthDng(fixture(),0,"test.dng",fromFilesForSfr=true))
+        for(f in listOf(mismatch,exhausted,noWhite,noRepeat,noPositiveSpan,camera,saved)) {
             assertNull(f.dngBlackDeltas)
             assertArrayEquals(bare.bayerData,f.bayerData)
             assertArrayEquals(bare.blackLevel,f.blackLevel,0f)
         }
         val scalar=checkNotNull(decode(fixture(horizontal,vertical,scalar=true)).dngBlackDeltas)
         assertArrayEquals(FloatArray(4) { 96f },scalar.baseBlack,0f)
+        assertNull(scalar.phaseBlackRemainder)
+    }
+
+    @Test fun missingAndExplicitZeroAxesHaveSameSamplerFreeNormalizationAtActivePhase() {
+        val variants=listOf(
+            fixture(),fixture(IntArray(width)),fixture(vAxis=IntArray(height)),
+            fixture(IntArray(width),IntArray(height),order=ByteOrder.BIG_ENDIAN,orientation=6),
+            fixture(shortArea=true,order=ByteOrder.BIG_ENDIAN)
+        )
+        for (bytes in variants) {
+            val f=decode(bytes)
+            val black=checkNotNull(f.dngBlackDeltas)
+            assertFalse(black.hasAxes)
+            assertEquals(CfaPattern.GRBG,f.cfaPattern)
+            assertEquals(width to height,f.width to f.height)
+            assertArrayEquals(ShortArray(width*height) { (300+17*it).toShort() },f.bayerData)
+            assertArrayEquals(FloatArray(4) { this.black[it].toFloat() },black.baseBlack,0f)
+            assertArrayEquals(FloatArray(4),black.phaseBlackRemainder,0f)
+            assertEquals(3794f,black.whiteSpan,0f)
+            assertTrue(f.rawCodeLevels is RawCodeLevels.Unavailable)
+        }
+        assertEquals(90,decode(variants[3]).rotationDegrees)
+        val whole=decode(fixture(wholeArea=true))
+        val omitted=decode(fixture(omitArea=true))
+        assertArrayEquals(whole.bayerData,omitted.bayerData)
+        assertEquals(15 to 11,whole.width to whole.height)
+        assertEquals(3794f,checkNotNull(whole.dngBlackDeltas).whiteSpan,0f)
+        assertEquals(3794f,checkNotNull(omitted.dngBlackDeltas).whiteSpan,0f)
+    }
+
+    @Test fun fractionalBlackAndVerySmallWhiteSpansStayNumericallyDistinct() {
+        val f=decode(fixture(white=301,baseFractions=intArrayOf(771,2406,1379,1691)))
+        val d=checkNotNull(f.dngBlackDeltas)
+        assertArrayEquals(floatArrayOf(.375f,-.25f,.375f,.375f),d.phaseBlackRemainder,0f)
+        assertEquals(.25f,d.whiteSpan,0f)
+        fun normalize(code: Int, phase: Int, m: DngBlackDeltas): Float =
+            (((code-m.phaseBlackAnchor(phase))-m.phaseBlackRemainder!![phase])/m.whiteSpan).coerceIn(0f,1f)
+        assertEquals(1f,normalize(301,1,d),0f)
+        assertEquals(0f,normalize(300,1,d),0f)
+
+        // 65535 - 1/10000 would be exactly 65535 when converted as one FP32 DN.
+        // Another phase has B = 62000 - 1/20000, i.e. half that signal at integer code 62000.
+        val q=decode(fixture(white=65535,baseDenominator=20000,
+            baseFractions=intArrayOf(1240000000-1,1310700000-2,250*20000,300*20000)))
+        val narrow=checkNotNull(q.dngBlackDeltas)
+        assertEquals(65535f,narrow.baseBlack[1],0f)
+        assertEquals(.0001f,narrow.whiteSpan,1e-10f)
+        assertEquals(-.0001f,narrow.phaseBlackRemainder!![1],1e-10f)
+        assertEquals(0.5f,normalize(62000,0,narrow),1e-6f)
+        assertEquals(1f,normalize(65535,1,narrow),0f)
+        assertEquals(0f,normalize(65534,1,narrow),0f)
     }
 
     @Test fun deltaMetadataKeepsTheStrictRawDiagnosticsUnavailableEvenOnAnEvenCrop() {
@@ -128,5 +203,11 @@ class DngBlackDeltasTest {
         assertTrue(delta.contains("texelFetch(uDngBlackDeltas, ivec2(c.x, 0), 0).r"))
         assertTrue(delta.contains("texelFetch(uDngBlackDeltas, ivec2(c.y, 1), 0).r"))
         assertTrue(delta.contains("clamp(signal / uDngWhiteSpan, 0.0, 1.0)"))
+        assertEquals("9cd4ee23323b9c00964cfe845c5a0c8b905aa667cedc143bca4e052ab7a2116b",
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(delta.toByteArray())))
+        val span=FilmShaders.DEMOSAIC_DNG_PHASE_SPAN_FRAG
+        assertTrue(span.contains("(float(rawVal) - bl) - uDngBlackRemainder[phase]"))
+        assertTrue(span.contains("clamp(signal / uDngWhiteSpan, 0.0, 1.0)"))
+        assertFalse(span.contains("uDngBlackDeltas"))
     }
 }

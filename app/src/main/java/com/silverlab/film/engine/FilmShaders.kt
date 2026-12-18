@@ -160,8 +160,7 @@ void main() {
 }
 """
 
-    // The usual Bayer program stays byte-identical; only supported DNGs with
-    // nonzero row/column deltas compile the second version of the same demosaic.
+    // The usual Bayer and nonzero black-delta programs stay byte-identical.
     const val DEMOSAIC_BAYER_FRAG = BAYER_HEADER + BAYER_FETCH + BAYER_PHASE_BLACK + BAYER_AFTER_FETCH
 
     private const val BAYER_DNG_BLACK_UNIFORMS = """
@@ -177,6 +176,19 @@ uniform highp float uDngWhiteSpan;
 
     internal const val DEMOSAIC_DNG_BLACK_FRAG =
         BAYER_HEADER + BAYER_DNG_BLACK_UNIFORMS + BAYER_FETCH + BAYER_DNG_BLACK + BAYER_AFTER_FETCH
+
+    // Explicit, phase-varying BlackLevel with no nonzero H/V needs no correction texture.
+    private const val BAYER_DNG_PHASE_SPAN_UNIFORMS = """
+uniform highp float uDngWhiteSpan;
+uniform highp vec4 uDngBlackRemainder;
+"""
+
+    private const val BAYER_DNG_PHASE_SPAN = """    float signal = (float(rawVal) - bl) - uDngBlackRemainder[phase];
+    return clamp(signal / uDngWhiteSpan, 0.0, 1.0);
+"""
+
+    internal const val DEMOSAIC_DNG_PHASE_SPAN_FRAG =
+        BAYER_HEADER + BAYER_DNG_PHASE_SPAN_UNIFORMS + BAYER_FETCH + BAYER_DNG_PHASE_SPAN + BAYER_AFTER_FETCH
 
     /**
      * Pass 1B: 3-channel 12/14/16-bit LinearRaw DNG -> Linear sRGB.
