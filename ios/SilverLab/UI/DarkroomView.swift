@@ -7,7 +7,7 @@ struct DarkroomView: View {
     @ObservedObject var strings = AppStrings.shared
     let onBack: () -> Void
 
-    @State private var linearTex: MTLTexture?
+    @State private var linearFrame: PreparedLinearFrame?
     @State private var developedImage: UIImage?
     @State private var isDeveloping = false
     @State private var previewError=false
@@ -47,7 +47,7 @@ struct DarkroomView: View {
                 Button { exportCurrent() } label: {
                     Image(systemName: "square.and.arrow.down").foregroundColor(amber).font(.title3)
                 }
-                .disabled(isExporting || linearTex == nil)
+                .disabled(isExporting || linearFrame == nil)
                 .accessibilityLabel(strings.tr("Save full frame, up to 4096 px and 12 MP","Сохранить полный кадр, до 4096 пикселей и 12 Мп"))
             }
             .padding(.horizontal, 12)
@@ -260,17 +260,17 @@ struct DarkroomView: View {
 
     private func decodeAndRender() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let tex = MetalFilmEngine.shared.decodeLinearTexture(from: capture, maxDim: 1600)
+            let frame = MetalFilmEngine.shared.prepareLinearFrame(from: capture, maxDim: 1600)
             DispatchQueue.main.async {
-                self.linearTex = tex
-                self.previewError = tex == nil
+                self.linearFrame = frame
+                self.previewError = frame == nil
                 self.renderCurrent()
             }
         }
     }
 
     private func renderCurrent() {
-        guard let tex = linearTex else { return }
+        guard let frame = linearFrame else { return }
         let curSettings = settings
         let hp5Time=assumedHp5Seconds
         let z = Float(grainZoom)
@@ -280,7 +280,7 @@ struct DarkroomView: View {
         let generation = renderGeneration
         Self.renderer.async {
             guard DispatchQueue.main.sync(execute: { generation == self.renderGeneration }) else { return }
-            let img = MetalFilmEngine.shared.develop(linearTex:tex,settings:curSettings,cropRect:crop,mcSamples:z > 1 ? 8 : 3,
+            let img = MetalFilmEngine.shared.develop(source:frame,settings:curSettings,cropRect:crop,mcSamples:z > 1 ? 8 : 3,
                                                      hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:hp5Time)
             DispatchQueue.main.async { if generation == self.renderGeneration { self.developedImage = img;self.previewError = img == nil } }
         }

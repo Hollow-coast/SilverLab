@@ -16,7 +16,7 @@ let buffer=data.withUnsafeBytes { dev.makeBuffer(bytes:$0.baseAddress!,length:da
 func run(_ h:Float,_ grain:Float,_ rays:Int)->Double {
  var b=[Float](repeating:h,count:n*n*4)
  src.replace(region:region,mipmapLevel:0,withBytes:&b,bytesPerRow:n*16)
- var p=[Float](repeating:0,count:60)
+ var p=[Float](repeating:0,count:64)
  p[2]=grain; p[7]=0.3; p[8]=0.16; p[9]=1.02; p[10]=0.44;p[19]=1
  p[22]=Float(bitPattern:1);p[24]=Float(bitPattern:UInt32(rays));p[58]=1;p[59]=1
  let cmd=queue.makeCommandBuffer()!

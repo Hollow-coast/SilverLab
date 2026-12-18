@@ -52,3 +52,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [C11 closed 1D reaction–diffusion](REACTION_DIFFUSION.md): dimensionless developer/product balance and reproducible adjacency controls; no calibrated kinetics or app filter.
 
 [Android print-master export](HIBIT_EXPORT.md): verified float/half readback, no silent RGBA8 promotion, and separate honest JPEG on iOS.
+
+[RMS48 frame geometry](RMS48_GEOMETRY.md): same original film-field coordinates across working sizes and both Android/iOS render paths.

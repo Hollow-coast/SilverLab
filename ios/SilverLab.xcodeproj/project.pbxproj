@@ -11,6 +11,7 @@
 		A10000020000000000000001 /* FilmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000020000000000000001 /* FilmModels.swift */; };
 		A10000030000000000000001 /* AssetLoaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* AssetLoaders.swift */; };
 		A10000120000000000000001 /* ReferenceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000120000000000000001 /* ReferenceCatalog.swift */; };
+		A10000180000000000000001 /* Rms48Geometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000180000000000000001 /* Rms48Geometry.swift */; };
 		A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000001 /* Hp5Reciprocity.swift */; };
 		A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000140000000000000001 /* DngNoiseAssessment.swift */; };
 		A10000040000000000000001 /* MetalFilmEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* MetalFilmEngine.swift */; };
@@ -28,6 +29,7 @@
 		F10000020000000000000001 /* FilmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Models/FilmModels.swift; sourceTree = "<group>"; };
 		F10000030000000000000001 /* AssetLoaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/AssetLoaders.swift; sourceTree = "<group>"; };
 		F10000120000000000000001 /* ReferenceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/ReferenceCatalog.swift; sourceTree = "<group>"; };
+		F10000180000000000000001 /* Rms48Geometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Rms48Geometry.swift; sourceTree = "<group>"; };
 		F10000130000000000000001 /* Hp5Reciprocity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Hp5Reciprocity.swift; sourceTree = "<group>"; };
 		F10000140000000000000001 /* DngNoiseAssessment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/DngNoiseAssessment.swift; sourceTree = "<group>"; };
 		F10000040000000000000001 /* MetalFilmEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/MetalFilmEngine.swift; sourceTree = "<group>"; };
@@ -58,6 +60,7 @@
 				F10000020000000000000001 /* FilmModels.swift */,
 				F10000030000000000000001 /* AssetLoaders.swift */,
 				F10000120000000000000001 /* ReferenceCatalog.swift */,
+				F10000180000000000000001 /* Rms48Geometry.swift */,
 				F10000130000000000000001 /* Hp5Reciprocity.swift */,
 				F10000140000000000000001 /* DngNoiseAssessment.swift */,
 				F10000040000000000000001 /* MetalFilmEngine.swift */,
@@ -149,6 +152,7 @@
 				A10000020000000000000001 /* FilmModels.swift in Sources */,
 				A10000030000000000000001 /* AssetLoaders.swift in Sources */,
 				A10000120000000000000001 /* ReferenceCatalog.swift in Sources */,
+				A10000180000000000000001 /* Rms48Geometry.swift in Sources */,
 				A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */,
 				A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */,
 				A10000040000000000000001 /* MetalFilmEngine.swift in Sources */,

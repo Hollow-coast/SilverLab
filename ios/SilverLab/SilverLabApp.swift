@@ -67,10 +67,10 @@ struct SilverLabApp: App {
                     if engine.gpuName=="No Metal GPU" { outcome="IMPORTED_NO_METAL" }
                     else {
                         guard ReferenceCatalog.shared.entry("tmax100")?.rms48 != nil,
-                              let src=engine.decodeLinearTexture(from:capture,maxDim:1600),
+                              let src=engine.prepareLinearFrame(from:capture,maxDim:1600),
                               let full=engine.renderExport(capture:capture,settings:probe),
                               let cg=full.cgImage,cg.width==1728,cg.height==256,let png=full.pngData(),
-                              let _=engine.develop(linearTex:src,settings:probe,cropRect:SIMD4(0.375,0.375,0.25,0.25)),
+                              let _=engine.develop(source:src,settings:probe,cropRect:SIMD4(0.375,0.375,0.25,0.25)),
                               let afterLoupe=engine.renderExport(capture:capture,settings:probe)?.pngData(),
                               png==afterLoupe else { throw RawCaptureData.ImportError.unsupported }
                         try png.write(to:folder.appendingPathComponent("sl-result.png"),options:.atomic)
@@ -83,6 +83,30 @@ struct SilverLabApp: App {
                         guard let control=engine.renderExport(capture:capture,settings:off)?.pngData()
                             else { throw RawCaptureData.ImportError.unsupported }
                         try control.write(to:folder.appendingPathComponent("sl-control.png"),options:.atomic)
+                        // Native orientation + separate source/working sizes through the same
+                        // prepare→Metal path that Darkroom and its independent export use.
+                        let rotated=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-rms48-rotated.dng"))
+                        guard rotated.dngData != nil, MetalFilmEngine.rms48ParamsABIIsValid(),
+                              let small=engine.prepareLinearFrame(from:rotated,maxDim:191),
+                              let large=engine.prepareLinearFrame(from:rotated,maxDim:4096),
+                              small.rms48Geometry==large.rms48Geometry,
+                              small.rms48Geometry.width==256,small.rms48Geometry.height==384,
+                              max(small.texture.width,small.texture.height)<384,
+                              large.texture.width==256,large.texture.height==384,
+                              src.rms48Geometry.width==1728,src.rms48Geometry.height==256,src.texture.width<1728,
+                              let tiltedLoupe=engine.develop(source:small,settings:probe,cropRect:SIMD4(0.33,0.42,0.17,0.17)),
+                              tiltedLoupe.cgImage?.width==small.texture.width,
+                              let rotatedOn=engine.renderExport(capture:rotated,settings:probe)?.pngData(),
+                              let rotatedOff=engine.renderExport(capture:rotated,settings:off)?.pngData()
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try rotatedOn.write(to:folder.appendingPathComponent("sl-rms48-rotated-on.png"),options:.atomic)
+                        try rotatedOff.write(to:folder.appendingPathComponent("sl-rms48-rotated-off.png"),options:.atomic)
+                        let vf=small.rms48Geometry.extentUm(shortSideUm:probe.filmFormat.rms48GateShortUm)
+                        let log =
+                            "bitmap source \(src.rms48Geometry.width)x\(src.rms48Geometry.height) preview \(src.texture.width)x\(src.texture.height) export \(cg.width)x\(cg.height)\n" +
+                            "Bayer EXIF 6 source \(small.rms48Geometry.width)x\(small.rms48Geometry.height) preview \(small.texture.width)x\(small.texture.height) export \(large.texture.width)x\(large.texture.height)\n" +
+                            "logical virtual film \(vf.x)x\(vf.y) um, original geometry shared, Metal ABI passed\n"
+                        try log.write(to:folder.appendingPathComponent("sl-rms48-geometry.txt"),atomically:true,encoding:.utf8)
                         // Same production export that a tap in Darkroom uses. These use
                         // the real F-4016 material kernel, not the old grain model.
                         for (t,name) in [(Float(6),"sl-d76-6.png"),(Float(10),"sl-d76-10.png")] {

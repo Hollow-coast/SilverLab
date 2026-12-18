@@ -9,7 +9,7 @@ class ReferenceMeasurementsTest {
     private fun profile(s:FilmStock) = FilmProfileCodec.decode(s.profileId!!, File(dir,"${s.profileId}.slfp2").readBytes())
     private val crop=floatArrayOf(0f,0f,1f,1f)
     private fun make(s:DevelopmentSettings,p:FilmProfileData?,c:FloatArray=crop,w:Int=4000,h:Int=3000,table:Boolean=false)=
-        GrainField.build(s,4000,3000,c,w,h,p,table)
+        GrainField.build(s,4000,3000,c,w,h,p,table,Rms48Geometry(4000,3000))
 
     @Test fun sixReferencesUseOnlyTheirOwnManufacturerMeasurement() {
         for(stock in FilmStocks.DARKROOM_FAVORITES) {

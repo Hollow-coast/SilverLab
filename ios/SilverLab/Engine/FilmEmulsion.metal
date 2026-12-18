@@ -38,7 +38,11 @@ struct EmulsionParams {
     float3 midWarmth;
     float3 paperWhite;
     float4 cropRect; // minX, minY, spanX, spanY
+    float2 rms48FrameUm; // oriented original virtual film extent, never the working texture aspect
 };
+static_assert(__builtin_offsetof(EmulsionParams, cropRect) == 224, "Swift/Metal cropRect ABI");
+static_assert(__builtin_offsetof(EmulsionParams, rms48FrameUm) == 240, "Swift/Metal RMS48 extent ABI");
+static_assert(sizeof(EmulsionParams) == 256, "Swift/Metal EmulsionParams stride");
 
 struct Lut3DParams {
     int lutSize;
@@ -451,8 +455,7 @@ kernel void emulsionKernel(
         float lo=table[11], span=table[14]-lo;
         float ref=P.isReversal ? 1.0f-(1.0f-lo)/span : 1.0f/span;
         if (span>0.0f && ref>=0.001f && ref<=0.999f) {
-            float shortSide=float(min(inLinear.get_width(),inLinear.get_height()));
-            float2 frame=float2(inLinear.get_width(),inLinear.get_height())*(24000.0f*P.formatScale/shortSide);
+            float2 frame=P.rms48FrameUm;
             float2 footprint=frame*P.cropRect.zw/float2(outW,outH);
             float delta=rms48Residual(normD.g,ref,P.rms48*P.grainScale/span,uv*frame,footprint);
             developedD=saturate(normD+delta);

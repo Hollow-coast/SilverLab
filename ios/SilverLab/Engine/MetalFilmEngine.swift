@@ -13,6 +13,9 @@ struct RawCaptureData {
     var hp5Shutter: Hp5Shutter = .unknown
     var reportedShutterSeconds: Double? = nil
     var noiseAssessment: DngNoiseAssessment = .absent
+    // A large bitmap import may be shrunk and oriented during ImageIO thumbnail decode.
+    // Preserve geometry from the same source header before that lossy size rounding.
+    var importedBitmapGeometry: Rms48Geometry? = nil
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -43,7 +46,9 @@ struct RawCaptureData {
             kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:max(1,limit),
             kCGImageSourceShouldCacheImmediately:true]
         guard let cg=CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary) else { throw ImportError.unsupported }
-        return RawCaptureData(dngData:nil,fallbackImage:UIImage(cgImage:cg),label:"Imported Photo",reportedShutterSeconds:reported)
+        let orientation=(info[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        return RawCaptureData(dngData:nil,fallbackImage:UIImage(cgImage:cg),label:"Imported Photo",reportedShutterSeconds:reported,
+                              importedBitmapGeometry:Rms48Geometry(width:CGFloat(w),height:CGFloat(h),orientation:orientation))
     }
 
     static func importedFile(_ url:URL) throws -> RawCaptureData {
@@ -54,6 +59,11 @@ struct RawCaptureData {
               size>0, size<=maxImportBytes else { throw ImportError.tooLarge }
         return try imported(Data(contentsOf:url))
     }
+}
+
+struct PreparedLinearFrame {
+    let texture: MTLTexture
+    let rms48Geometry: Rms48Geometry
 }
 
 /// Apple Metal compute engine mirroring Android FilmGpuEngine + Lut3DRenderer (v0.38).
@@ -124,6 +134,14 @@ final class MetalFilmEngine {
         var midWarmth: SIMD3<Float>
         var paperWhite: SIMD3<Float>
         var cropRect: SIMD4<Float>
+        var rms48FrameUm: SIMD2<Float>
+    }
+
+    // Metal checks the same offsets/stride at shader compile time.
+    static func rms48ParamsABIIsValid() -> Bool {
+        MemoryLayout<EmulsionParams>.offset(of: \EmulsionParams.cropRect) == 224 &&
+        MemoryLayout<EmulsionParams>.offset(of: \EmulsionParams.rms48FrameUm) == 240 &&
+        MemoryLayout<EmulsionParams>.stride == 256
     }
 
     private struct Lut3DParams {
@@ -161,21 +179,25 @@ final class MetalFilmEngine {
     /// Never saves a preview/loupe or the settings used for an earlier frame.
     func renderExport(capture:RawCaptureData,settings:DevelopmentSettings,assumedHp5Seconds:Double? = nil) -> UIImage? {
         autoreleasepool {
-            guard let source=decodeLinearTexture(from:capture,maxDim:Self.exportMaxDimension,maxPixels:Self.exportMaxPixels) else { return nil }
-            return develop(linearTex:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
+            guard let source=prepareLinearFrame(from:capture,maxDim:Self.exportMaxDimension,maxPixels:Self.exportMaxPixels) else { return nil }
+            return develop(source:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
                            hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:assumedHp5Seconds)
         }
     }
 
     /// Decodes a Bayer RAW / ProRAW DNG into a linear RGBA16F Metal texture with ISP smoothing disabled.
-    func decodeLinearTexture(from capture: RawCaptureData, maxDim: Int, maxPixels: Int = 12_000_000) -> MTLTexture? {
-        guard let dev = device, let ctx = ciContext else { return nil }
+    func prepareLinearFrame(from capture: RawCaptureData, maxDim: Int, maxPixels: Int = 12_000_000) -> PreparedLinearFrame? {
+        guard let dev = device, let ctx = ciContext, maxDim>0, maxPixels>0 else { return nil }
         var ciImage: CIImage?
+        var original = capture.importedBitmapGeometry
 
         if let dng = capture.dngData, let rawFilter = CIRAWFilter(imageData: dng, identifierHint: nil) {
             let native=rawFilter.nativeSize
             guard native.width.isFinite,native.height.isFinite,native.width>0,native.height>0,
                   native.width*native.height<=60_000_000 else { return nil }
+            // nativeSize excludes scale and orientation. CIRAWFilter applies orientation
+            // to the decoded pixels already; swap only the metadata axes for geometry.
+            original=Rms48Geometry(width:native.width,height:native.height,orientation:rawFilter.orientation.rawValue)
             rawFilter.scaleFactor=Float(min(1,CGFloat(maxDim)/max(native.width,native.height),
                                              sqrt(CGFloat(maxPixels)/(native.width*native.height))))
             rawFilter.isDraftModeEnabled = false
@@ -192,7 +214,10 @@ final class MetalFilmEngine {
 
         guard var img = ciImage else { return nil }
         let ext = img.extent
-        guard ext.width.isFinite,ext.height.isFinite,ext.width>0,ext.height>0,maxDim>0,maxPixels>0 else {return nil}
+        guard ext.width.isFinite,ext.height.isFinite,ext.width>0,ext.height>0,
+              // A non-RAW in-app fallback without header metadata uses the selected
+              // CIImage extent before our own working-size transform.
+              let original = original ?? Rms48Geometry(width:ext.width,height:ext.height) else {return nil}
         let scale = min(1.0, CGFloat(maxDim) / max(ext.width, ext.height),
                         sqrt(CGFloat(maxPixels)/(ext.width*ext.height)))
         if scale < 1 {
@@ -211,18 +236,19 @@ final class MetalFilmEngine {
         cmd.commit()
         cmd.waitUntilCompleted()
         guard cmd.status == .completed else { return nil }
-        return tex
+        return PreparedLinearFrame(texture:tex,rms48Geometry:original)
     }
 
     func develop(
-        linearTex: MTLTexture,
+        source: PreparedLinearFrame,
         settings: DevelopmentSettings,
         cropRect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
         mcSamples: Int = 4,
         hp5Shutter: Hp5Shutter = .unknown,
         assumedHp5Seconds: Double? = nil
     ) -> UIImage? {
-        guard let dev = device, let q = queue, let pipe = emulsionPipe else { return nil }
+        guard let dev = device, let q = queue, let pipe = emulsionPipe, Self.rms48ParamsABIIsValid() else { return nil }
+        let linearTex=source.texture
         let outW = linearTex.width
         let outH = linearTex.height
 
@@ -279,7 +305,8 @@ final class MetalFilmEngine {
             shadowSplit: sc.shadowSplit,
             midWarmth: sc.midtoneWarmth,
             paperWhite: sc.paperWhite,
-            cropRect: cropRect
+            cropRect: cropRect,
+            rms48FrameUm: source.rms48Geometry.extentUm(shortSideUm:settings.filmFormat.rms48GateShortUm)
         )
 
         enc.setComputePipelineState(pipe)

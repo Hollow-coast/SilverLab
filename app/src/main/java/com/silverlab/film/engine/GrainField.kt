@@ -20,8 +20,9 @@ val DevelopmentSettings.effectiveGrainMode: GrainMode
 /** GPU ABI shared by the GLES fragment and Vulkan compute paths. */
 class GrainField private constructor(val grid: FloatArray, val model: FloatArray, val mono: Boolean) {
     companion object {
-        fun build(s: DevelopmentSettings, width: Int, height: Int, crop: FloatArray,
-                  outputWidth: Int, outputHeight: Int, profile: FilmProfileData?, tableActive: Boolean): GrainField {
+        internal fun build(s: DevelopmentSettings, width: Int, height: Int, crop: FloatArray,
+                           outputWidth: Int, outputHeight: Int, profile: FilmProfileData?, tableActive: Boolean,
+                           rms48Geometry: Rms48Geometry): GrainField {
             val stock = s.stock
             val push = s.chemicalPushStops
             val measured = stock.id == "ilford_hp5_400" && profile?.id == "hp5plus400" &&
@@ -35,9 +36,8 @@ class GrainField private constructor(val grid: FloatArray, val model: FloatArray
                 val range=c.densityMax-c.densityMin
                 val reference=(if(stock.isReversal) 1f-(1f-c.densityMin)/range else 1f/range)
                 if (range.isFinite() && range > 0f && reference in 0.001f..0.999f) {
-                    val pixelUm=gateUm/minOf(width,height)
-                    val grid=floatArrayOf(crop[0]*width*pixelUm,crop[1]*height*pixelUm,
-                        crop[2]*width*pixelUm/outputWidth,crop[3]*height*pixelUm/outputHeight)
+                    // Only the RMS48 physical grid uses the pre-resize source geometry.
+                    val grid = rms48Geometry.grid(gateUm, crop, outputWidth, outputHeight)
                     val amplitude=if(tableActive || s.grainScale<=0.02f) 0f else rms*s.grainScale/range
                     return GrainField(grid,floatArrayOf(amplitude,reference,0f,-3f),stock.isMonochrome)
                 }

@@ -92,7 +92,7 @@ func render(_ name:String,_ pbytes:Data,_ h:Float,_ rms:Float,_ grain:Float,_ op
     }}}}
     src.replace(region:region,mipmapLevel:0,withBytes:&rgb,bytesPerRow:192*16)
     let tab=pbytes.withUnsafeBytes { dev.makeBuffer(bytes:$0.baseAddress!,length:pbytes.count,options:.storageModeShared)! }
-    var p=[Float](repeating:0,count:60)
+    var p=[Float](repeating:0,count:64)
     p[2]=grain;p[7]=0.28;p[8]=0.12;p[9]=1;p[10]=0.28;p[19]=1
     let mono=name=="tmax100" || name=="hp5plus400"
     p[20]=Float(bitPattern:mono ? 1:0);p[21]=Float(bitPattern:name=="velvia50" ? 1:0)
@@ -100,6 +100,7 @@ func render(_ name:String,_ pbytes:Data,_ h:Float,_ rms:Float,_ grain:Float,_ op
     p[3]=pattern ? 1:0;p[11]=0.55;p[12]=0.66;p[40]=1;p[41]=0.6;p[42]=0.35
     p[26]=Float(bitPattern:optical ? 1:0);p[28]=0.6;p[29]=0.6;p[30]=0.6
     p[56]=0.31;p[57]=0.41;p[58]=0.02;p[59]=0.02
+    p[60]=24000;p[61]=24000 // synthetic square original frame, not the working texture dimensions
     if pattern {p[56]=0;p[57]=0;p[58]=1;p[59]=1}
     dispatch(full,192) { e in e.setTexture(src,index:0);e.setTexture(dst,index:1);e.setBuffer(tab,offset:0,index:1);e.setBytes(&p,length:p.count*4,index:0) }
     dst.getBytes(&rgb,bytesPerRow:192*16,from:region,mipmapLevel:0)
@@ -108,6 +109,61 @@ func render(_ name:String,_ pbytes:Data,_ h:Float,_ rms:Float,_ grain:Float,_ op
     return rgb
 }
 print("GPU:",dev.name)
+
+// The shipped complete shader sees the same output crop/pixel-box with different
+// *input* working textures. Uniform input removes resampling of image content.
+let staticTable=try Data(contentsOf:URL(fileURLWithPath:pieces+"/metal/kodak_tmax_100.slm1"))
+let staticBuffer=staticTable.withUnsafeBytes {
+    dev.makeBuffer(bytes:$0.baseAddress!,length:staticTable.count,options:.storageModeShared)!
+}
+func renderGeometry(_ w:Int,_ h:Int,_ extent:SIMD2<Float>,_ enabled:Bool)->[Float] {
+    let backing=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba32Float,width:w,height:h,mipmapped:false)
+    backing.storageMode = .shared; backing.usage=[.shaderRead]
+    let supplied=dev.makeTexture(descriptor:backing)!
+    let neutral=[Float](repeating:0.18,count:w*h*4)
+    neutral.withUnsafeBytes { supplied.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,
+                                              withBytes:$0.baseAddress!,bytesPerRow:w*16) }
+    var p=[Float](repeating:0,count:64)
+    p[2]=enabled ? 1 : 0; p[7]=0.28;p[8]=0.12;p[9]=1;p[10]=0.28;p[19]=1
+    p[20]=Float(bitPattern:1);p[22]=Float(bitPattern:1);p[24]=Float(bitPattern:4);p[25]=0.008
+    p[56]=0.36;p[57]=0.42;p[58]=0.12;p[59]=0.12
+    p[60]=extent.x;p[61]=extent.y
+    dispatch(full,192) { e in
+        e.setTexture(supplied,index:0);e.setTexture(dst,index:1)
+        e.setBuffer(staticBuffer,offset:0,index:1);e.setBytes(&p,length:p.count*4,index:0)
+    }
+    var rgb=[Float](repeating:0,count:192*192*4)
+    dst.getBytes(&rgb,bytesPerRow:192*16,from:region,mipmapLevel:0)
+    return stride(from:1,to:rgb.count,by:4).map { rgb[$0] }
+}
+for orientation:UInt32 in [1,3,6,8] {
+    let original=Rms48Geometry(width:1802,height:1198,orientation:orientation)!
+    let flip=orientation==6 || orientation==8
+    let wh=flip ? (510,768,1198,1802):(768,510,1802,1198)
+    for gate:Float in [18_000,24_000,56_000,102_000] {
+        let expectedLong=Double(gate)*1802.0/1198.0
+        let geometry=original.extentUm(shortSideUm:gate)
+        demand(abs(Double(geometry[flip ? 1 : 0])-expectedLong)<0.02,"RMS48 original oriented gate")
+        demand(abs(geometry[flip ? 0 : 1]-gate)<0.01,"RMS48 short gate")
+    }
+    if orientation==3 || orientation==8 {continue} // Same sizes; actual rotations also verified by the native app.
+    let extent=original.extentUm(shortSideUm:24_000)
+    let smallOn=renderGeometry(wh.0,wh.1,extent,true)
+    let smallOff=renderGeometry(wh.0,wh.1,extent,false)
+    let bigOn=renderGeometry(wh.2,wh.3,extent,true)
+    let bigOff=renderGeometry(wh.2,wh.3,extent,false)
+    let wrongExtent=Rms48Geometry(width:CGFloat(wh.0),height:CGFloat(wh.1))!.extentUm(shortSideUm:24_000)
+    let wrong=renderGeometry(wh.0,wh.1,wrongExtent,true)
+    let d1=zip(smallOn,smallOff).map { $0-$1 }
+    let d2=zip(bigOn,bigOff).map { $0-$1 }
+    let maxDelta=zip(d1,d2).map{abs($0-$1)}.max()!
+    let oldError=zip(wrong,smallOn).map{abs($0-$1)}.max()!
+    let signal=stats(d1.map(Double.init)).sd
+    demand(maxDelta<=0.000003 && signal>0.0005 && oldError>0.001,
+           "RMS48 resolution, effect and old phase positive control")
+    print("RMS48 actual full Metal; source EXIF",orientation,"working",wh,"common output 192x192 and crop",
+          "grain-on minus off SD",signal,"max resize delta",maxDelta,"old grid max delta",oldError)
+}
 for id in ids.keys.sorted() {
     guard let entry=ReferenceEntry.decode(try document(id),id:id) else { fatalError("missing "+id) }
     let bytes=try Data(contentsOf:URL(fileURLWithPath:pieces+"/metal/"+ids[id]!+".slm1"))

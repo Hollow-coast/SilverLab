@@ -264,7 +264,8 @@ class FilmGpuEngine {
 
         val grainMat = if (referenceD76) null else effSettings.tableGrain()
         val field = GrainField.build(if (referenceD76) effSettings.copy(grainScale = 0f) else effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
-            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null)
+            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null,
+            Rms48Geometry.fromSource(frame.width, frame.height, frame.rotationDegrees))
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
             buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,

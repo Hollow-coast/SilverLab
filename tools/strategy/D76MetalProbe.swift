@@ -38,7 +38,7 @@ for minute:Float in [6,7.5,8.75,10] {
         if p === density {
             enc.setBytes(&time,length:4,index:0)
         } else {
-            var params=[Float](repeating:0,count:60)
+            var params=[Float](repeating:0,count:64)
             params[20]=Float(bitPattern:1);params[27]=minute;params[58]=1;params[59]=1
             enc.setBuffer(table,offset:0,index:1)
             enc.setBytes(&params,length:params.count*4,index:0)

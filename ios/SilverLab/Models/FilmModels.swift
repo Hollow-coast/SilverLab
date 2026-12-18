@@ -19,6 +19,14 @@ enum FilmFormat: String, CaseIterable, Identifiable {
     case large45 = "4×5"
 
     var id: String { rawValue }
+    var rms48GateShortUm: Float {
+        switch self {
+        case .full35: return 24_000
+        case .halfFrame: return 18_000
+        case .square120, .medium67: return 56_000
+        case .large45: return 102_000
+        }
+    }
     var grainCellsScale: Float {
         switch self {
         case .full35: return 1.0

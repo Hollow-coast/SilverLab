@@ -8,7 +8,7 @@ class GrainFieldTest {
     private val base = DevelopmentSettings(grainScale=1f)
     private fun field(s: DevelopmentSettings, crop:FloatArray = floatArrayOf(0f,0f,1f,1f),
                       w:Int = 3600, h:Int = 2400, profile: FilmProfileData? = null, table:Boolean=false) =
-        GrainField.build(s,3600,2400,crop,w,h,profile,table)
+        GrainField.build(s,3600,2400,crop,w,h,profile,table,Rms48Geometry(3600,2400))
 
     @Test fun scannerSpectrumIsOptInAndStockSpecific() {
         val scan=base.copy(stock=FilmStocks.KODAK_VISION3_250D,grainMode=GrainMode.SCAN_16)

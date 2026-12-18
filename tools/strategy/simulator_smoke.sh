@@ -36,6 +36,19 @@ data=b''.join(b'\0'+bytes(min(230,28+118*x//w+64*((x//40+y//40)%2)+18*c) for x i
 open(sys.argv[1],'wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
 PY
 python3 tools/strategy/hp5_fixture.py "$docs" --single ten-seconds
+python3 - "$docs/hp5-ten-seconds.dng" "$docs/sl-rms48-rotated.dng" <<'PY_ROTATE'
+from pathlib import Path
+import struct, sys
+b=bytearray(Path(sys.argv[1]).read_bytes())
+assert b[:2] == b"II"
+at=struct.unpack_from("<I", b, 4)[0]
+n=struct.unpack_from("<H", b, at)[0]
+matches=[at+2+12*i+8 for i in range(n)
+         if struct.unpack_from("<HHI",b,at+2+i*12)==(274,3,1)]
+assert len(matches)==1 and struct.unpack_from("<H",b,matches[0])[0]==1
+struct.pack_into("<H",b,matches[0],6)
+Path(sys.argv[2]).write_bytes(b)
+PY_ROTATE
 python3 tools/strategy/ptc_fixture.py "$docs/c05" --metadata-only
 xcrun simctl launch "$udid" "$bid" --silverlab-smoke
 for ((i=0;i<100;i++)); do test -s "$docs/sl-result.txt" && break; sleep 1; done
@@ -47,6 +60,8 @@ case "$status" in
   IMPORTED_RENDERED)
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$out"
+    cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-rms48-rotated-on.png" "$out/sl-rms48-rotated-off.png" "RMS48 rotated Bayer" 256 384 | tee "$out/rms48-rotated-pixels.txt"
     python3 - "$out/sl-result.png" "$out/sl-export.jpg" <<'PY_CHECK' | tee "$out/export-format.txt"
 from pathlib import Path
 import struct, sys
