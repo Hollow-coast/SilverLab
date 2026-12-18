@@ -3,6 +3,9 @@ import Foundation
 
 struct RawCodeLevelsSheet: View {
     let input: RawCodeLevelsRequest
+    #if DEBUG && targetEnvironment(simulator)
+    var sfrSmokeRound=0
+    #endif
     @ObservedObject private var strings=AppStrings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var outcome: Outcome = .loading
@@ -17,6 +20,11 @@ struct RawCodeLevelsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:12) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    BayerSlantedEdgeSection(input:input,smokeRound:sfrSmokeRound,smokeDismiss:{dismiss()})
+                    #else
+                    BayerSlantedEdgeSection(input:input)
+                    #endif
                     switch outcome {
                     case .loading:
                         HStack {

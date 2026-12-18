@@ -70,6 +70,54 @@ enum BayerCodeLevels {
         }
     }
 
+    /// Direct 128² G-in-red-row crop from the same bounded, immutable DNG.
+    /// Never runs a full raster walk or reads a Core Image result.
+    static func sfrPatch(_ data: Data, checkActive: () throws -> Void = {}) throws -> SlantedEdgeSFR.Patch {
+        try readSfrPatch(data,requireUnsigned16Storage:true,checkActive:checkActive)
+    }
+
+    #if DEBUG
+    // A reader-only parity check, not a supported Files/UI profile. On the
+    // tested Apple route these packed fixtures reported extent but blank pixels.
+    static func sfrPackedReaderControl(_ data: Data) throws -> SlantedEdgeSFR.Patch {
+        try readSfrPatch(data,requireUnsigned16Storage:false,checkActive:{})
+    }
+    #endif
+
+    private static func readSfrPatch(
+        _ data: Data, requireUnsigned16Storage:Bool, checkActive: () throws -> Void
+    ) throws -> SlantedEdgeSFR.Patch {
+        do {
+            return try withPlane(data, checkActive:checkActive, forSfr:true) { reader,p in
+                guard !requireUnsigned16Storage || p.bitDepth==16 else {throw SlantedEdgeSFR.Refusal.source}
+                let side=SlantedEdgeSFR.side
+                guard p.area.width>=2*side,p.area.height>=2*side else {throw SlantedEdgeSFR.Refusal.size}
+                guard let idx=p.cfa.firstIndex(of:.greenRed) else {throw SlantedEdgeSFR.Refusal.source}
+                let x=p.area.left+(((p.area.width-2*side)/2) & ~1)
+                let y=p.area.top+(((p.area.height-2*side)/2) & ~1)
+                let sx=x+(idx%2), sy=y+(idx/2)
+                let roi=SlantedEdgeSFR.ROI(originX:x,originY:y,sampleX:sx,sampleY:sy,cfaIndex:idx,
+                    width:side,height:side,white:p.white,black:p.black[idx])
+                var words=[UInt16]()
+                words.reserveCapacity(side*side)
+                for j in 0..<side {
+                    try checkActive()
+                    let pixelY=sy+2*j
+                    let row=p.strips[pixelY/p.stripRows].lowerBound+(pixelY%p.stripRows)*p.rowBytes
+                    for i in 0..<side {
+                        let q=reader.uncompressedCode(row:row,x:sx+2*i,bits:p.bitDepth)
+                        guard Double(q)>roi.black,Int(q)<roi.white else {throw SlantedEdgeSFR.Refusal.levels}
+                        words.append(q)
+                    }
+                }
+                try checkActive()
+                return SlantedEdgeSFR.Patch(roi:roi,words:words)
+            }
+        } catch is Unavailable {
+            throw SlantedEdgeSFR.Refusal.source
+        }
+    }
+
     #if DEBUG
     // Independent QA can compare the actual bit stream in row order. Production
     // statistics use the same walker, without ever materializing a mosaic.
@@ -81,13 +129,13 @@ enum BayerCodeLevels {
     #endif
 
     private static func withPlane<T>(
-        _ data: Data, checkActive: () throws -> Void, _ body: (Reader, Layout) throws -> T
+        _ data: Data, checkActive: () throws -> Void, forSfr:Bool=false, _ body: (Reader, Layout) throws -> T
     ) throws -> T {
         try checkActive()
         guard (16...(160 * 1024 * 1024)).contains(data.count) else { throw Unavailable.storage }
         return try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             let reader = try Reader(bytes)
-            return try body(reader, reader.layout(checkActive: checkActive))
+            return try body(reader, reader.layout(checkActive:checkActive,forSfr:forSfr))
         }
     }
 
@@ -182,7 +230,7 @@ enum BayerCodeLevels {
             return false
         }
 
-        func layout(checkActive: () throws -> Void) throws -> Layout {
+        func layout(checkActive: () throws -> Void, forSfr:Bool) throws -> Layout {
             let d=try directory(u32(4),checkActive:checkActive)
             let f=d.fields
             guard d.next==0, f[330]==nil, !hasProcessedMarker(f) else { throw Unavailable.source }
@@ -195,6 +243,9 @@ enum BayerCodeLevels {
                 guard local.next==0,!hasProcessedMarker(local.fields),
                       ![256,257,258,262,273,279,330,33422,50713,50714,50717,50829].contains(where:{local.fields[$0] != nil})
                 else { throw Unavailable.source }
+                if forSfr && local.occupied.contains(where:{e in occupied.contains(where:{e.overlaps($0)})}) {
+                    throw Unavailable.source
+                }
                 exifFields=local.fields
                 occupied.append(contentsOf:local.occupied)
             }
@@ -219,6 +270,27 @@ enum BayerCodeLevels {
             guard [1,7].contains(compression), ![322,323,324,325].contains(where:{f[$0] != nil})
             else { throw Unavailable.storage }
             let sof3=(compression==7)
+            if forSfr {
+                guard !sof3 else {throw Unavailable.storage}
+                // Tighter eligibility only for the SFR ROI, not the RAW histogram.
+                let special=[255,288,289,347,50712,50715,50716,50974,50975,51008,51009,51022,51182,52547,52548]
+                if special.contains(where:{f[$0] != nil}) {throw Unavailable.transform}
+                if f[254] != nil {
+                    guard try scalar(254,[4],.source)==0 else {throw Unavailable.source}
+                }
+                if f[50718] != nil {
+                    let scale=try tag(50718,2,[5],.transform)
+                    for i in 0..<2 {
+                        let v=scale.start+8*i
+                        guard u32(v)>0,u32(v)==u32(v+4) else {throw Unavailable.transform}
+                    }
+                }
+                let nr=try tag(50935,1,[5],.transform)
+                guard u32(nr.start)==0,u32(nr.start+4)>0 else {throw Unavailable.transform}
+                let conflicting=Set(special+[254,256,257,258,259,262,273,277,278,279,330,33422,
+                    34665,50706,50713,50714,50717,50718,50829,50935])
+                if conflicting.contains(where:{exifFields[$0] != nil}) {throw Unavailable.source}
+            }
             if sof3 {
                 guard bytes.count <= 128*1024*1024, integral(version,1)>=1, f[347]==nil
                 else {throw Unavailable.storage}
@@ -332,8 +404,29 @@ enum BayerCodeLevels {
                 guard t>0,t<=1 else {throw Unavailable.declaredLevels}
                 limit=t
             }
+            if forSfr {
+                guard white>=256,limit.map({$0<1}) != true else {throw Unavailable.declaredLevels}
+            }
             return Layout(mosaicWidth:w,mosaicHeight:h,bitDepth:bits,stripRows:rows,rowBytes:rowBytes,
                           isLosslessSOF3:sof3,strips:strips,area:area,cfa:cfa,black:black,white:white,linearResponseLimit:limit)
+        }
+
+        func uncompressedCode(row: Int, x: Int, bits: Int) -> UInt16 {
+            if bits==16 {return UInt16(u16(row+2*x))}
+            return packedCode(row:row,x:x,bits:bits,mask:(1<<bits)-1)
+        }
+
+        @inline(__always)
+        func packedCode(row:Int,x:Int,bits:Int,mask:Int)->UInt16 {
+            // TIFF/DNG packed strips restart byte-aligned and MSB first each row.
+            let start=x*bits
+            let spill=(start&7)+bits
+            let addr=row+(start>>3)
+            var word=(Int(bytes[addr])<<8)|Int(bytes[addr+1])
+            let capacity:Int
+            if spill>16 {word=(word<<8)|Int(bytes[addr+2]);capacity=24}
+            else {capacity=16}
+            return UInt16((word>>(capacity-spill))&mask)
         }
 
         func walk(_ p: Layout, checkActive: () throws -> Void, visit: (Int, UInt16) throws -> Void)throws {
@@ -362,18 +455,8 @@ enum BayerCodeLevels {
                         try visit(phase+(x&1),UInt16(u16(row+2*x)))
                     }
                 } else {
-                    // Per TIFF/DNG, packed integer strips carry a byte-aligned
-                    // MSB-first stream for each row, independent of TIFF endian.
                     for x in a.left..<a.right {
-                        let start=x*bits
-                        let spill=(start&7)+bits
-                        let addr=row+(start>>3)
-                        var word=(Int(bytes[addr])<<8)|Int(bytes[addr+1])
-                        let capacity:Int
-                        if spill>16 {word=(word<<8)|Int(bytes[addr+2]);capacity=24}
-                        else {capacity=16}
-                        let q=(word>>(capacity-spill))&mask
-                        try visit(phase+(x&1),UInt16(q))
+                        try visit(phase+(x&1),packedCode(row:row,x:x,bits:bits,mask:mask))
                     }
                 }
             }
@@ -396,4 +479,18 @@ struct RawCodeLevelsRequest: Identifiable, Sendable {
         try Task.checkCancellation()
         return report
     }
+    func analyzeSlantedEdge() async throws -> SlantedEdgeSFR.Measurement {
+        try Task.checkCancellation()
+        guard let data=filesDng else {throw SlantedEdgeSFR.Refusal.source}
+        let worker=Task.detached(priority:.userInitiated) {
+            let cancel={try Task.checkCancellation()}
+            let patch=try BayerCodeLevels.sfrPatch(data,checkActive:cancel)
+            return try SlantedEdgeSFR.measure(patch,checkActive:cancel)
+        }
+        let outcome=try await withTaskCancellationHandler(operation:{try await worker.value},
+                                                            onCancel:{worker.cancel()})
+        try Task.checkCancellation()
+        return outcome
+    }
+
 }

@@ -47,6 +47,7 @@ struct DarkroomView: View {
     @State private var rawCodeSheet:RawCodeLevelsRequest?
     #if DEBUG && targetEnvironment(simulator)
     @State private var rawCodeSmokeOpened=false
+    @State private var sfrSmokeRound=0
     @State private var rawCodeSmokeSettings:DevelopmentSettings?
     @State private var rawCodeSmokeZoom:Int?
     @State private var rawCodeSmokePreview:Data?
@@ -360,7 +361,18 @@ struct DarkroomView: View {
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
         .onDisappear {colorCancellation?.cancel()}
         .onChange(of:capture.rawCodesIdentity) { _, _ in rawCodeSheet=nil }
-        .sheet(item:$rawCodeSheet,onDismiss:rawCodeDismissed) { input in RawCodeLevelsSheet(input:input).id(input.id) }
+        .sheet(item:$rawCodeSheet,onDismiss:rawCodeDismissed) { input in
+            #if DEBUG && targetEnvironment(simulator)
+            if sfrSmokeRound>0 {
+                RawCodeLevelsSheet(input:input,sfrSmokeRound:sfrSmokeRound)
+                    .id(input.id.uuidString+"-sfr-"+String(sfrSmokeRound))
+            } else {
+                RawCodeLevelsSheet(input:input).id(input.id)
+            }
+            #else
+            RawCodeLevelsSheet(input:input).id(input.id)
+            #endif
+        }
         .fileExporter(isPresented:$showFilesExporter,document:filesDocument,
                       contentTypes:[filesDocument?.type ?? .silverLabNegative],
                       defaultFilename:filesDocument?.filename ?? "SilverLab-D76",onCompletion:{ result in
@@ -503,9 +515,12 @@ struct DarkroomView: View {
                 guard generation == self.renderGeneration else {return}
                 self.developedImage=img; self.previewError=img == nil
                 #if DEBUG && targetEnvironment(simulator)
+                let smokeArgs=ProcessInfo.processInfo.arguments
+                let isSfrSmoke=smokeArgs.contains("--silverlab-sfr-smoke")
                 if img != nil,!rawCodeSmokeOpened,
-                   ProcessInfo.processInfo.arguments.contains("--silverlab-raw-levels-smoke") {
+                   smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke {
                     rawCodeSmokeOpened=true
+                    sfrSmokeRound=isSfrSmoke ? 1 : 0
                     rawCodeSmokeSettings=settings;rawCodeSmokeZoom=grainZoom
                     rawCodeSmokePreview=img?.pngData()
                     rawCodeSheet=capture.rawCodeRequest
@@ -538,10 +553,28 @@ struct DarkroomView: View {
 
     private func rawCodeDismissed() {
         #if DEBUG && targetEnvironment(simulator)
-        guard rawCodeSmokeOpened,ProcessInfo.processInfo.arguments.contains("--silverlab-raw-levels-smoke") else{return}
+        let args=ProcessInfo.processInfo.arguments
+        let sfr=args.contains("--silverlab-sfr-smoke")
+        guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr else{return}
         let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
         let unchanged=rawCodeSmokeSettings==settings && rawCodeSmokeZoom==grainZoom &&
             rawCodeSmokePreview != nil && rawCodeSmokePreview==developedImage?.pngData()
+        if sfr {
+            let round=sfrSmokeRound
+            try? (unchanged ? "SFR_CLOSED_UNCHANGED" : "SFR_CLOSE_FAILED")
+                .write(to:folder.appendingPathComponent("sl-m18-r\(round)-closed.txt"),atomically:true,encoding:.utf8)
+            if unchanged && round==1 {
+                // The first disclosure actually dismissed. Reopen the same
+                // snapshot through its real SwiftUI presentation after dismissal.
+                Task { @MainActor in
+                    do {try await Task.sleep(nanoseconds:300_000_000)} catch {return}
+                    guard sfrSmokeRound==1,rawCodeSheet==nil else {return}
+                    sfrSmokeRound=2
+                    rawCodeSheet=capture.rawCodeRequest
+                }
+            }
+            return
+        }
         try? (unchanged ? "RAW_LEVELS_CLOSED_UNCHANGED" : "RAW_LEVELS_CLOSE_FAILED")
             .write(to:folder.appendingPathComponent("sl-m14-closed.txt"),atomically:true,encoding:.utf8)
         #endif

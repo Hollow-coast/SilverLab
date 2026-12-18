@@ -57,12 +57,62 @@ func verifyPanel(_ path: String, _ type: String) throws {
     }
     print("\(type) actual SwiftUI sheet readable, no camera overlay")
 }
+// M18: independently establish a real, nonblank production file and the
+// visible e-SFR action/result. No reuse of RAW numbers as a pixel proof.
+func checkSfrRaster(_ path:String,_ expected:String) throws {
+    let dims=expected.split(separator:"x").compactMap{Int($0)}
+    let image=try read(path)
+    guard dims.count==2,dims[0]==image.width,dims[1]==image.height,
+          (200...1024).contains(image.width),(200...1024).contains(image.height)
+    else {throw Check.image}
+    let width=image.width,height=image.height
+    var rgb=[UInt8](repeating:0,count:width*height*4)
+    try rgb.withUnsafeMutableBytes { (out:UnsafeMutableRawBufferPointer) in
+        guard let cs=CGColorSpace(name:CGColorSpace.sRGB),
+              let ctx=CGContext(data:out.baseAddress,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
+                                space:cs,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+        else {throw Check.image}
+        ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
+    }
+    var colours=Set<Int>()
+    for i in stride(from:0,to:rgb.count,by:4) {
+        let a=Int(rgb[i]),b=Int(rgb[i+1]),c=Int(rgb[i+2])
+        colours.insert((a<<16)|(b<<8)|c)
+    }
+    guard colours.count>=32 else {throw Check.pixels}
+    print("Real production Darkroom",width,height,colours.count,"distinct RGB values")
+}
+
+func checkSfrPanel(_ path:String,_ type:String) throws {
+    let img=try read(path)
+    guard img.width>=600,img.height>img.width,["ready","refused","no-crossing"].contains(type)
+    else {throw Check.screenshot}
+    let request=VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages=["en-US"]
+    try VNImageRequestHandler(cgImage:img).perform([request])
+    let rows=request.results?.compactMap{$0.topCandidates(1).first?.string.lowercased()} ?? []
+    let text=rows.joined(separator:" ")
+    let compact=text.filter{!$0.isWhitespace}.replacingOccurrences(of:"sfr5o",with:"sfr50")
+        .replacingOccurrences(of:"sfr1o",with:"sfr10")
+    let resultReadable=type=="refused" ? text.contains("not measured")
+        : compact.contains("sfr50") && compact.contains("sfr10") &&
+          (type != "no-crossing" || text.contains("not reached"))
+    guard text.contains("raw levels"),!text.contains("access the camera"),
+          !text.contains("would like to access"),!text.contains("allow access"),resultReadable else {
+        fputs("Slanted-edge panel text not readable: \(text)\n",stderr)
+        throw Check.screenshot
+    }
+    print(type,"actual SwiftUI e-SFR section readable, no camera overlay")
+}
 do {
     let args=CommandLine.arguments
     guard args.count==4 else {throw Check.input}
     switch args[1] {
     case "pair":try verifyPair(args[2],args[3])
     case "panel":try verifyPanel(args[2],args[3])
+    case "sfr-raster":try checkSfrRaster(args[2],args[3])
+    case "sfr-panel":try checkSfrPanel(args[2],args[3])
     default:throw Check.input
     }
 } catch {

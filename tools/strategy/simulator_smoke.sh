@@ -110,6 +110,45 @@ case "$status" in
       "$d/so-framework-check" pair "$out/sl-m16-native$precision-full.png" "$out/sl-m16-plain$precision-full.png" \
         | tee "$out/sl-m16-$precision-bits-render-proof.txt"
     done
+    # iOS C08: the existing RAW panel runs the same button action only in this
+    # launch-specific debug route. Close and reopen against the same Files identity.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sfr_fixture.py fixtures "$docs"
+    cp "$docs/sl-m18-oracle.json" "$out/"
+    for mode in vertical sharp black flat; do
+      prefix="sl-m18-$mode"
+      rm -f "$docs/sl-m18-error.txt" "$docs/sl-m18-full.png" "$docs/sl-m18-owned.txt" \
+        "$docs"/sl-m18-r{1,2}-{visible.json,close.mock,closed.txt}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-sfr-smoke "$mode"
+      for round in 1 2; do
+        run_marker="sl-m18-r$round"
+        for ((i=0;i<70;i++)); do
+          test -s "$docs/$run_marker-visible.json" && break
+          if [[ -s "$docs/sl-m18-error.txt" ]]; then cat "$docs/sl-m18-error.txt" >&2; exit 1; fi
+          sleep 1
+        done
+        cp "$docs/$run_marker-visible.json" "$out/$prefix-r$round-visible.json"
+        cp "$docs/sl-m18-owned.txt" "$out/$prefix-owned.txt"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sfr_fixture.py verify "$out/sl-m18-oracle.json" \
+          "$out/$prefix-r$round-visible.json" "$out/$prefix-owned.txt" "$mode" | tee "$out/$prefix-r$round-proof.txt"
+        if [[ "$round" == 1 ]]; then
+          panel=ready
+          case "$mode" in sharp) panel=no-crossing;; black|flat) panel=refused;; esac
+          xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+          "$d/so-framework-check" sfr-panel "$out/$prefix-panel.png" "$panel" | tee "$out/$prefix-screen-proof.txt"
+        fi
+        touch "$docs/$run_marker-close.mock"
+        for ((i=0;i<25;i++)); do test -s "$docs/$run_marker-closed.txt" && break; sleep 1; done
+        cp "$docs/$run_marker-closed.txt" "$out/$prefix-r$round-closed.txt"
+        test "$(cat "$out/$prefix-r$round-closed.txt")" = SFR_CLOSED_UNCHANGED
+      done
+      cmp "$out/$prefix-r1-visible.json" "$out/$prefix-r2-visible.json"
+      cp "$docs/sl-m18-full.png" "$out/$prefix-full.png"
+      cp "$docs/$prefix.dng" "$out/"
+      expected=371x333
+      case "$mode" in sharp|black) expected=333x371;; esac
+      "$d/so-framework-check" sfr-raster "$out/$prefix-full.png" "$expected" | tee "$out/$prefix-render-proof.txt"
+    done
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"

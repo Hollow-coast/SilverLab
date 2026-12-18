@@ -89,6 +89,30 @@ struct SilverLabApp: App {
                     }
                     return
                 }
+                if let index=arguments.firstIndex(of:"--silverlab-sfr-smoke") {
+                    let n=index+1
+                    guard n<arguments.count,["vertical","sharp","black","flat"].contains(arguments[n])
+                    else {return}
+                    do {
+                        let url=folder.appendingPathComponent("sl-m18-"+arguments[n]+".dng")
+                        let c=try RawCaptureData.importedFile(url)
+                        let original=try Data(contentsOf:url)
+                        guard let raw=c.rawCodeRequest.filesDng,raw==original
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+                        model.grainScale=0;model.halationScale=0
+                        guard let full=MetalFilmEngine.shared.renderExport(capture:c,settings:model)?.pngData()
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try full.write(to:folder.appendingPathComponent("sl-m18-full.png"),options:.atomic)
+                        let hash=SHA256.hash(data:raw).map{String(format:"%02x",$0)}.joined()
+                        try hash.write(to:folder.appendingPathComponent("sl-m18-owned.txt"),atomically:true,encoding:.utf8)
+                        settings=model;currentCapture=c;showSplash=false
+                    } catch {
+                        try? "SFR fixture Files import failed".write(to:folder.appendingPathComponent("sl-m18-error.txt"),
+                                                                     atomically:true,encoding:.utf8)
+                    }
+                    return
+                }
                 guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)

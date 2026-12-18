@@ -19,8 +19,10 @@
 		A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000210000000000000001 /* LinearTransmissionPNG.swift */; };
 		A10000220000000000000001 /* ColorPrintMaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000220000000000000001 /* ColorPrintMaster.swift */; };
 		A10000240000000000000001 /* RawCodeLevelsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000240000000000000001 /* RawCodeLevelsSheet.swift */; };
+		A10000270000000000000001 /* BayerSlantedEdgeSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000270000000000000001 /* BayerSlantedEdgeSection.swift */; };
 		A10000230000000000000001 /* BayerCodeLevels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000230000000000000001 /* BayerCodeLevels.swift */; };
 		A10000250000000000000001 /* StrictBayerSOF3.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000250000000000000001 /* StrictBayerSOF3.swift */; };
+		A10000260000000000000001 /* SlantedEdgeSFR.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000260000000000000001 /* SlantedEdgeSFR.swift */; };
 		A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000001 /* Hp5Reciprocity.swift */; };
 		A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000140000000000000001 /* DngNoiseAssessment.swift */; };
 		A10000040000000000000001 /* MetalFilmEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* MetalFilmEngine.swift */; };
@@ -46,8 +48,10 @@
 		F10000210000000000000001 /* LinearTransmissionPNG.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/LinearTransmissionPNG.swift; sourceTree = "<group>"; };
 		F10000220000000000000001 /* ColorPrintMaster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/ColorPrintMaster.swift; sourceTree = "<group>"; };
 		F10000240000000000000001 /* RawCodeLevelsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/RawCodeLevelsSheet.swift; sourceTree = "<group>"; };
+		F10000270000000000000001 /* BayerSlantedEdgeSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/BayerSlantedEdgeSection.swift; sourceTree = "<group>"; };
 		F10000230000000000000001 /* BayerCodeLevels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/BayerCodeLevels.swift; sourceTree = "<group>"; };
 		F10000250000000000000001 /* StrictBayerSOF3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/StrictBayerSOF3.swift; sourceTree = "<group>"; };
+		F10000260000000000000001 /* SlantedEdgeSFR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/SlantedEdgeSFR.swift; sourceTree = "<group>"; };
 		F10000130000000000000001 /* Hp5Reciprocity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Hp5Reciprocity.swift; sourceTree = "<group>"; };
 		F10000140000000000000001 /* DngNoiseAssessment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/DngNoiseAssessment.swift; sourceTree = "<group>"; };
 		F10000040000000000000001 /* MetalFilmEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/MetalFilmEngine.swift; sourceTree = "<group>"; };
@@ -86,8 +90,10 @@
 				F10000210000000000000001 /* LinearTransmissionPNG.swift */,
 				F10000220000000000000001 /* ColorPrintMaster.swift */,
 				F10000240000000000000001 /* RawCodeLevelsSheet.swift */,
+				F10000270000000000000001 /* BayerSlantedEdgeSection.swift */,
 				F10000230000000000000001 /* BayerCodeLevels.swift */,
 				F10000250000000000000001 /* StrictBayerSOF3.swift */,
+				F10000260000000000000001 /* SlantedEdgeSFR.swift */,
 				F10000130000000000000001 /* Hp5Reciprocity.swift */,
 				F10000140000000000000001 /* DngNoiseAssessment.swift */,
 				F10000040000000000000001 /* MetalFilmEngine.swift */,
@@ -187,8 +193,10 @@
 				A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */,
 				A10000220000000000000001 /* ColorPrintMaster.swift in Sources */,
 				A10000240000000000000001 /* RawCodeLevelsSheet.swift in Sources */,
+				A10000270000000000000001 /* BayerSlantedEdgeSection.swift in Sources */,
 				A10000230000000000000001 /* BayerCodeLevels.swift in Sources */,
 				A10000250000000000000001 /* StrictBayerSOF3.swift in Sources */,
+				A10000260000000000000001 /* SlantedEdgeSFR.swift in Sources */,
 				A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */,
 				A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */,
 				A10000040000000000000001 /* MetalFilmEngine.swift in Sources */,
