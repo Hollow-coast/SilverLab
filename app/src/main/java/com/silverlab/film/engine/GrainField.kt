@@ -37,7 +37,10 @@ class GrainField private constructor(val grid: FloatArray, val model: FloatArray
             if (rms != null && profile != null) {
                 val c=profile.curveForChannel(if(stock.isMonochrome) 0 else 1)
                 val range=c.densityMax-c.densityMin
-                val reference=(if(stock.isReversal) 1f-(1f-c.densityMin)/range else 1f/range)
+                // Both RMS4 references are net D=1. Velvia's reversal turns the
+                // normalized axis around; do not subtract fog from the net target.
+                val netReference = 1f / range
+                val reference = if (stock.isReversal) 1f - netReference else netReference
                 if (range.isFinite() && range > 0f && reference in 0.001f..0.999f) {
                     // Only the RMS48 physical grid uses the pre-resize source geometry.
                     val grid = rms48Geometry.grid(gateUm, crop, outputWidth, outputHeight)

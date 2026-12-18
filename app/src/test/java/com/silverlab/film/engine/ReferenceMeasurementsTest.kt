@@ -22,7 +22,14 @@ class ReferenceMeasurementsTest {
                 val c=p.curveForChannel(if(stock.isMonochrome) 0 else 1)
                 val range=c.densityMax-c.densityMin
                 assertEquals(if(stock.isMonochrome) 0.008f else 0.009f,rms.model[0]*range,1e-6f)
-                assertEquals(1f,if(stock.isReversal) c.densityMin+(1-rms.model[1])*range else rms.model[1]*range,1e-5f)
+                val netDensity = (if (stock.isReversal) 1f - rms.model[1] else rms.model[1]) * range
+                assertEquals(1f, netDensity, 1e-5f)
+                if (stock.isReversal) {
+                    // AF3-0221E2 p.7 §17: absolute density is Dmin+1, not D=1.
+                    assertTrue(c.densityMin > 0.05f)
+                    assertEquals(c.densityMin + 1f, c.densityMin + netDensity, 1e-5f)
+                    assertNotEquals(1f, c.densityMin + netDensity, 0.01f)
+                }
                 assertEquals(0f,make(s,p,table=true).model[0],0f)
                 assertEquals(0f,make(s.copy(grainScale=0f),p).model[0],0f)
                 assertEquals(1.5f*rms.model[0],make(s.copy(grainScale=1.5f),p).model[0],1e-7f)
