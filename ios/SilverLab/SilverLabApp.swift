@@ -47,6 +47,10 @@ struct SilverLabApp: App {
                     projectionPrintSmoke(folder:folder)
                     return
                 }
+                if arguments.contains("--silverlab-color16-smoke") {
+                    colorMasterSmoke(folder:folder)
+                    return
+                }
                 guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
@@ -310,6 +314,47 @@ struct SilverLabApp: App {
             try "VISION500T_2383_PROJECTION_RENDERED".write(to:result,atomically:true,encoding:.utf8)
         } catch {
             try? "VISION500T_2383_PROJECTION_FAILED".write(to:result,atomically:true,encoding:.utf8)
+        }
+    }
+
+    @MainActor private func colorMasterSmoke(folder:URL) {
+        let result=folder.appendingPathComponent("sl-color16-status.txt")
+        let engine=MetalFilmEngine.shared
+        do {
+            var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+            model.grainScale=0;model.halationScale=0;model.conservativeOptics=true
+            var post=model;post.outputLutId="olut_D12_sk"
+            func raw(_ orientation:Int)throws->RawCaptureData {
+                let c=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-color16-o\(orientation).dng"))
+                guard c.bayerOrigin == .structuralFiles,ColorPrintMaster.accepts(c,model)
+                else {throw ColorPrintMasterError.unsupportedSource}
+                return c
+            }
+            func export(_ c:RawCaptureData,_ settings:DevelopmentSettings,_ suffix:String)throws->URL {
+                let stage=try engine.renderColorMaster(capture:c,settings:settings)
+                let target=folder.appendingPathComponent("sl-color16-"+suffix+".png")
+                try DarkroomFilesDocument.colorWrapper(stage).write(to:target,options:.atomic,originalContentsURL:nil)
+                withExtendedLifetime(stage) {}
+                return target
+            }
+            let c=try raw(1),c6=try raw(6),c8=try raw(8)
+            let full=try export(c,model,"o1")
+            let _=try export(c6,model,"o6")
+            let _=try export(c8,model,"o8")
+            let _=try export(c,post,"o1-post")
+            guard let preview=engine.prepareLinearFrame(from:c,maxDim:193),
+                  engine.develop(source:preview,settings:model,cropRect:SIMD4(0.34,0.42,0.25,0.25)) != nil,
+                  let old=engine.renderExport(capture:c,settings:model),
+                  old.cgImage?.width==384,old.cgImage?.height==256,old.cgImage?.bitsPerComponent==8,
+                  let jpeg=engine.jpegForExport(image:old,reportedShutter:nil,reciprocity:nil)
+            else {throw ColorPrintMasterError.gpuFailure}
+            let after=try export(c,model,"o1-after-loupe")
+            guard try Data(contentsOf:full)==Data(contentsOf:after) else {throw ColorPrintMasterError.gpuFailure}
+            try jpeg.write(to:folder.appendingPathComponent("sl-color16-legacy.jpg"),options:.atomic)
+            settings=model;currentCapture=c;showSplash=false
+            try "S_RGB16_FILES_RENDERED".write(to:result,atomically:true,encoding:.utf8)
+        } catch {
+            try? "S_RGB16_FILES_FAILED: \(error)".write(to:result,atomically:true,encoding:.utf8)
         }
     }
 

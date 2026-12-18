@@ -6,6 +6,9 @@ import UIKit
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Capture provenance for precision exports, independent of the selected grain model.
+enum BayerOriginalOrigin {case unverified, structuralFiles, singleShotCamera}
+
 struct RawCaptureData {
     let dngData: Data?
     let fallbackImage: UIImage?
@@ -18,6 +21,7 @@ struct RawCaptureData {
     var importedBitmapGeometry: Rms48Geometry? = nil
     var archivedNegative: NegativeDisplay? = nil
     var rms48Phases: Rms48Phases? = nil
+    var bayerOrigin:BayerOriginalOrigin = .unverified
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
@@ -37,9 +41,11 @@ struct RawCaptureData {
             guard Int64(w)*Int64(h)<=60_000_000, CIRAWFilter(imageData:bytes,identifierHint:type as String) != nil else { throw ImportError.unsupported }
             let singleCfa = Hp5Reciprocity.isUnverifiedBayerDng(bytes)
             let shutter = singleCfa ? Hp5Shutter(source:.importedCfaUnverified,reportedSeconds:reported):.unknown
+            let verifiedBytes=originalRawContainer && singleCfa
             return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW",
                                   hp5Shutter:shutter,reportedShutterSeconds:reported,noiseAssessment:DngNoiseAssessment.inspect(bytes),
-                                  rms48Phases:(originalRawContainer && singleCfa) ? Rms48Phases.fromOriginalContainer(bytes):nil)
+                                  rms48Phases:verifiedBytes ? Rms48Phases.fromOriginalContainer(bytes):nil,
+                                  bayerOrigin:verifiedBytes ? .structuralFiles : .unverified)
         }
         // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
         let longest=max(w,h)
@@ -106,6 +112,10 @@ final class MetalFilmEngine {
     private var lut3dPipe: MTLComputePipelineState?
     private var d76ArchivePipe: MTLComputePipelineState?
     private var sampledPrintPipe: MTLComputePipelineState?
+    private var colorProbeWrite:MTLComputePipelineState?
+    private var colorProbeCopy:MTLComputePipelineState?
+    private let colorProbeLock=NSLock()
+    private var colorPrecisionVerified=false
     private struct PrintResources {
         let tables:EnduraPaperTextures
         let profile:MTLBuffer
@@ -234,6 +244,12 @@ final class MetalFilmEngine {
                 if let archiveFn=lib.makeFunction(name:"d76ArchiveDensityKernel") {
                     self.d76ArchivePipe=try? dev.makeComputePipelineState(function:archiveFn)
                 }
+                if let fn=lib.makeFunction(name:"colorMasterProbeWrite") {
+                    self.colorProbeWrite=try? dev.makeComputePipelineState(function:fn)
+                }
+                if let fn=lib.makeFunction(name:"colorMasterProbeCopy") {
+                    self.colorProbeCopy=try? dev.makeComputePipelineState(function:fn)
+                }
                 // Historical M5 entry name; both verified print pairs use this identical math.
                 if let printFn=lib.makeFunction(name:"emulsionEnduraPaperKernel") {
                     self.sampledPrintPipe=try? dev.makeComputePipelineState(function:printFn)
@@ -255,6 +271,66 @@ final class MetalFilmEngine {
             return develop(source:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
                            hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:assumedHp5Seconds)
         }
+    }
+
+    /// Explicit positive 16-bit export. No UIImage or legacy target can reach its encoder.
+    func renderColorMaster(capture:RawCaptureData,settings:DevelopmentSettings,
+                           checkActive:() throws->Void = {})throws->StagedPNG {
+        guard ColorPrintMaster.accepts(capture,settings) else {throw ColorPrintMasterError.unsupportedSource}
+        try checkActive()
+        try qualifyColorPrecision(checkActive:checkActive)
+        let final=try autoreleasepool {
+            guard let source=prepareLinearFrame(from:capture,maxDim:ColorPrintMaster.maxDimension,
+                                                maxPixels:ColorPrintMaster.maxPixels),
+                  source.texture.pixelFormat == .rgba16Float
+            else {throw ColorPrintMasterError.unsupportedSource}
+            return try developedTexture(source:source,settings:settings,cropRect:SIMD4(0,0,1,1),mcSamples:4,
+                                        hp5Shutter:capture.hp5Shutter,assumedHp5Seconds:nil,
+                                        strict16:true,checkActive:checkActive)
+        }
+        guard let queue else {throw ColorPrintMasterError.gpuFailure}
+        let readback=try ColorMasterReadback(final,queue:queue)
+        return try StagedPNG(prefix:"SilverLabColor16-",filename:"SilverLab-Color-sRGB-16.png",checkActive:checkActive) { file in
+            try StreamingPNG16.write(width:readback.width,height:readback.height,layout:.encodedSRGB,to:file,
+                                     checkActive:checkActive) { y,row in
+                try readback.fill(y,into:&row,checkActive:checkActive)
+            }
+        }
+    }
+
+    private func qualifyColorPrecision(checkActive:() throws->Void)throws {
+        colorProbeLock.lock()
+        defer {colorProbeLock.unlock()}
+        try checkActive()
+        if colorPrecisionVerified {return}
+        let width=96
+        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:ColorPrintMaster.pixelFormat,
+                                                          width:width,height:1,mipmapped:false)
+        desc.storageMode = .private;desc.usage=[.shaderRead,.shaderWrite]
+        guard let device,let queue,let colorProbeWrite,let colorProbeCopy,
+              let front=device.makeTexture(descriptor:desc),let end=device.makeTexture(descriptor:desc),
+              front.pixelFormat==ColorPrintMaster.pixelFormat,end.pixelFormat==ColorPrintMaster.pixelFormat,
+              let cmd=queue.makeCommandBuffer(),let a=cmd.makeComputeCommandEncoder()
+        else {throw ColorPrintMasterError.unsupportedGPU}
+        let dims=MTLSize(width:width,height:1,depth:1),group=MTLSize(width:32,height:1,depth:1)
+        a.setComputePipelineState(colorProbeWrite);a.setTexture(front,index:0)
+        a.dispatchThreads(dims,threadsPerThreadgroup:group);a.endEncoding()
+        guard let b=cmd.makeComputeCommandEncoder() else {throw ColorPrintMasterError.unsupportedGPU}
+        b.setComputePipelineState(colorProbeCopy);b.setTexture(front,index:0);b.setTexture(end,index:1)
+        b.dispatchThreads(dims,threadsPerThreadgroup:group);b.endEncoding()
+        cmd.commit();cmd.waitUntilCompleted()
+        guard cmd.status == .completed else {throw ColorPrintMasterError.unsupportedGPU}
+        let readback=try ColorMasterReadback(end,queue:queue)
+        var row=[UInt8](repeating:0,count:1+6*width)
+        try readback.fill(0,into:&row,checkActive:checkActive)
+        for x in 0..<width {
+            let r=(x*487+19)%65536,g=(x*137+431)%65536
+            for (c,expected) in [r,g,65535-r].enumerated() {
+                let actual=Int(row[1+6*x+2*c])*256+Int(row[2+6*x+2*c])
+                guard actual==expected else {throw ColorPrintMasterError.wrongPrecision}
+            }
+        }
+        colorPrecisionVerified=true
     }
 
     /// Full-frame, independent of the current preview/loupe and output format.
@@ -355,26 +431,48 @@ final class MetalFilmEngine {
         hp5Shutter: Hp5Shutter = .unknown,
         assumedHp5Seconds: Double? = nil
     ) -> UIImage? {
-        guard let dev = device, let q = queue, let pipe = emulsionPipe, Self.rms48ParamsABIIsValid() else { return nil }
+        guard let final=try? developedTexture(source:source,settings:settings,cropRect:cropRect,mcSamples:mcSamples,
+                                             hp5Shutter:hp5Shutter,assumedHp5Seconds:assumedHp5Seconds,
+                                             strict16:false,checkActive:{}) else {return nil}
+        return textureToUIImage(final)
+    }
+
+    private func developedTexture(source:PreparedLinearFrame,settings:DevelopmentSettings,cropRect:SIMD4<Float>,
+                                  mcSamples:Int,hp5Shutter:Hp5Shutter,assumedHp5Seconds:Double?,
+                                  strict16:Bool,checkActive:() throws->Void)throws->MTLTexture {
+        try checkActive()
+        guard let dev=device,let q=queue,let pipe=emulsionPipe,Self.rms48ParamsABIIsValid()
+        else {throw ColorPrintMasterError.gpuFailure}
         let linearTex=source.texture
         let outW = linearTex.width
         let outH = linearTex.height
 
-        let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH, mipmapped: false)
+        let expected = strict16 ? ColorPrintMaster.pixelFormat : .rgba8Unorm
+        let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:expected,width:outW,height:outH,mipmapped:false)
+        if strict16 {outDesc.storageMode = .private}
         outDesc.usage = [.shaderRead, .shaderWrite]
         let sampled = settings.eligibleSampledPrint.flatMap { resources(for:$0) }
         guard let profile=sampled?.profile ?? profiles[settings.stock.id] else {
             NSLog("Missing or invalid SilverLab Metal profile for %@", settings.stock.id)
-            return nil
+            throw ColorPrintMasterError.unsupportedSource
         }
-        guard let stage1Tex = dev.makeTexture(descriptor: outDesc),
-              let cmd = q.makeCommandBuffer(),
-              let enc = cmd.makeComputeCommandEncoder() else { return nil }
 
         let s = settings.stock
         let sc=settings.effectiveScanner(sampledPrintActive:sampled != nil)
         let (lutTex, lutSize, grainMat) = (!settings.displaysNegative && lut3dPipe != nil)
             ? resolveOutputLut(settings: settings) : (nil, 0, nil)
+        if strict16 {
+            if settings.outputLutId?.isEmpty == false && (lutTex==nil || lutSize<2) {
+                throw ColorPrintMasterError.missingOutputLUT
+            }
+            if settings.grainMode == .table && settings.grainScale>0.02 && grainMat==nil {
+                throw ColorPrintMasterError.missingOutputLUT
+            }
+        }
+        guard let stage1Tex=dev.makeTexture(descriptor:outDesc) else {throw ColorPrintMasterError.gpuFailure}
+        if strict16 && stage1Tex.pixelFormat != ColorPrintMaster.pixelFormat {throw ColorPrintMasterError.wrongPrecision}
+        guard let cmd=q.makeCommandBuffer(),let enc=cmd.makeComputeCommandEncoder()
+        else {throw ColorPrintMasterError.gpuFailure}
         let hp5EV=Hp5Reciprocity.resolve(profileID:s.profileId,enabled:settings.hp5Reciprocity,
                                         shutter:hp5Shutter,assumed:assumedHp5Seconds)?.deltaEv ?? 0
         var params = EmulsionParams(
@@ -428,7 +526,7 @@ final class MetalFilmEngine {
         } else if params.rms48>0,params.grainScale>0.02,params.d76Minutes<=0,
                   let seeded=rms48V1Pipe,let phases=source.rms48Phases {
             enc.setComputePipelineState(seeded)
-            phases.words.withUnsafeBytes { b in
+            phases.words.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
                 precondition(b.count==128) // V1, eight FP32 vec4 blocks
                 enc.setBytes(b.baseAddress!,length:b.count,index:2)
             }
@@ -447,8 +545,18 @@ final class MetalFilmEngine {
         var finalTex = stage1Tex
 
         // Optional post-sRGB Output 3D LUT + latent table grain
-        if !settings.displaysNegative, let lutPipe = lut3dPipe {
-            if lutTex != nil || grainMat != nil, let lutOut = dev.makeTexture(descriptor: outDesc), let enc2 = cmd.makeComputeCommandEncoder() {
+        if !settings.displaysNegative,(lutTex != nil || grainMat != nil) {
+            if let lutPipe=lut3dPipe,let lutOut=dev.makeTexture(descriptor:outDesc) {
+                if strict16 && (stage1Tex.pixelFormat != ColorPrintMaster.pixelFormat ||
+                                lutOut.pixelFormat != ColorPrintMaster.pixelFormat) {
+                    throw ColorPrintMasterError.wrongPrecision
+                }
+                guard let enc2=cmd.makeComputeCommandEncoder() else {
+                    if strict16 {throw ColorPrintMasterError.gpuFailure}
+                    cmd.commit();cmd.waitUntilCompleted()
+                    guard cmd.status == .completed else {throw ColorPrintMasterError.gpuFailure}
+                    return finalTex
+                }
                 let gm = grainMat ?? [Float](repeating: 0, count: 9)
                 var lp = Lut3DParams(
                     lutSize: Int32(lutSize),
@@ -467,13 +575,18 @@ final class MetalFilmEngine {
                 enc2.dispatchThreads(grid, threadsPerThreadgroup: tg)
                 enc2.endEncoding()
                 finalTex = lutOut
+            } else if strict16 {
+                throw ColorPrintMasterError.gpuFailure
             }
         }
 
+        try checkActive()
         cmd.commit()
         cmd.waitUntilCompleted()
-        guard cmd.status == .completed else { return nil }
-        return textureToUIImage(finalTex)
+        guard cmd.status == .completed else {throw ColorPrintMasterError.gpuFailure}
+        try checkActive()
+        if strict16 && finalTex.pixelFormat != ColorPrintMaster.pixelFormat {throw ColorPrintMasterError.wrongPrecision}
+        return finalTex
     }
 
     private func resolveOutputLut(settings: DevelopmentSettings) -> (MTLTexture?, Int, [Float]?) {

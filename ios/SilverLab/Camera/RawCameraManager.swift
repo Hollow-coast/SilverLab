@@ -162,7 +162,8 @@ extension RawCameraManager: AVCapturePhotoCaptureDelegate {
                 dngData:isRaw ? data:nil,fallbackImage:isRaw ? nil:UIImage(data:data),
                 label:label,hp5Shutter:shutter,reportedShutterSeconds:exposure,
                 noiseAssessment:isRaw ? DngNoiseAssessment.inspect(data):.absent,
-                rms48Phases:actualBayer ? Rms48Phases.fromOriginalContainer(data):nil
+                rms48Phases:actualBayer ? Rms48Phases.fromOriginalContainer(data):nil,
+                bayerOrigin:actualBayer ? .singleShotCamera : .unverified
             )
             DispatchQueue.main.async {cb?(.success(capture))}
         }

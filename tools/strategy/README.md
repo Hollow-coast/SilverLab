@@ -52,7 +52,7 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 
 [C11 closed 1D reaction–diffusion](REACTION_DIFFUSION.md): dimensionless developer/product balance and reproducible adjacency controls; no calibrated kinetics or app filter.
 
-[Android print-master export](HIBIT_EXPORT.md): verified float/half readback, no silent RGBA8 promotion, and separate honest JPEG on iOS.
+[Android print-master export](HIBIT_EXPORT.md): verified float/half readback, no silent RGBA8 promotion, without changing the separate iOS Photos exporter.
 
 [RMS48 frame geometry](RMS48_GEOMETRY.md): same original film-field coordinates across working sizes and both Android/iOS render paths.
 
@@ -63,3 +63,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [Portable T-Max/D-76 negative](D76_NEGATIVE.md): bounded SLD1, exact density units and cross-platform local import/export.
 
 [iOS Vision3 500T → Kodak 2383](VISION2383_PRINT.md): opt-in projection C1+C2, verified shared cube/H&D sources, and existing analytic fallback.
+
+[iOS color PNG16 print master](COLOR_PRINT_MASTER.md): strict high-bit sRGB Files export from an eligible native-looking Bayer positive, separate from ordinary JPEG and linear Gray16.

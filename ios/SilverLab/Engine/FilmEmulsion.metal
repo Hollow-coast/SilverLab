@@ -683,6 +683,17 @@ kernel void emulsionEnduraPaperKernel(
     outSrgb.write(float4(saturate(linearToSrgb(print.linearReflection)),1.0f),gid);
 }
 
+// Non-image runtime target qualification. The production emulsion and LUT
+// arithmetic are unchanged; these two tiny dispatches verify write/read precision.
+kernel void colorMasterProbeWrite(texture2d<float,access::write> out [[texture(0)]],uint i [[thread_position_in_grid]]) {
+    float2 code=float2((i*487u+19u)%65536u,(i*137u+431u)%65536u)/65535.0f;
+    out.write(float4(code,1.0f-code.x,1.0f),uint2(i,0));
+}
+kernel void colorMasterProbeCopy(texture2d<float,access::read> source [[texture(0)]],
+                                 texture2d<float,access::write> out [[texture(1)]],uint i [[thread_position_in_grid]]) {
+    out.write(source.read(uint2(i,0)),uint2(i,0));
+}
+
 // Exact 6-tetrahedron tetrahedral interpolation on Metal texture3d (post-sRGB Output 3D LUT)
 static inline float3 sampleTetrahedral3D(texture3d<float, access::read> lut, float3 rgb, int size) {
     float n1 = float(size - 1);

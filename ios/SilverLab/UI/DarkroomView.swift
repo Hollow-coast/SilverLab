@@ -2,6 +2,26 @@ import Metal
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// One system presenter for the existing D-76 archive and new color master.
+enum DarkroomFilesDocument:FileDocument {
+    case density(NegativeFile)
+    case color(StagedPNG)
+
+    static var readableContentTypes:[UTType] {[.silverLabNegative,.png]}
+    var type:UTType {isColor ? .png : .silverLabNegative}
+    var filename:String {isColor ? "SilverLab-Color-sRGB-16" : "SilverLab-D76"}
+    var isColor:Bool {if case .color=self {return true};return false}
+
+    init(configuration:ReadConfiguration)throws {throw CocoaError(.fileReadUnsupportedScheme)}
+    func fileWrapper(configuration:WriteConfiguration)throws->FileWrapper {
+        switch self {
+        case .density(let document): return try document.fileWrapper(configuration:configuration)
+        case .color(let file):return try Self.colorWrapper(file)
+        }
+    }
+    static func colorWrapper(_ file:StagedPNG)throws->FileWrapper { try FileWrapper(url:file.file,options:[]) }
+}
+
 struct DarkroomView: View {
     let capture: RawCaptureData
     @Binding var settings: DevelopmentSettings
@@ -21,8 +41,9 @@ struct DarkroomView: View {
     private static let renderer = DispatchQueue(label: "org.silverlab.darkroom.render", qos: .userInitiated)
     @State private var saveBanner: String?
     @State private var isExporting=false
-    @State private var negativeFile:NegativeFile?
-    @State private var showNegativeExporter=false
+    @State private var filesDocument:DarkroomFilesDocument?
+    @State private var showFilesExporter=false
+    @State private var colorCancellation:ColorMasterCancellation?
 
     private let amber = Color(red: 0.91, green: 0.55, blue: 0.31)
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
@@ -310,7 +331,8 @@ struct DarkroomView: View {
             #if DEBUG && targetEnvironment(simulator)
             let launch=ProcessInfo.processInfo.arguments
             if (settings.requestsSampledEndura && launch.contains("--silverlab-smoke")) ||
-               (settings.requestedSampledPrint == .projection2383 && launch.contains("--silverlab-projection-smoke")) {
+               (settings.requestedSampledPrint == .projection2383 &&
+                (launch.contains("--silverlab-projection-smoke") || launch.contains("--silverlab-color16-smoke"))) {
                 activeTab=2
             }
             #endif
@@ -319,14 +341,24 @@ struct DarkroomView: View {
         .onChange(of: settings) { _, _ in renderCurrent() }
         .onChange(of: assumedHp5Seconds) { _, _ in renderCurrent() }
         .onChange(of: grainZoom) { _, _ in renderCurrent() }
-        .fileExporter(isPresented:$showNegativeExporter,document:negativeFile,contentTypes:[.silverLabNegative],
-                      defaultFilename:"SilverLab-D76",onCompletion:{ result in
-            negativeFile=nil
-            switch result {
-            case .success:saveBanner=strings.tr("Density negative saved in Files","Негатив плотности сохранён в «Файлах»")
-            case .failure:saveBanner=strings.tr("Could not save the density negative.","Не удалось сохранить негатив плотности.")
+        .onDisappear {colorCancellation?.cancel()}
+        .fileExporter(isPresented:$showFilesExporter,document:filesDocument,
+                      contentTypes:[filesDocument?.type ?? .silverLabNegative],
+                      defaultFilename:filesDocument?.filename ?? "SilverLab-D76",onCompletion:{ result in
+            let color=filesDocument?.isColor == true
+            filesDocument=nil
+            if color {
+                switch result {
+                case .success:saveBanner=strings.tr("16-bit color PNG saved in Files","Цветной PNG 16 бит сохранён в «Файлах»")
+                case .failure:saveBanner=strings.tr("Could not save the 16-bit color PNG.","Не удалось сохранить цветной PNG 16 бит.")
+                }
+            } else {
+                switch result {
+                case .success:saveBanner=strings.tr("Density negative saved in Files","Негатив плотности сохранён в «Файлах»")
+                case .failure:saveBanner=strings.tr("Could not save the density negative.","Не удалось сохранить негатив плотности.")
+                }
             }
-        },onCancellation:{ negativeFile=nil })
+        },onCancellation:{ filesDocument=nil })
 
     }
 
@@ -340,6 +372,18 @@ struct DarkroomView: View {
             }
             .disabled(isExporting || linearFrame == nil)
             .accessibilityIdentifier("reference-negative-export-menu")
+        } else if ColorPrintMaster.accepts(capture,settings) {
+            Menu {
+                Button(strings.tr("Save image to Photos","Сохранить изображение в «Фото»"),action:exportCurrent)
+                Button(strings.tr("Color PNG 16-bit · sRGB","Цветной PNG 16 бит · sRGB"),action:exportColorMaster)
+                    .accessibilityIdentifier("color16-files-action")
+            } label: {
+                Image(systemName:"square.and.arrow.down").foregroundColor(amber).font(.title3)
+            }
+            .disabled(isExporting || linearFrame == nil || filesDocument != nil)
+            .accessibilityIdentifier("color16-export-menu")
+            .accessibilityHint(strings.tr("Color PNG: full frame up to 4096 px and 6 MP",
+                                          "Цветной PNG: полный кадр до 4096 пикселей и 6 Мп"))
         } else {
             Button {exportCurrent()} label: {
                 Image(systemName:"square.and.arrow.down").foregroundColor(amber).font(.title3)
@@ -360,14 +404,53 @@ struct DarkroomView: View {
                 DispatchQueue.main.async {
                     isExporting=false
                     saveBanner=nil
-                    negativeFile=NegativeFile(archive)
-                    showNegativeExporter=true
+                    filesDocument = .density(NegativeFile(archive))
+                    showFilesExporter=true
                 }
             } catch {
                 DispatchQueue.main.async {
                     isExporting=false
                     saveBanner=strings.tr("Could not save the density negative. Image export is unchanged.",
                                           "Не удалось сохранить негатив плотности. Экспорт изображения не изменён.")
+                }
+            }
+        }
+    }
+
+    private func exportColorMaster() {
+        guard !isExporting,filesDocument==nil,ColorPrintMaster.accepts(capture,settings) else {return}
+        let input=capture,snapshot=settings,cancel=ColorMasterCancellation()
+        colorCancellation=cancel
+        isExporting=true
+        saveBanner=strings.tr("Rendering full-frame PNG 16-bit · up to 6 MP…",
+                              "Проявка полного кадра PNG 16 бит · до 6 Мп…")
+        Self.renderer.async {
+            do {
+                let stage=try MetalFilmEngine.shared.renderColorMaster(capture:input,settings:snapshot,checkActive:cancel.check)
+                DispatchQueue.main.async {
+                    guard colorCancellation === cancel else {return}
+                    isExporting=false;colorCancellation=nil
+                    do {try cancel.check()} catch {saveBanner=nil;return}
+                    saveBanner=nil
+                    filesDocument = .color(stage)
+                    showFilesExporter=true
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard colorCancellation === cancel else {return}
+                    isExporting=false;colorCancellation=nil
+                    if error is CancellationError {saveBanner=nil;return}
+                    switch error as? ColorPrintMasterError {
+                    case .unsupportedGPU,.wrongPrecision:
+                        saveBanner=strings.tr("16-bit color is unavailable on this device. No file created.",
+                                              "16-битный цвет на этом устройстве недоступен. Файл не создан.")
+                    case .missingOutputLUT:
+                        saveBanner=strings.tr("The selected output processing is unavailable. No file created.",
+                                              "Выбранная выходная обработка недоступна. Файл не создан.")
+                    default:
+                        saveBanner=strings.tr("Could not prepare the 16-bit color PNG. Original unchanged.",
+                                              "Не удалось подготовить цветной PNG 16 бит. Оригинал не изменён.")
+                    }
                 }
             }
         }
@@ -410,6 +493,10 @@ struct DarkroomView: View {
                     } else if pair == .projection2383,launch.contains("--silverlab-projection-smoke") {
                         try? "Kodak 2383 C1+C2 selected; Darkroom preview rendered".write(
                             to:folder.appendingPathComponent("sl-2383-ui.txt"),atomically:true,encoding:.utf8)
+                    } else if pair == .projection2383,launch.contains("--silverlab-color16-smoke"),
+                              ColorPrintMaster.accepts(self.capture,curSettings) {
+                        try? "Darkroom preview with Color PNG16 Files action; synthetic programmatic FileWrapper transfer, no Photos save".write(
+                            to:folder.appendingPathComponent("sl-color16-ui.txt"),atomically:true,encoding:.utf8)
                     }
                 }
                 #endif

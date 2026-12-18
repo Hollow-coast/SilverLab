@@ -180,6 +180,51 @@ while at<len(j):
 else:
     raise ValueError("missing JPEG frame header")
 PY_2383_JPEG
+    for orientation in 1 6 8; do
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/color16_master.py fixture \
+        "$docs/sl-color16-o$orientation.dng" --orientation "$orientation"
+    done
+    xcrun simctl terminate "$udid" "$bid"
+    xcrun simctl launch "$udid" "$bid" --silverlab-color16-smoke
+    for ((i=0;i<65;i++)); do test -s "$docs/sl-color16-status.txt" && break; sleep 1; done
+    cp "$docs/sl-color16-status.txt" "$out/color16-status.txt"
+    test "$(cat "$out/color16-status.txt")" = S_RGB16_FILES_RENDERED
+    for ((i=0;i<25;i++)); do test -s "$docs/sl-color16-ui.txt" && break; sleep 1; done
+    cp "$docs/sl-color16-ui.txt" "$docs/sl-color16-legacy.jpg" "$out"
+    xcrun simctl io "$udid" screenshot "$out/color16-darkroom.png"
+    for orientation in 1 6 8; do
+      cp "$docs/sl-color16-o$orientation.png" "$out/"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/color16_master.py inspect \
+        "$out/sl-color16-o$orientation.png" --require-ramp --fixture-orientation "$orientation" | tee "$out/color16-o$orientation.json"
+    done
+    cp "$docs/sl-color16-o1-post.png" "$out/"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/color16_master.py inspect \
+      "$out/sl-color16-o1-post.png" --require-ramp | tee "$out/color16-o1-post.json"
+    cmp "$out/sl-color16-o1.png" "$docs/sl-color16-o1-after-loupe.png"
+    python3 - "$out" <<'PY_COLOR_MASTER'
+import json, struct, sys
+from pathlib import Path
+p=Path(sys.argv[1])
+metrics=[json.loads((p/("color16-"+s+".json")).read_text()) for s in ("o1","o6","o8","o1-post")]
+assert [(v["width"],v["height"]) for v in metrics] == [(384,256),(256,384),(256,384),(384,256)]
+assert metrics[0]["pixel_sha256"]!=metrics[-1]["pixel_sha256"],"expected a distinct selected post-LUT result"
+j=(p/"sl-color16-legacy.jpg").read_bytes()
+assert j[:2]==b"\xff\xd8"
+pos=2
+while pos<len(j):
+    assert j[pos]==255
+    while j[pos]==255:pos+=1
+    marker=j[pos];pos+=1
+    size=struct.unpack_from(">H",j,pos)[0]
+    assert 2<=size<=len(j)-pos
+    if marker in (192,193,194):
+        assert struct.unpack_from(">BHH",j,pos+2)==(8,256,384)
+        break
+    assert marker not in (0xda,0xd9)
+    pos+=size
+else:
+    raise ValueError("missing JPEG frame header")
+PY_COLOR_MASTER
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;
