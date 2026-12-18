@@ -94,6 +94,9 @@ def burst_pair(a,b,roi):
     for m in (ma,mb):
         t,l,bt,r=m.active
         require(x>=l and y>=t and x+w<=r and y+h<=bt,"ROI outside ActiveArea")
+    # Compare four quadrants of each original separately. Equal global means
+    # cannot reveal a stable shadow or opposite gradients in a pair.
+    tiles=[[[0,0,0] for _ in range(4)] for _ in range(4)]
     for j in range(h):
         line_a,line_b=a.row(y+j,x,w),b.row(y+j,x,w)
         rows=out[(j%2)*2:(j%2)*2+2]
@@ -102,13 +105,19 @@ def burst_pair(a,b,roi):
             if min(v,z)<=0 or max(v,z)>=ma.white:
                 acc[5]+=1
                 continue
+            tile=tiles[2*(j%2)+i%2][2*(j>=h//2)+(i>=w//2)]
+            tile[0]+=1;tile[1]+=v;tile[2]+=z
             diff=v-z
             acc[0]+=1;acc[1]+=v;acc[2]+=z;acc[3]+=diff;acc[4]+=diff*diff
     result={}
     for site, (n,sa,sb,sd,ss,clipped) in zip(ma.sites,out):
         require(n>=256 and clipped/(n+clipped)<=MAX_CLIPPED,"clipped or insufficient native CFA samples: "+site)
         v=(ss-sd*sd/n)/(2*(n-1))
-        result[site]={"sample_count":n,"clip_fraction":clipped/(n+clipped),"mean_dn":(sa+sb)/(2*n),
+        quadrants=tiles[ma.sites.index(site)]
+        require(all(q[0] for q in quadrants),"missing quadrant")
+        span=max(max(means)-min(means) for means in
+                 ([q[k]/q[0] for q in quadrants] for k in (1,2)))
+        result[site]={"quadrant_span_dn":span,"sample_count":n,"clip_fraction":clipped/(n+clipped),"mean_dn":(sa+sb)/(2*n),
                       "mean_a_minus_b_dn":sd/n,"temporal_variance_dn2":v}
     return result
 
@@ -218,6 +227,8 @@ def analyse(spec,model,groups,pairs):
             for pair in g["pairs"]:
                 m=pair["sites"][site]
                 x=m["mean_dn"]-offset if kind!="dark" else 0.
+                require(kind=="dark" or m["quadrant_span_dn"]<=max(2.,.10*x),
+                        f"{site}/{level}: flat quadrant span exceeds 2 DN or 10% of signal")
                 drift=abs(m["mean_a_minus_b_dn"])
                 require(drift<=max(1.,.01*max(0.,x)),
                         f"{site}/{level}: pair frame mean drift exceeds 1 DN or 1% of net signal")

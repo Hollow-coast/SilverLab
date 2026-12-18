@@ -39,6 +39,15 @@ class PairedPtcTest(unittest.TestCase):
         with self.assertRaisesRegex(RawError,expect):
             self.altered(edit)
 
+    def test_shadow_even_with_matching_pair_means(self):
+        path=self.root/"iso100"/"manifest.json"
+        spec=manifest(path)
+        model,groups,pairs=read_all(path,spec)
+        row=next(p for p in pairs if p["kind"]=="train")
+        row["sites"]["R"]["quadrant_span_dn"]=1000.
+        with self.assertRaisesRegex(RawError,"quadrant span"):
+            analyse(spec,model,groups,pairs)
+
     def test_two_iso_recover_native_site_noise_without_promoting_synthetic(self):
         for iso in (100,400):
             with self.subTest(iso=iso):

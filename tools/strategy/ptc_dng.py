@@ -18,6 +18,12 @@ TYPES = {1:(1,"B"),2:(1,"s"),3:(2,"H"),4:(4,"I"),5:(8,"II"),7:(1,"B"),
 COMPUTED = re.compile(r"pro\s*raw|hdr|pixel[ -]?shift|multi[ -]?frame|burst|stack|super\s*resolution", re.I)
 
 
+# Exact optional identity WarpRectilinear written by Android DngCreator.
+# Never apply a transform to the native mosaic or accept arbitrary opcode lists.
+IDENTITY_WARP = struct.pack(">6I8d", 1, 1, 0x01030000, 1, 68, 1,
+                            1., 0., 0., 0., 0., 0., .5, .5)
+
+
 class RawError(ValueError):
     pass
 
@@ -157,8 +163,12 @@ class NativeDng:
             self._v(raw,258)!=(16,) or self._i(raw,339,1)!=1):
             raise RawError("pilot requires uncompressed uint16 CFA (no lossy/lossless JPEG or packed samples)")
         if self._i(raw,284,1)!=1 or self._i(raw,317,1)!=1: raise RawError("unsupported strip layout")
-        if any(t in raw or t in root for t in (322,323,324,325,50712,50715,50716,51008,51009,51022)):
+        if any(t in raw or t in root for t in (322,323,324,325,50712,50715,50716,51008,51009)):
             raise RawError("tiles, linearization, black deltas or opcode transforms excluded")
+        for directory in (root, raw):
+            if 51022 in directory and (directory[51022][:2] != (7, len(IDENTITY_WARP)) or
+                                       self._v(directory, 51022) != tuple(IDENTITY_WARP)):
+                raise RawError("non-identity or unknown OpcodeList3 excluded")
         w,h=self._i(raw,256,0),self._i(raw,257,0)
         if min(w,h)<16 or w*h>PIXEL_LIMIT: raise RawError("invalid CFA dimensions")
         rows=self._i(raw,278,h)

@@ -108,3 +108,21 @@ increasing diffuse light levels. Levels 03 and 06 are withheld from fitting.
 The planner neither operates the phone nor certifies the data. After verifying
 the originals and conditions above, copy draft.json to manifest.json and add
 the top-level capture attestation described above. Keep the original draft.
+
+### Android SensorLab (debug builds only)
+
+Launch the debug activity com.silverlab.film.SensorLab with explicit integer
+extras iso, us (microseconds) and pairs (1–8). It requires the existing camera
+permission. Confirm on screen. Logical camera 0 must support manual RAW.
+Two warmups precede paired single exposures requested together with a nominal
+100 ms minimum frame duration. No fusion. Check timestamps, physical module,
+exposure and native CFA independently. Do not mix with other capture modes.
+The private files/ptc-* folder contains numbered originals, metadata.tsv and a
+complete marker. Use adb run-as with the debug package to archive each new
+folder locally. Keep DNGs private. Run sensor_pairs.py on the directories for
+the center [1792,1280,512,512] RGGB pilot on 4096×3072. This diagnostic does
+not certify the dataset. Validate with ptc.py and matching closed-lens frames.
+The pilot permits only the byte-exact optional identity WarpRectilinear in
+OpcodeList3. For each flat and site, reject quadrant mean span greater than
+max(2 DN, 10% of net signal) in either original. This engineering screen does
+not rule out banding, hidden ISP processing or illumination changes.

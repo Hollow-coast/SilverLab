@@ -47,7 +47,7 @@ def poisson(lam,rng):
 
 
 def dng(samples,iso,exp=(1,100),nr=(0,1),profile=(.0002,.0000002,.0003,.0000003,.0004,.0000004),
-        order=(0,1,2),active=None,model="Synthetic PTC QA",pattern=None,negative=None,width=W,height=H):
+        order=(0,1,2),active=None,model="Synthetic PTC QA",pattern=None,negative=None,width=W,height=H,opcode3=None):
     """Create classic TIFF metadata before a real uncompressed packed uint16 strip."""
     buf=bytearray(b"II*\0\0\0\0\0")
     def add(value):
@@ -75,6 +75,7 @@ def dng(samples,iso,exp=(1,100),nr=(0,1),profile=(.0002,.0000002,.0003,.0000003,
        50717:val(4,"I",WHITE),50721:(10,9,b"".join(struct.pack("<ii",v,10000) for v in
             (32406,-15372,-4986,-9689,18758,415,557,-2040,10570))),
        50728:rationals([(1,1)]*3),50778:val(3,"H",21)}
+    if opcode3 is not None:m[51022]=(7,len(opcode3),opcode3)
     if nr is not None:m[50935]=rationals([nr])
     if profile is not None:m[51041]=val(12,"d",*profile)
     if active is not None:m[50829]=val(4,"I",*active)
