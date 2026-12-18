@@ -28,19 +28,26 @@ struct DarkroomView: View {
     private let cyan = Color(red: 0.15, green: 0.97, blue: 0.78)
     private let panelBg = Color(red: 0.086, green: 0.086, blue: 0.102)
 
-    private var paperAvailable:Bool {MetalFilmEngine.shared.sampledEnduraAvailable}
-    private var paperActive:Bool {settings.usesSampledEndura(available:paperAvailable)}
-    private var selectedScanner:ScannerProfile {settings.effectiveScanner(paperAvailable:paperAvailable)}
+    private var activeSampledPrint:SampledPrintPair? {
+        guard let pair=settings.eligibleSampledPrint,MetalFilmEngine.shared.sampledPrintAvailable(pair) else {return nil}
+        return pair
+    }
+    private var selectedScanner:ScannerProfile {settings.effectiveScanner(sampledPrintActive:activeSampledPrint != nil)}
     private var scannerName:String {
-        if settings.requestsSampledEndura && !paperActive && !settings.displaysNegative {
-            return strings.tr("Endura (analytic)", "Endura (аналитическая)")
+        guard let requested=settings.requestedSampledPrint else {return selectedScanner.name}
+        if settings.displaysNegative {return strings.tr("NEGATIVE", "НЕГАТИВ")}
+        if activeSampledPrint == nil {
+            return requested == .endura ? strings.tr("Endura (analytic)", "Endura (аналитическая)")
+                : strings.tr("Cineon (analytic)", "Cineon (аналитический)")
         }
-        if settings.requestsSampledEndura && settings.displaysNegative {return strings.tr("NEGATIVE", "НЕГАТИВ")}
         return selectedScanner.name
     }
     private var scannerOptions:[ScannerProfile] {
-        guard settings.supportsSampledEndura,paperAvailable,!settings.displaysNegative else {return ScannerProfile.all}
-        return ScannerProfile.all.flatMap { $0 == .kodakEnduraRA4 ? [$0,.kodakEnduraSampled] : [$0] }
+        guard let pair=settings.supportedSampledPrint,!settings.displaysNegative,
+              MetalFilmEngine.shared.sampledPrintAvailable(pair) else {return ScannerProfile.all}
+        let analog:ScannerProfile = pair == .endura ? .kodakEnduraRA4 : .cineonFlatLog
+        let sampled:ScannerProfile = pair == .endura ? .kodakEnduraSampled : .kodak2383Sampled
+        return ScannerProfile.all.flatMap {$0 == analog ? [$0,sampled] : [$0]}
     }
 
     var body: some View {
@@ -191,21 +198,36 @@ struct DarkroomView: View {
                                 }
                             }
                         }
-                        if paperActive {
+                        if activeSampledPrint == .endura {
                             Text(strings.tr("C1+C2 paper model · Portra 400 only · not a lab calibration",
                                             "Бумажная модель C1+C2 · только Portra 400 · не лабораторная калибровка"))
                                 .accessibilityIdentifier("sampled-paper-active")
                                 .font(.caption2).foregroundColor(cyan)
-                        } else if settings.requestsSampledEndura && settings.displaysNegative {
-                            Text(strings.tr("Paper is bypassed in Negative.", "В режиме «Негатив» бумага не применяется."))
+                        } else if activeSampledPrint == .projection2383 {
+                            Text(strings.tr("Projection print model · Vision3 500T only · not a projector calibration",
+                                            "Модель проекционной печати · только Vision3 500T · не калибровка проектора"))
+                                .accessibilityIdentifier("sampled-projection-active")
                                 .font(.caption2).foregroundColor(cyan)
-                        } else if settings.requestsSampledEndura {
-                            Text(strings.tr("C1+C2 unavailable for this film or device. Showing analytic Endura.",
-                                            "C1+C2 недоступна для этой плёнки или устройства. Показана аналитическая Endura."))
-                                .accessibilityIdentifier("sampled-paper-fallback")
-                                .font(.caption2).foregroundColor(cyan)
-                        } else if settings.supportsSampledEndura && !paperAvailable && !settings.displaysNegative {
-                            Text(strings.tr("C1+C2 paper model unavailable.", "Бумажная модель C1+C2 недоступна."))
+                        } else if let requested=settings.requestedSampledPrint {
+                            if settings.displaysNegative {
+                                Text(requested == .endura
+                                     ? strings.tr("Paper is bypassed in Negative.", "В режиме «Негатив» бумага не применяется.")
+                                     : strings.tr("Projection print is bypassed in Negative.", "В режиме «Негатив» проекционная печать не применяется."))
+                                    .font(.caption2).foregroundColor(cyan)
+                            } else {
+                                Text(requested == .endura
+                                     ? strings.tr("C1+C2 unavailable for this film or device. Showing analytic Endura.",
+                                                  "C1+C2 недоступна для этой плёнки или устройства. Показана аналитическая Endura.")
+                                     : strings.tr("C1+C2 unavailable for this film or device. Showing analytic Cineon.",
+                                                  "C1+C2 недоступна для этой плёнки или устройства. Используется аналитический Cineon."))
+                                    .accessibilityIdentifier(requested == .endura ? "sampled-paper-fallback" : "sampled-projection-fallback")
+                                    .font(.caption2).foregroundColor(cyan)
+                            }
+                        } else if let applicable=settings.supportedSampledPrint,!settings.displaysNegative,
+                                  !MetalFilmEngine.shared.sampledPrintAvailable(applicable) {
+                            Text(applicable == .endura
+                                 ? strings.tr("C1+C2 paper model unavailable.", "Бумажная модель C1+C2 недоступна.")
+                                 : strings.tr("C1+C2 projection print model unavailable.", "Модель проекционной печати C1+C2 недоступна."))
                                 .font(.caption2).foregroundColor(.gray)
                         }
                         Text(strings.tr("OUTPUT 3D LUT (33³ TETRAHEDRAL)", "ВЫХОДНОЙ 3D LUT (33³)"))
@@ -286,7 +308,9 @@ struct DarkroomView: View {
         .background(Color(red: 0.043, green: 0.043, blue: 0.051).ignoresSafeArea())
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
-            if settings.requestsSampledEndura && ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") {
+            let launch=ProcessInfo.processInfo.arguments
+            if (settings.requestsSampledEndura && launch.contains("--silverlab-smoke")) ||
+               (settings.requestedSampledPrint == .projection2383 && launch.contains("--silverlab-projection-smoke")) {
                 activeTab=2
             }
             #endif
@@ -377,11 +401,16 @@ struct DarkroomView: View {
                 guard generation == self.renderGeneration else {return}
                 self.developedImage=img; self.previewError=img == nil
                 #if DEBUG && targetEnvironment(simulator)
-                if img != nil, self.activeTab==2, self.paperActive,
-                   ProcessInfo.processInfo.arguments.contains("--silverlab-smoke") {
+                if img != nil,self.activeTab==2,let pair=self.activeSampledPrint {
+                    let launch=ProcessInfo.processInfo.arguments
                     let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
-                    try? "C1+C2 selected; Darkroom preview rendered".write(
-                        to:folder.appendingPathComponent("sl-paper-ui.txt"),atomically:true,encoding:.utf8)
+                    if pair == .endura,launch.contains("--silverlab-smoke") {
+                        try? "C1+C2 selected; Darkroom preview rendered".write(
+                            to:folder.appendingPathComponent("sl-paper-ui.txt"),atomically:true,encoding:.utf8)
+                    } else if pair == .projection2383,launch.contains("--silverlab-projection-smoke") {
+                        try? "Kodak 2383 C1+C2 selected; Darkroom preview rendered".write(
+                            to:folder.appendingPathComponent("sl-2383-ui.txt"),atomically:true,encoding:.utf8)
+                    }
                 }
                 #endif
             }

@@ -136,6 +136,50 @@ PY_NEGATIVE
     for variant in native independent all-codes; do
       PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/linear_transmission.py verify "$out/sl-negative-$variant.slneg" "$out/sl-linear-$variant.png" | tee "$out/linear-$variant.json"
     done
+    python3 - "$docs/sl-paper-color.dng" "$docs/sl-2383-portrait.dng" <<'PY_2383_ORIENTATION'
+from pathlib import Path
+import struct,sys
+b=bytearray(Path(sys.argv[1]).read_bytes())
+assert b[:4]==b"II*\0"
+at=struct.unpack_from("<I",b,4)[0]
+hits=[at+2+12*i+8 for i in range(struct.unpack_from("<H",b,at)[0])
+      if struct.unpack_from("<HHI",b,at+2+12*i)==(274,3,1)]
+assert len(hits)==1 and struct.unpack_from("<H",b,hits[0])[0]==1
+struct.pack_into("<H",b,hits[0],6)
+Path(sys.argv[2]).write_bytes(b)
+PY_2383_ORIENTATION
+    xcrun simctl terminate "$udid" "$bid"
+    xcrun simctl launch "$udid" "$bid" --silverlab-projection-smoke
+    for ((i=0;i<65;i++)); do test -s "$docs/sl-2383-status.txt" && break; sleep 1; done
+    cp "$docs/sl-2383-status.txt" "$out/vision-2383-status.txt"
+    test "$(cat "$out/vision-2383-status.txt")" = VISION500T_2383_PROJECTION_RENDERED
+    for ((i=0;i<25;i++)); do test -s "$docs/sl-2383-ui.txt" && break; sleep 1; done
+    cp "$docs/sl-2383-ui.txt" "$docs/sl-vision-2383.png" "$docs/sl-vision-cineon.png" "$docs/sl-vision-post-lut.png" "$docs/sl-vision-2383.jpg" "$docs/sl-vision-2383-o6.png" "$out"
+    xcrun simctl io "$udid" screenshot "$out/vision-2383-ui.png"
+    swift tools/strategy/CheckImages.swift "$out/sl-vision-2383.png" "$out/sl-vision-cineon.png" "Vision3 to 2383 vs analytic Cineon" 384 256 | tee "$out/vision-2383-pixels.txt"
+    swift tools/strategy/CheckImages.swift "$out/sl-vision-2383.png" "$out/sl-vision-post-lut.png" "Vision3 to 2383 plus separate post-sRGB LUT" 384 256 | tee "$out/vision-2383-lut-pixels.txt"
+    python3 - "$out/sl-vision-2383.jpg" <<'PY_2383_JPEG' | tee "$out/vision-2383-jpeg.txt"
+from pathlib import Path
+import struct,sys
+j=Path(sys.argv[1]).read_bytes()
+assert j[:2]==b"\xff\xd8"
+at=2
+while at<len(j):
+    assert j[at]==255
+    while j[at]==255: at+=1
+    marker=j[at]
+    at+=1
+    size=struct.unpack_from(">H",j,at)[0]
+    assert 2<=size<=len(j)-at
+    if marker in (192,193,194):
+        assert struct.unpack_from(">BHH",j,at+2)==(8,256,384)
+        print("Vision3 → 2383 production JPEG encoder: 384×256, 8-bit; not saved in Photos")
+        break
+    assert marker not in (0xda,0xd9)
+    at+=size
+else:
+    raise ValueError("missing JPEG frame header")
+PY_2383_JPEG
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;

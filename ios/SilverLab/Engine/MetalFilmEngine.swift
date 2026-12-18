@@ -105,9 +105,35 @@ final class MetalFilmEngine {
     private var rms48V1Pipe: MTLComputePipelineState?
     private var lut3dPipe: MTLComputePipelineState?
     private var d76ArchivePipe: MTLComputePipelineState?
-    private var enduraPipe: MTLComputePipelineState?
-    private var enduraPaper: EnduraPaperTextures?
-    var sampledEnduraAvailable:Bool {enduraPipe != nil && enduraPaper != nil}
+    private var sampledPrintPipe: MTLComputePipelineState?
+    private struct PrintResources {
+        let tables:EnduraPaperTextures
+        let profile:MTLBuffer
+    }
+    // UI availability and rendering can both look up the same immutable bundle pair.
+    // Cache successful uploads and denials per pair, serialized only on the first load.
+    private let printLock=NSLock()
+    private var printResources:[SampledPrintPair:PrintResources]=[:]
+    private var checkedPrintPairs:Set<SampledPrintPair>=[]
+    private func resources(for pair:SampledPrintPair)->PrintResources? {
+        printLock.lock()
+        defer {printLock.unlock()}
+        if checkedPrintPairs.contains(pair) {return printResources[pair]}
+        checkedPrintPairs.insert(pair)
+        guard sampledPrintPipe != nil,let device,
+              let assets=Bundle.main.resourceURL?.appendingPathComponent("assets",isDirectory:true),
+              let pinned=EnduraPaperModel.loadChecked(assets:assets,pair:pair),
+              let textures=EnduraPaperTextures(model:pinned.model,device:device),
+              let profile=pinned.profile.withUnsafeBytes({ (b:UnsafeRawBufferPointer) -> MTLBuffer? in
+                guard let address=b.baseAddress else {return nil}
+                return device.makeBuffer(bytes:address,length:b.count,options:.storageModeShared)
+              }) else {return nil}
+        let ready=PrintResources(tables:textures,profile:profile)
+        printResources[pair]=ready
+        return ready
+    }
+    func sampledPrintAvailable(_ pair:SampledPrintPair)->Bool {resources(for:pair) != nil}
+    var sampledEnduraAvailable:Bool {sampledPrintAvailable(.endura)}
 
     // Packed by MetalProfileTest from the same SLFP data and matrices used by GLES.
     private lazy var profiles: [String: MTLBuffer] = {
@@ -208,13 +234,9 @@ final class MetalFilmEngine {
                 if let archiveFn=lib.makeFunction(name:"d76ArchiveDensityKernel") {
                     self.d76ArchivePipe=try? dev.makeComputePipelineState(function:archiveFn)
                 }
-                if let paperFn=lib.makeFunction(name:"emulsionEnduraPaperKernel"),
-                   let pipeline=try? dev.makeComputePipelineState(function:paperFn),
-                   let dir=Bundle.main.resourceURL?.appendingPathComponent("assets",isDirectory:true),
-                   let model=EnduraPaperModel.load(assets:dir),
-                   let tables=EnduraPaperTextures(model:model,device:dev) {
-                    self.enduraPaper=tables
-                    self.enduraPipe=pipeline
+                // Historical M5 entry name; both verified print pairs use this identical math.
+                if let printFn=lib.makeFunction(name:"emulsionEnduraPaperKernel") {
+                    self.sampledPrintPipe=try? dev.makeComputePipelineState(function:printFn)
                 }
 
             }
@@ -340,7 +362,8 @@ final class MetalFilmEngine {
 
         let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH, mipmapped: false)
         outDesc.usage = [.shaderRead, .shaderWrite]
-        guard let profile = profiles[settings.stock.id] else {
+        let sampled = settings.eligibleSampledPrint.flatMap { resources(for:$0) }
+        guard let profile=sampled?.profile ?? profiles[settings.stock.id] else {
             NSLog("Missing or invalid SilverLab Metal profile for %@", settings.stock.id)
             return nil
         }
@@ -349,8 +372,7 @@ final class MetalFilmEngine {
               let enc = cmd.makeComputeCommandEncoder() else { return nil }
 
         let s = settings.stock
-        let useSampledEndura=settings.usesSampledEndura(available:sampledEnduraAvailable)
-        let sc=settings.effectiveScanner(paperAvailable:sampledEnduraAvailable)
+        let sc=settings.effectiveScanner(sampledPrintActive:sampled != nil)
         let (lutTex, lutSize, grainMat) = (!settings.displaysNegative && lut3dPipe != nil)
             ? resolveOutputLut(settings: settings) : (nil, 0, nil)
         let hp5EV=Hp5Reciprocity.resolve(profileID:s.profileId,enabled:settings.hp5Reciprocity,
@@ -397,11 +419,11 @@ final class MetalFilmEngine {
             opticalSourceRaster: SIMD2(source.rms48Geometry.width,source.rms48Geometry.height)
         )
 
-        if useSampledEndura,let enduraPipe,let enduraPaper {
-            enc.setComputePipelineState(enduraPipe)
-            enc.setTexture(enduraPaper.c1,index:2)
-            enc.setTexture(enduraPaper.c2,index:3)
-            var p=enduraPaper.params
+        if let sampled,let sampledPrintPipe {
+            enc.setComputePipelineState(sampledPrintPipe)
+            enc.setTexture(sampled.tables.c1,index:2)
+            enc.setTexture(sampled.tables.c2,index:3)
+            var p=sampled.tables.params
             enc.setBytes(&p,length:MemoryLayout<EnduraPaperGPUParams>.stride,index:2)
         } else if params.rms48>0,params.grainScale>0.02,params.d76Minutes<=0,
                   let seeded=rms48V1Pipe,let phases=source.rms48Phases {

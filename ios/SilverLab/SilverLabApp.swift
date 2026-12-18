@@ -43,6 +43,10 @@ struct SilverLabApp: App {
                     negativeArchiveSmoke(folder:folder)
                     return
                 }
+                if arguments.contains("--silverlab-projection-smoke") {
+                    projectionPrintSmoke(folder:folder)
+                    return
+                }
                 guard arguments.contains("--silverlab-smoke") else { return }
                 do {
                     let c05=folder.appendingPathComponent("c05/metadata",isDirectory:true)
@@ -248,6 +252,65 @@ struct SilverLabApp: App {
         try a0.write(to:folder.appendingPathComponent("sl-phase-off.png"),options:.atomic)
         try "Same bytes renamed: identical; distinct Bayer container: identical OFF, different RMS48 ON; EXIF 6/8 and full/preview/loupe verified"
             .write(to:folder.appendingPathComponent("sl-phase-status.txt"),atomically:true,encoding:.utf8)
+    }
+
+    @MainActor private func projectionPrintSmoke(folder:URL) {
+        let result=folder.appendingPathComponent("sl-2383-status.txt")
+        let engine=MetalFilmEngine.shared
+        do {
+            let source=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-paper-color.dng"))
+            let portrait=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-2383-portrait.dng"))
+            guard source.dngData != nil,portrait.dngData != nil,
+                  engine.sampledPrintAvailable(.projection2383),engine.sampledEnduraAvailable
+            else {throw RawCaptureData.ImportError.unsupported}
+            var analytic=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.cineonFlatLog)
+            analytic.grainScale=0;analytic.halationScale=0;analytic.conservativeOptics=true
+            var projection=analytic;projection.scanner = .kodak2383Sampled
+            var withLUT=projection;withLUT.outputLutId="olut_D12_sk"
+            var negative=projection;negative.viewAsNegative=true
+            var negativeRef=negative;negativeRef.scanner = .cineonFlatLog
+            var other=projection;other.stock = .kodakEktar100
+            var otherRef=other;otherRef.scanner = .cineonFlatLog
+            var d76=projection;d76.stock = .kodakTmax100;d76.d76Minutes=7.5
+            var d76Ref=d76;d76Ref.scanner = .cineonFlatLog
+            var endura=analytic;endura.stock = .kodakPortra400;endura.scanner = .kodakEnduraSampled
+            var enduraRef=endura;enduraRef.scanner = .kodakEnduraRA4
+            func png(_ capture:RawCaptureData,_ model:DevelopmentSettings)throws->Data {
+                guard let bytes=engine.renderExport(capture:capture,settings:model)?.pngData() else {
+                    throw RawCaptureData.ImportError.unsupported
+                }
+                return bytes
+            }
+            guard projection.eligibleSampledPrint == .projection2383,
+                  other.eligibleSampledPrint == nil,negative.eligibleSampledPrint == nil,d76.eligibleSampledPrint == nil,
+                  endura.eligibleSampledPrint == .endura,
+                  let reduced=engine.prepareLinearFrame(from:source,maxDim:193),
+                  let direct=engine.renderExport(capture:source,settings:projection),
+                  let cg=direct.cgImage,cg.width==384,cg.height==256,cg.bitsPerComponent==8,
+                  let act=direct.pngData(),
+                  let jpeg=engine.jpegForExport(image:direct,reportedShutter:nil,reciprocity:nil),
+                  let _=engine.develop(source:reduced,settings:projection,cropRect:SIMD4(0.35,0.37,0.25,0.25)),
+                  try act==png(source,projection),
+                  try png(source,negative)==png(source,negativeRef),
+                  try png(source,other)==png(source,otherRef),
+                  try png(source,d76)==png(source,d76Ref),
+                  try png(source,endura) != png(source,enduraRef),
+                  let rotated=engine.renderExport(capture:portrait,settings:projection),let rcg=rotated.cgImage,
+                  rcg.width==256,rcg.height==384,let rotatedPNG=rotated.pngData(),
+                  try rotatedPNG != png(portrait,analytic)
+            else {throw RawCaptureData.ImportError.unsupported}
+            let base=try png(source,analytic),post=try png(source,withLUT)
+            guard act != base,act != post else {throw RawCaptureData.ImportError.unsupported}
+            for (name,bytes) in [("sl-vision-2383.png",act),("sl-vision-cineon.png",base),
+                                 ("sl-vision-post-lut.png",post),("sl-vision-2383.jpg",jpeg),
+                                 ("sl-vision-2383-o6.png",rotatedPNG)] {
+                try bytes.write(to:folder.appendingPathComponent(name),options:.atomic)
+            }
+            settings=projection;currentCapture=source;showSplash=false
+            try "VISION500T_2383_PROJECTION_RENDERED".write(to:result,atomically:true,encoding:.utf8)
+        } catch {
+            try? "VISION500T_2383_PROJECTION_FAILED".write(to:result,atomically:true,encoding:.utf8)
+        }
     }
 
     @MainActor private func negativeArchiveSmoke(folder:URL) {

@@ -45,7 +45,8 @@ struct CameraView: View {
                     Text("SILVERLAB 0.40.1")
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         .foregroundColor(amber)
-                    Text("\(settings.stock.name) → \(settings.effectiveScanner(paperAvailable:settings.requestsSampledEndura && MetalFilmEngine.shared.sampledEnduraAvailable).name)")
+                    let sampled=settings.eligibleSampledPrint.map {MetalFilmEngine.shared.sampledPrintAvailable($0)} ?? false
+                    Text("\(settings.stock.name) → \(settings.effectiveScanner(sampledPrintActive:sampled).name)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.gray)
                         .lineLimit(1)

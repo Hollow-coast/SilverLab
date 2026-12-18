@@ -248,6 +248,14 @@ struct ScannerProfile: Identifiable, Equatable {
         paperWhite: SIMD3(0.98, 0.98, 0.98), saturationBoost: 0.86
     )
 
+    static let kodak2383Sampled = ScannerProfile(
+        id: SampledPrintPair.projection2383.rawValue, name: "Kodak 2383 · C1+C2", category: "PROJECTION PRINT MODEL",
+        paperGamma: cineonFlatLog.paperGamma, shoulderRoll: cineonFlatLog.shoulderRoll,
+        blackPointCrush: cineonFlatLog.blackPointCrush, shadowLift: cineonFlatLog.shadowLift,
+        shadowSplit: cineonFlatLog.shadowSplit, midtoneWarmth: cineonFlatLog.midtoneWarmth,
+        paperWhite: cineonFlatLog.paperWhite, saturationBoost: cineonFlatLog.saturationBoost
+    )
+
     static let all: [ScannerProfile] = [
         frontierSP3000, noritsuHS1800, kodakEnduraRA4, ilfordMultigradeFB, cineonFlatLog
     ]
@@ -269,16 +277,19 @@ struct DevelopmentSettings: Equatable {
         return t
     }
     var displaysNegative: Bool { viewAsNegative || referenceD76Minutes != nil }
-    var requestsSampledEndura: Bool {scanner.id==EnduraPaperModel.scannerID}
-    var supportsSampledEndura: Bool {
-        stock.id==FilmStock.kodakPortra400.id && stock.profileId==EnduraPaperModel.stockID
+    var requestedSampledPrint:SampledPrintPair? {SampledPrintPair(rawValue:scanner.id)}
+    var supportedSampledPrint:SampledPrintPair? {
+        SampledPrintPair.allCases.first {stock.id==$0.source.stockID && stock.profileId==$0.source.profileID}
     }
-    func usesSampledEndura(available:Bool)->Bool {
-        requestsSampledEndura && supportsSampledEndura && available && !displaysNegative
+    var eligibleSampledPrint:SampledPrintPair? {
+        guard let requested=requestedSampledPrint,requested==supportedSampledPrint,!displaysNegative else {return nil}
+        return requested
     }
-    func effectiveScanner(paperAvailable:Bool)->ScannerProfile {
-        if requestsSampledEndura && !usesSampledEndura(available:paperAvailable) {return .kodakEnduraRA4}
-        return scanner
+    var requestsSampledEndura:Bool {requestedSampledPrint == .endura}
+    func usesSampledEndura(available:Bool)->Bool {eligibleSampledPrint == .endura && available}
+    func effectiveScanner(sampledPrintActive:Bool)->ScannerProfile {
+        guard !sampledPrintActive,let pair=requestedSampledPrint else {return scanner}
+        return pair == .endura ? .kodakEnduraRA4 : .cineonFlatLog
     }
 
     var printContrast: Float = 1.05

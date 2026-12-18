@@ -7,14 +7,18 @@ from pathlib import Path
 
 root=Path(sys.argv[1])
 paper=root/'paperluts'
-v2=(root/'filmprofiles/v2/portra400.slfp2').read_bytes()
-core_v1=(root/'filmprofiles/portra400.slfp').read_bytes()
+kind=sys.argv[2] if len(sys.argv)>2 else 'endura'
+assert kind in ('endura','2383')
+profile,stock,medium=('vision500t','kodak_vision3_500t','kodak_2383') if kind=='2383' else (
+    'portra400','kodak_portra_400','kodak_endura_premier')
+v2=(root/f'filmprofiles/v2/{profile}.slfp2').read_bytes()
+core_v1=(root/f'filmprofiles/{profile}.slfp').read_bytes()
 assert v2[:8]==b'SLFP\x02\0\0\0' and sha256(v2[:-32]).digest()==v2[-32:]
 nparts,size=struct.unpack_from('<II',v2,8);p=16;chunks={}
 assert size==len(v2)-p-32
 for _ in range(nparts):
     tag,l=struct.unpack_from('<4sI',v2,p);p+=8;chunks[tag]=v2[p:p+l];p+=l
-assert p==len(v2)-32 and chunks[b'CORE']==core_v1 and chunks[b'META']==b'portra400'
+assert p==len(v2)-32 and chunks[b'CORE']==core_v1 and chunks[b'META']==profile.encode('ascii')
 assert struct.unpack_from('<4sIIII',core_v1)==(b'SLFP',1,0,3,struct.unpack_from('<I',core_v1,16)[0])
 knots=struct.unpack_from('<I',core_v1,16)[0]; assert 2<=knots<=1024
 rows=[struct.unpack_from('<'+'f'*(knots*2),core_v1,20+i*8*knots) for i in range(3)]
@@ -28,13 +32,20 @@ def density_mid(xs,ys):
 base=[min(row[knots:]) for row in rows]
 top=[max(row[knots:]) for row in rows]
 scale=[b-a for a,b in zip(base,top)]
-s=(root/'filmprofiles/metal/kodak_portra_400.slm1').read_bytes()
+s=(root/f'filmprofiles/metal/{stock}.slm1').read_bytes()
 slm=struct.unpack_from('<19f',s,0)
 assert slm[0]==1. and list(slm[10:13])==base and list(slm[13:16])==top
 pairs=[]
-for role,dig,target in [('c1','fa1b2a35049a4fa1f7c5e69daaf1c977d2fa0374ab94391dcfc7b9a1325c5aac',27),
-                        ('c2','316d8486267a04e82bc7fcb8f047e094ee180a39e0221067ef6c91c9cf9305e0',45)]:
-    raw=(paper/f'kodak_endura_premier_{role}.sllut').read_bytes()
+if kind=='2383':
+    assert sha256(core_v1).hexdigest()=='951c58cdc62af46082321679dcdba244c5f28f6731e5a9576ce316c231829241'
+    assert sha256(s).hexdigest()=='ab38f82eefd9532f3cafcd987b4dd800f56d5d06d1acc11ac11628a66c72c427'
+    digs=('51c96baf326789079b5be51aeb26d0a1c3d8f9f2fa023b107676cdd578be2583',
+          '1ff675023f1a8b6ffb13fcaa92b1c789708a32b8453e77a5d2dede0fd0931dea')
+else:
+    digs=('fa1b2a35049a4fa1f7c5e69daaf1c977d2fa0374ab94391dcfc7b9a1325c5aac',
+          '316d8486267a04e82bc7fcb8f047e094ee180a39e0221067ef6c91c9cf9305e0')
+for role,dig,target in zip(('c1','c2'),digs,(27,45)):
+    raw=(paper/f'{medium}_{role}.sllut').read_bytes()
     assert sha256(raw).hexdigest()==dig
     assert struct.unpack_from('<4sIII',raw)==(b'SLL1',1,1,target) and len(raw)==72+target**3*6
     domain=struct.unpack_from('<12f',raw,16); table=struct.unpack_from('<'+'H'*(target**3*3),raw,72)
@@ -73,7 +84,9 @@ def stage(d,contrast):
     logE=[printer_mid[c]+contrast*(Eraw[c]+bias[c]-printer_mid[c]) for c in range(3)]
     linear=sample(c2,logE)
     paper=[min(1,max(0,(linear[c]-floor[c])/max(.1,1-floor[c]))) for c in range(3)]
-    return dict(normalized_density=d,net_D=physical,raw_C1=Eraw,paper_logH=logE,C2_linear_before_floor=linear,linear=paper,contrast=contrast)
+    srgb=[12.92*x if x<=.0031308 else 1.055*x**(1/2.4)-.055 for x in paper]
+    return dict(normalized_density=d,net_D=physical,raw_C1=Eraw,paper_logH=logE,C2_linear_before_floor=linear,
+                linear=paper,srgb=srgb,contrast=contrast)
 
 mid_d_normalized=[x/y for x,y in zip(mid_d,scale)]
 assert max(abs(v-.18) for v in stage(mid_d_normalized,1)['linear'])<3e-5

@@ -61,3 +61,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [iOS Endura C1+C2](ENDURA_PAPER.md): one explicit Portra 400 paper-model choice, source units, validation and fallback.
 
 [Portable T-Max/D-76 negative](D76_NEGATIVE.md): bounded SLD1, exact density units and cross-platform local import/export.
+
+[iOS Vision3 500T → Kodak 2383](VISION2383_PRINT.md): opt-in projection C1+C2, verified shared cube/H&D sources, and existing analytic fallback.

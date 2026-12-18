@@ -1,7 +1,39 @@
 import Foundation
 import CryptoKit
 
-/// One explicit, stock-matched paper model. This is not a measured lab/scanner calibration.
+/// An existing sampled print model, pinned to one negative and one rendering profile.
+enum SampledPrintPair:String, CaseIterable {
+    case endura = "kodak_endura_c1c2"
+    case projection2383 = "kodak_2383_c1c2"
+
+    struct Source {
+        let paperID,stockID,profileID,c1SHA,c2SHA,coreSHA,slmSHA:String
+        var c1File:String {paperID+"_c1.sllut"}
+        var c2File:String {paperID+"_c2.sllut"}
+        var sourceC1:String {"C1_"+stockID+"__"+paperID+".sflut"}
+        var sourceC2:String {"C2_"+paperID+".sflut"}
+        var corePath:String {"filmprofiles/"+profileID+".slfp"}
+        var slmPath:String {"filmprofiles/metal/"+stockID+".slm1"}
+    }
+    var source:Source {
+        switch self {
+        case .endura:
+            return Source(paperID:"kodak_endura_premier",stockID:"kodak_portra_400",profileID:"portra400",
+                          c1SHA:"fa1b2a35049a4fa1f7c5e69daaf1c977d2fa0374ab94391dcfc7b9a1325c5aac",
+                          c2SHA:"316d8486267a04e82bc7fcb8f047e094ee180a39e0221067ef6c91c9cf9305e0",
+                          coreSHA:"ac08b265d4dd2d31124cf5dc51ec12a6e2fcf48d94b985d9c18aa5c809b6bf8b",
+                          slmSHA:"1dc065e767ad10515b9a6af310a483eba97b98abcf2e996e81cecdfc34138864")
+        case .projection2383:
+            return Source(paperID:"kodak_2383",stockID:"kodak_vision3_500t",profileID:"vision500t",
+                          c1SHA:"51c96baf326789079b5be51aeb26d0a1c3d8f9f2fa023b107676cdd578be2583",
+                          c2SHA:"1ff675023f1a8b6ffb13fcaa92b1c789708a32b8453e77a5d2dede0fd0931dea",
+                          coreSHA:"951c58cdc62af46082321679dcdba244c5f28f6731e5a9576ce316c231829241",
+                          slmSHA:"ab38f82eefd9532f3cafcd987b4dd800f56d5d06d1acc11ac11628a66c72c427")
+        }
+    }
+}
+
+/// Shared stock-matched C1/C2 cube decoder; the historical name keeps M5 QA compatible.
 struct EnduraPaperCube {
     let size:Int
     let inLo,inHi,outLo,outHi:SIMD3<Float>
@@ -10,7 +42,7 @@ struct EnduraPaperCube {
     static func parse(_ raw:Data, size expected:Int)->Self? {
         // Only the two shipped, linearly addressed SLL1 v1 cube sizes are supported.
         guard [27,45].contains(expected), raw.count==72+6*expected*expected*expected else {return nil}
-        return raw.withUnsafeBytes { b in
+        return raw.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
             func u32(_ pos:Int)->UInt32 { UInt32(littleEndian:b.loadUnaligned(fromByteOffset:pos,as:UInt32.self)) }
             func f(_ pos:Int)->Float { Float(bitPattern:u32(pos)) }
             func v(_ pos:Int)->SIMD3<Float> {SIMD3(f(pos),f(pos+4),f(pos+8))}
@@ -55,7 +87,7 @@ struct EnduraNegativeReference {
 
     static func decode(_ raw:Data)->Self? {
         guard (20...65_536).contains(raw.count) else {return nil}
-        return raw.withUnsafeBytes { b in
+        return raw.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
             func u32(_ i:Int)->UInt32 {UInt32(littleEndian:b.loadUnaligned(fromByteOffset:i,as:UInt32.self))}
             func f(_ i:Int)->Float {Float(bitPattern:u32(i))}
             // Verified stock-specific SLFP v1 CORE, identical to the packaged v2 CORE.
@@ -91,55 +123,71 @@ struct EnduraNegativeReference {
 }
 
 struct EnduraPaperModel {
-    static let stockID="portra400"
-    static let paperID="kodak_endura_premier"
-    static let scannerID="kodak_endura_c1c2"
-    static let c1File="kodak_endura_premier_c1.sllut"
-    static let c2File="kodak_endura_premier_c2.sllut"
-    static let c1Sha="fa1b2a35049a4fa1f7c5e69daaf1c977d2fa0374ab94391dcfc7b9a1325c5aac"
-    static let c2Sha="316d8486267a04e82bc7fcb8f047e094ee180a39e0221067ef6c91c9cf9305e0"
-    static let coreSha="ac08b265d4dd2d31124cf5dc51ec12a6e2fcf48d94b985d9c18aa5c809b6bf8b"
-    static let slmSha="1dc065e767ad10515b9a6af310a483eba97b98abcf2e996e81cecdfc34138864"
+    // Preserve the first pair's API/receipt identifiers.
+    static let stockID=SampledPrintPair.endura.source.profileID
+    static let scannerID=SampledPrintPair.endura.rawValue
+    static let c1File=SampledPrintPair.endura.source.c1File
+    static let c2File=SampledPrintPair.endura.source.c2File
     let c1,c2:EnduraPaperCube
     let densityScale,printerBias,floor,midLogH:SIMD3<Float>
     struct Result {let netD,c1LogH,paperLogH,c2Linear,linear:SIMD3<Float>}
 
-    private struct Manifest:Decodable {
+    private struct ManifestHeader:Decodable {
         let formatVersion:Int
         let license:String
-        struct File:Decodable {let paperId,role,asset,sourceFile,sha256:String;let bytes,n,mode:Int}
-        let files:[File]
+    }
+    private struct ManifestEntry:Decodable {
+        let paperId,role,asset,sourceFile,sha256:String
+        let bytes,n,mode:Int
     }
     static func hash(_ raw:Data)->String { SHA256.hash(data:raw).map{String(format:"%02x",$0)}.joined() }
-    static func load(assets:URL)->Self? {
+    static func load(assets:URL,pair:SampledPrintPair = .endura)->Self? {
+        loadChecked(assets:assets,pair:pair)?.model
+    }
+    /// Return the very same pinned SLM1 bytes that the renderer binds.
+    static func loadChecked(assets:URL,pair:SampledPrintPair)->(model:Self,profile:Data)? {
         func get(_ path:String,_ size:ClosedRange<Int>)->Data? {
             let url=assets.appendingPathComponent(path)
             guard let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size.contains(n),
                   let d=try? Data(contentsOf:url),d.count==n else {return nil}
             return d
         }
+        let source=pair.source
         guard let man=get("paperluts/manifest.json",1...65536),
-              let a=get("paperluts/"+c1File,118170...118170),
-              let b=get("paperluts/"+c2File,546822...546822),
-              let p=get("filmprofiles/portra400.slfp",20...65536),
-              let slm=get("filmprofiles/metal/kodak_portra_400.slm1",6220...6220)
+              let a=get("paperluts/"+source.c1File,118170...118170),
+              let b=get("paperluts/"+source.c2File,546822...546822),
+              let p=get(source.corePath,20...65536),
+              let slm=get(source.slmPath,6220...6220),
+              let model=validated(manifest:man,c1:a,c2:b,core:p,slm:slm,pair:pair)
         else {return nil}
-        return validated(manifest:man,c1:a,c2:b,core:p,slm:slm)
+        return (model,slm)
     }
-    static func validated(manifest:Data,c1 a:Data,c2 b:Data,core:Data,slm:Data)->Self? {
+    static func validated(manifest:Data,c1 a:Data,c2 b:Data,core:Data,slm:Data,
+                          pair:SampledPrintPair = .endura)->Self? {
+        let source=pair.source
         guard (1...65536).contains(manifest.count),a.count==118170,b.count==546822,
               (20...65536).contains(core.count),slm.count==6220,
-              let m=try? JSONDecoder().decode(Manifest.self,from:manifest),m.formatVersion==1,m.license=="CC BY-SA 4.0"
+              let header=try? JSONDecoder().decode(ManifestHeader.self,from:manifest),
+              header.formatVersion==1,header.license=="CC BY-SA 4.0",
+              let json=(try? JSONSerialization.jsonObject(with:manifest)) as? [String:Any],
+              let fileRows=json["files"] as? [Any],fileRows.count<=512
         else {return nil}
-        func row(_ role:String,_ asset:String,_ source:String,_ expected:String,_ bytes:Int,_ size:Int)->Bool {
-            let rows=m.files.filter{$0.asset==asset || ($0.paperId==paperID && $0.role==role)}
-            guard rows.count==1,let f=rows.first else {return false}
-            return f.role==role && f.asset==asset && f.paperId==paperID && f.sourceFile==source &&
+        func row(_ role:String,_ asset:String,_ original:String,_ expected:String,_ bytes:Int,_ size:Int)->Bool {
+            // An unrelated missing/malformed row cannot disable the other pair.
+            // An alias or duplicate claiming this pair's asset/role must fail closed.
+            let rows=fileRows.compactMap{$0 as? [String:Any]}.filter {
+                $0["asset"] as? String==asset ||
+                ($0["paperId"] as? String==source.paperID && $0["role"] as? String==role)
+            }
+            guard rows.count==1,let r=rows.first,
+                  let encoded=try? JSONSerialization.data(withJSONObject:r),
+                  let f=try? JSONDecoder().decode(ManifestEntry.self,from:encoded) else {return false}
+            return f.role==role && f.asset==asset && f.paperId==source.paperID && f.sourceFile==original &&
                 f.sha256==expected && f.bytes==bytes && f.n==size && f.mode==1
         }
-        guard row("c1",c1File,"C1_kodak_portra_400__kodak_endura_premier.sflut",c1Sha,118170,27),
-              row("c2",c2File,"C2_kodak_endura_premier.sflut",c2Sha,546822,45),
-              hash(a)==c1Sha,hash(b)==c2Sha,hash(core)==coreSha,hash(slm)==slmSha,
+        guard row("c1",source.c1File,source.sourceC1,source.c1SHA,118170,27),
+              row("c2",source.c2File,source.sourceC2,source.c2SHA,546822,45),
+              hash(a)==source.c1SHA,hash(b)==source.c2SHA,hash(core)==source.coreSHA,hash(slm)==source.slmSHA,
               let c1=EnduraPaperCube.parse(a,size:27),let c2=EnduraPaperCube.parse(b,size:45),
               let ref=EnduraNegativeReference.decode(core) else {return nil}
         func component(_ f:(Int)->Float)->SIMD3<Float> {SIMD3(f(0),f(1),f(2))}
@@ -202,7 +250,7 @@ struct EnduraPaperTextures {
             d.textureType = .type3D;d.pixelFormat = .rgba32Float
             d.width=n;d.height=n;d.depth=n;d.storageMode = .shared;d.usage = [.shaderRead]
             guard let t=device.makeTexture(descriptor:d) else {return nil}
-            cube.rgba.withUnsafeBytes { b in
+            cube.rgba.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
                 t.replace(region:MTLRegionMake3D(0,0,0,n,n,n),mipmapLevel:0,slice:0,withBytes:b.baseAddress!,
                           bytesPerRow:n*16,bytesPerImage:n*n*16)
             }
