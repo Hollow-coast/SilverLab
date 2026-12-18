@@ -1,9 +1,11 @@
 package com.silverlab.film.storage
 
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -435,6 +437,40 @@ internal object TiffExif {
     fun rowByteCount(width: Int, height: Int): Long = width.toLong() * height.toLong() * 6L
 }
 
+/** Checks the sealed temp on the same descriptor used for the bounded copy. */
+private inline fun copyCompleteCompressedData(
+    tempFile: File,
+    expectedBytes: Long,
+    buffer: ByteArray,
+    writePrefix: () -> Unit,
+    writeBlock: (ByteArray, Int) -> Unit
+) {
+    FileInputStream(tempFile).use { input ->
+        val actualBytes = input.channel.size()
+        if (actualBytes < expectedBytes) {
+            throw EOFException("Truncated compressed image data: $actualBytes/$expectedBytes bytes")
+        }
+        if (actualBytes != expectedBytes) {
+            throw IOException("Unexpected compressed image data length: $actualBytes/$expectedBytes bytes")
+        }
+        writePrefix()
+        var copied = 0L
+        while (copied < expectedBytes) {
+            val count = minOf(buffer.size.toLong(), expectedBytes - copied).toInt()
+            var filled = 0
+            while (filled < count) {
+                val n = input.read(buffer, filled, count - filled)
+                if (n <= 0) {
+                    throw EOFException("Truncated compressed image data: ${copied + filled}/$expectedBytes bytes")
+                }
+                filled += n
+            }
+            writeBlock(buffer, count)
+            copied += count
+        }
+    }
+}
+
 /** Lossless 16-bit RGB PNG encoder (color type 2, bit depth 16, zlib IDAT, iCCP + eXIf). */
 internal class Png16Encoder(
     private val width: Int,
@@ -490,50 +526,40 @@ internal class Png16Encoder(
             flushDeflater()
             tempOut.close()
             closed = true
-            out.write(PNG_SIGNATURE)
-            // IHDR
-            val ihdr = ByteArray(13)
-            SrgbIccProfile.writeU32(ihdr, 0, width)
-            SrgbIccProfile.writeU32(ihdr, 4, height)
-            ihdr[8] = 16 // bit depth
-            ihdr[9] = 2  // color type RGB
-            ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0
-            writeChunk(out, "IHDR", ihdr, ihdr.size)
-            // iCCP (sRGB IEC61966-2.1)
-            val icc = SrgbIccProfile.bytes()
-            val zIcc = deflateBytes(icc)
-            val name = "sRGB IEC61966-2.1".toByteArray(Charsets.ISO_8859_1)
-            val iccp = ByteArray(name.size + 2 + zIcc.size)
-            System.arraycopy(name, 0, iccp, 0, name.size)
-            iccp[name.size] = 0
-            iccp[name.size + 1] = 0 // zlib compression
-            System.arraycopy(zIcc, 0, iccp, name.size + 2, zIcc.size)
-            writeChunk(out, "iCCP", iccp, iccp.size)
-            // pHYs (300 dpi)
-            val ppm = Math.round(300.0 / 0.0254).toInt()
-            val phys = ByteArray(9)
-            SrgbIccProfile.writeU32(phys, 0, ppm)
-            SrgbIccProfile.writeU32(phys, 4, ppm)
-            phys[8] = 1
-            writeChunk(out, "pHYs", phys, phys.size)
-            // eXIf before IDAT for maximum viewer compatibility
+            // Every byte returned by the deflater was written to the temp stream before close.
+            val compressedBytes = deflater.bytesWritten
             val exif = TiffExif.buildExifTiffBlock(exifProvider(width, height))
-            writeChunk(out, "eXIf", exif, exif.size)
-            // IDAT streamed from the compressed temp file
-            val buf = ByteArray(64 * 1024)
-            FileInputStream(tempFile).use { input ->
-                while (true) {
-                    var off = 0
-                    var n = 0
-                    while (off < buf.size) {
-                        n = input.read(buf, off, buf.size - off)
-                        if (n <= 0) break
-                        off += n
-                    }
-                    if (off == 0) break
-                    writeChunk(out, "IDAT", buf, off)
-                }
-            }
+            // Preserve the existing 64 KiB IDAT boundaries for valid exports.
+            copyCompleteCompressedData(tempFile, compressedBytes, drain, writePrefix = {
+                out.write(PNG_SIGNATURE)
+                // IHDR
+                val ihdr = ByteArray(13)
+                SrgbIccProfile.writeU32(ihdr, 0, width)
+                SrgbIccProfile.writeU32(ihdr, 4, height)
+                ihdr[8] = 16 // bit depth
+                ihdr[9] = 2  // color type RGB
+                ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0
+                writeChunk(out, "IHDR", ihdr, ihdr.size)
+                // iCCP (sRGB IEC61966-2.1)
+                val icc = SrgbIccProfile.bytes()
+                val zIcc = deflateBytes(icc)
+                val name = "sRGB IEC61966-2.1".toByteArray(Charsets.ISO_8859_1)
+                val iccp = ByteArray(name.size + 2 + zIcc.size)
+                System.arraycopy(name, 0, iccp, 0, name.size)
+                iccp[name.size] = 0
+                iccp[name.size + 1] = 0 // zlib compression
+                System.arraycopy(zIcc, 0, iccp, name.size + 2, zIcc.size)
+                writeChunk(out, "iCCP", iccp, iccp.size)
+                // pHYs (300 dpi)
+                val ppm = Math.round(300.0 / 0.0254).toInt()
+                val phys = ByteArray(9)
+                SrgbIccProfile.writeU32(phys, 0, ppm)
+                SrgbIccProfile.writeU32(phys, 4, ppm)
+                phys[8] = 1
+                writeChunk(out, "pHYs", phys, phys.size)
+                // eXIf before IDAT for maximum viewer compatibility
+                writeChunk(out, "eXIf", exif, exif.size)
+            }) { bytes, count -> writeChunk(out, "IDAT", bytes, count) }
             writeChunk(out, "IEND", ByteArray(0), 0)
             out.flush()
         } finally {
@@ -697,18 +723,11 @@ internal class Tiff16Encoder(
             }
             val block = TiffExif.buildTiffIfdBlock(info, offsets, counts, rowsPerStrip, icc, 8)
             require(block.size == blockLen) { "TIFF IFD size changed between passes" }
-            // Header: II, 42, IFD at offset 8
-            out.write(byteArrayOf('I'.code.toByte(), 'I'.code.toByte(), 42, 0, 8, 0, 0, 0))
-            out.write(block)
-            FileInputStream(tempFile).use { input ->
-                var copied = 0L
-                while (copied < totalDataBytes) {
-                    val n = input.read(drain, 0, minOf(drain.size.toLong(), totalDataBytes - copied).toInt())
-                    if (n <= 0) break
-                    out.write(drain, 0, n)
-                    copied += n
-                }
-            }
+            copyCompleteCompressedData(tempFile, totalDataBytes, drain, writePrefix = {
+                // Header: II, 42, IFD at offset 8
+                out.write(byteArrayOf('I'.code.toByte(), 'I'.code.toByte(), 42, 0, 8, 0, 0, 0))
+                out.write(block)
+            }) { bytes, count -> out.write(bytes, 0, count) }
             out.flush()
         } finally {
             abort()
