@@ -286,6 +286,41 @@ float rms48Residual(float normD, float reference, float amplitude, float2 center
     float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
     return amplitude * envelope * rms48Field(center, footprint);
 }
+
+// V1 deterministic math: some shader drivers use a low-accuracy native sine.
+// Reduce to +/- pi/2 with split pi; 3.140625 is 201/64 and its product with
+// every reduced integer in this interval is exact in Float32. The Taylor
+// remainder (degree 11) is < 5.7e-8 in exact arithmetic over that reduced interval.
+// Outside the supported physical scale preserve the ordinary library behavior.
+float rms48SinV1(float x) {
+    if (!(abs(x) < 65536.0)) return sin(x);
+    float period = floor(x * 0.3183098861837907 + 0.5);
+    float t = (x - period * 3.140625) - period * 0.0009676535897932385;
+    float z = t * t;
+    float a = t * (1.0 + z * (-0.16666666666666666 + z * (0.008333333333333333
+        + z * (-0.0001984126984126984 + z * (0.0000027557319223985893
+        - z * 0.00000002505210838544172)))));
+    return ((int(period) & 1) == 0) ? a : -a;
+}
+float rms48SincV1(float x) { return abs(x) < 0.0001 ? 1.0 : rms48SinV1(x) / x; }
+
+// V1: 32 Float32 values in eight packed vec4s, phase i at phases[i/4][i%4].
+// Replaces only phase; w.xy frequencies, w.w weights and pixel/aperture model stay fixed.
+float rms48SeededField(float2 center, float2 footprint, constant float4 *phases) {
+    float sum = 0.0;
+    for (int i = 0; i < 32; ++i) {
+        float4 w = rms48Wave[i];
+        float2 halfWidth = 0.5 * w.xy * footprint;
+        float phase = phases[i/4][i%4];
+        sum += w.w * rms48SinV1(dot(w.xy, center) + phase) * rms48SincV1(halfWidth.x) * rms48SincV1(halfWidth.y);
+    }
+    return sum;
+}
+float rms48SeededResidual(float normD, float reference, float amplitude, float2 center, float2 footprint, constant float4 *phases) {
+    float d = clamp(normD, 0.0, 1.0);
+    float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
+    return amplitude * envelope * rms48SeededField(center, footprint, phases);
+}
 // END GENERATED RMS48
 
 // BEGIN GENERATED D76 — tools/strategy/d76.py; Kodak F-4016 page 8, D-76 only.
@@ -369,7 +404,7 @@ struct DevelopedState {
 // Same negative formation, independent of the subsequent scan/print choice.
 static inline DevelopedState developNegative(
     texture2d<float, access::sample> inLinear, const constant EmulsionParams& P,
-    const constant float *table, uint2 gid, uint outW, uint outH
+    const constant float *table, uint2 gid, uint outW, uint outH, constant float4 *rms48V1
 ) {
     constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
     float2 vUv = (float2(gid) + 0.5f) / float2(outW, outH);
@@ -472,7 +507,9 @@ static inline DevelopedState developNegative(
         if (span>0.0f && ref>=0.001f && ref<=0.999f) {
             float2 frame=P.rms48FrameUm;
             float2 footprint=frame*P.cropRect.zw/float2(outW,outH);
-            float delta=rms48Residual(normD.g,ref,P.rms48*P.grainScale/span,uv*frame,footprint);
+            float delta = rms48V1
+                ? rms48SeededResidual(normD.g,ref,P.rms48*P.grainScale/span,uv*frame,footprint,rms48V1)
+                : rms48Residual(normD.g,ref,P.rms48*P.grainScale/span,uv*frame,footprint);
             developedD=saturate(normD+delta);
         }
     } else if (P.grainScale > 0.02f) {
@@ -514,12 +551,12 @@ static inline DevelopedState developNegative(
     return {developedD,effDMin,effDMax,effGamma};
 }
 
-kernel void emulsionKernel(
-    texture2d<float, access::sample> inLinear [[texture(0)]],
-    texture2d<float, access::write> outSrgb [[texture(1)]],
-    constant EmulsionParams& P [[buffer(0)]],
-    constant float *table [[buffer(1)]],
-    uint2 gid [[thread_position_in_grid]]
+static inline void emulsionOutput(
+    texture2d<float, access::sample> inLinear,
+    texture2d<float, access::write> outSrgb,
+    constant EmulsionParams& P,
+    constant float *table,
+    uint2 gid, constant float4 *rms48V1
 ) {
     uint outW = outSrgb.get_width();
     uint outH = outSrgb.get_height();
@@ -533,7 +570,7 @@ kernel void emulsionKernel(
         outSrgb.write(float4(linearToSrgb(float3(pow(10.0f,-d))),1.0f),gid);
         return;
     }
-    DevelopedState negative=developNegative(inLinear,P,table,gid,outW,outH);
+    DevelopedState negative=developNegative(inLinear,P,table,gid,outW,outH,rms48V1);
     float3 developedD=negative.density, effDMin=negative.dMin, effDMax=negative.dMax, effGamma=negative.gamma;
     float fog = 0.025f * max(P.chemicalPush, 0.0f);
     float peak = 0.12f * P.chemicalPush;
@@ -569,6 +606,29 @@ kernel void emulsionKernel(
     }
 
     outSrgb.write(float4(clamp(outCol, float3(0.0f), float3(1.0f)), 1.0f), gid);
+}
+
+kernel void emulsionKernel(
+    texture2d<float, access::sample> inLinear [[texture(0)]],
+    texture2d<float, access::write> outSrgb [[texture(1)]],
+    constant EmulsionParams& P [[buffer(0)]],
+    constant float *table [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    emulsionOutput(inLinear,outSrgb,P,table,gid,nullptr);
+}
+
+// V1 phase data is bound only by the deliberately seeded entry point.
+// The historical emulsion and unchanged paper paths keep their exact ABI.
+kernel void emulsionRms48V1Kernel(
+    texture2d<float, access::sample> inLinear [[texture(0)]],
+    texture2d<float, access::write> outSrgb [[texture(1)]],
+    constant EmulsionParams& P [[buffer(0)]],
+    constant float *table [[buffer(1)]],
+    constant float4 *phases [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    emulsionOutput(inLinear,outSrgb,P,table,gid,phases);
 }
 
 // Stock-matched pre-sRGB paper stage, separate from the existing output 3D LUT.
@@ -617,7 +677,7 @@ kernel void emulsionEnduraPaperKernel(
 ) {
     uint outW=outSrgb.get_width(),outH=outSrgb.get_height();
     if (gid.x>=outW || gid.y>=outH) return;
-    DevelopedState negative=developNegative(inLinear,p,table,gid,outW,outH);
+    DevelopedState negative=developNegative(inLinear,p,table,gid,outW,outH,nullptr);
     EnduraPaperStages print=enduraPaper(negative.density,p.printContrast,c1,c2,paper);
     // No analytic scanner response/white/print envelope is applied after C2.
     outSrgb.write(float4(saturate(linearToSrgb(print.linearReflection)),1.0f),gid);

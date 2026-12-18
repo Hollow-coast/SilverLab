@@ -13,6 +13,9 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.DngCreator
+import com.silverlab.film.raw.Rms48Phases
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.media.Image
@@ -1282,17 +1285,22 @@ class RawCameraController(private val context: Context) {
 
             // 1. Save untouched DNG archive via Android DngCreator (with matching EXIF orientation, B-07)
             var savedPath: String? = null
+            var rms48Phases: Rms48Phases? = null
             try {
                 val rawDir = File(context.getExternalFilesDir(null), "raw_negatives").apply { mkdirs() }
                 val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val dngFile = File(rawDir, "SL_$ts.dng")
+                val digest=MessageDigest.getInstance("SHA-256")
                 DngCreator(chars, result).use { creator ->
                     creator.setOrientation(exifOrientation)
-                    FileOutputStream(dngFile).use { out ->
+                    DigestOutputStream(FileOutputStream(dngFile),digest).use { out ->
                         creator.writeImage(out, image)
                     }
                 }
                 savedPath = dngFile.absolutePath
+                if (dngFile.length() in 1L..Rms48Phases.MAX_ORIGINAL_BYTES.toLong()) {
+                    rms48Phases=Rms48Phases.fromDigest(digest.digest())
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "DngCreator archive skipped: ${e.message}")
             }
@@ -1310,7 +1318,7 @@ class RawCameraController(private val context: Context) {
                 savedPath = savedPath,
                 sourceLabel = "Camera2 RAW",
                 burstCount = 1
-            )
+            ).copy(rms48Phases=rms48Phases)
             cb(Result.success(frame))
         } catch (e: Exception) {
             cb(Result.failure(e))

@@ -1,3 +1,4 @@
+#include <cmath>
 #include "vulkan_engine.h"
 
 #include <android/bitmap.h>
@@ -177,8 +178,8 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraGrainDirField(
     jobject outHalfDirectBuf,
     jint width,
     jint height,
-    jintArray intParams,     // [rayCount, isMonochrome, originY]
-    jfloatArray floatParams, // grid[4], model[4]
+    jintArray intParams,     // [rayCount, isMonochrome, originY, phaseVersion]
+    jfloatArray floatParams, // grid[4], model[4], optionally rms48Phase[32]
     jobject progressCallback
 ) {
     if (!inHalfDirectBuf || !outHalfDirectBuf || !intParams || !floatParams) return JNI_FALSE;
@@ -203,6 +204,19 @@ Java_com_silverlab_film_engine_VulkanComputeBridge_nativeRunUltraGrainDirField(
     u.rayCount = ip[0];
     u.isMonochrome = ip[1];
     u.reserved[1] = ip[2];
+    if (env->GetArrayLength(intParams) >= 4) {
+        jint version=0;
+        env->GetIntArrayRegion(intParams,3,1,&version);
+        if (version != 0 && version != 1) return JNI_FALSE;
+        if (version == 1) {
+            if (fp[7] != -3.0f || env->GetArrayLength(floatParams) != 40) return JNI_FALSE;
+            env->GetFloatArrayRegion(floatParams,8,32,u.rms48Phases);
+            for (float phase : u.rms48Phases) {
+                if (!std::isfinite(phase) || phase < 0.0f || phase > 6.28318530718f) return JNI_FALSE;
+            }
+            u.rms48PhaseVersion = 1;
+        }
+    }
     for (int i = 0; i < 4; ++i) {
         u.grid[i] = fp[i];
         u.model[i] = fp[4+i];

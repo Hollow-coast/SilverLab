@@ -110,6 +110,12 @@ fun DarkroomScreen(
 
     var activeTab by remember { mutableIntStateOf(0) }
     var splitFraction by remember { mutableFloatStateOf(0.50f) }
+    val rms48Loupe = microscopeZoom > 1 && settings.effectiveGrainMode == GrainMode.RMS_48 &&
+        settings.referenceD76Minutes == null
+    val rms48LoupeTitle = if (rms48Loupe) AppStrings.tr(
+        "RMS 48 µm GRAIN · ${microscopeZoom}×",
+        "ЗЕРНО RMS 48 мкм · ${microscopeZoom}×"
+    ) else null
 
     Column(
         modifier = Modifier
@@ -135,6 +141,7 @@ fun DarkroomScreen(
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                 val modeTitle = when {
+                    rms48LoupeTitle != null -> rms48LoupeTitle
                     microscopeZoom > 1 -> AppStrings.tr(
                         "3D POISSON MICROSCOPE (${microscopeZoom}× • 24 RAYS/PX)",
                         "3D МИКРОСКОП ЗЕРНА (${microscopeZoom}× • 24 ЛУЧА/PX)"
@@ -156,7 +163,7 @@ fun DarkroomScreen(
                     else -> "${settings.stock.name} → ${settings.scanner.name.substringBefore(" (")}"
                 }
                 Text(
-                    text = modeTitle.uppercase(),
+                    text = rms48LoupeTitle ?: modeTitle.uppercase(),
                     color = when {
                         microscopeZoom > 1 -> MicroscopeCyan
                         is3dComplete -> MonteCarloGold
@@ -416,7 +423,7 @@ fun DarkroomScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = AppStrings.tr(
+                        text = rms48LoupeTitle ?: AppStrings.tr(
                             "BOOLEAN POISSON GRAIN (${microscopeZoom}×)",
                             "3D-ЗЕРНО (${microscopeZoom}×)"
                         ),

@@ -188,6 +188,7 @@ struct SilverLabApp: App {
                         try paperJpeg.write(to:folder.appendingPathComponent("sl-paper-export.jpg"),options:.atomic)
                         let paperLog="Portra400 → Endura C1+C2; native synthetic Bayer, negative and wrong stock controls exact, identical full export before/after loupe, JPEG encoder fed current paper stage"
                         try paperLog.write(to:folder.appendingPathComponent("sl-paper-route.txt"),atomically:true,encoding:.utf8)
+                        try rms48RealizationsSmoke(engine:engine,folder:folder)
                         settings=paper;currentCapture=paperRAW;showSplash=false
                         outcome="IMPORTED_RENDERED"
                     }
@@ -201,6 +202,54 @@ struct SilverLabApp: App {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    @MainActor private func rms48RealizationsSmoke(engine:MetalFilmEngine,folder:URL)throws {
+        let dir=folder.appendingPathComponent("phase",isDirectory:true)
+        func input(_ name:String)throws->RawCaptureData {
+            let value=try RawCaptureData.importedFile(dir.appendingPathComponent(name))
+            guard value.dngData != nil,value.rms48Phases != nil else {throw RawCaptureData.ImportError.unsupported}
+            return value
+        }
+        let original=try input("rms48-A.dng"),renamed=try input("rms48-A-renamed.dng")
+        let distinct=try input("rms48-B.dng")
+        let derived=try RawCaptureData.imported(original.dngData!)
+        let taggedBurst=try RawCaptureData.importedFile(dir.appendingPathComponent("hp5-multi.dng"))
+        guard derived.rms48Phases == nil,taggedBurst.dngData != nil,taggedBurst.rms48Phases == nil
+        else {throw RawCaptureData.ImportError.unsupported}
+        let portrait6=try input("rms48-P.dng"),portrait8=try input("rms48-Q.dng")
+        guard original.rms48Phases?.words==renamed.rms48Phases?.words,
+              original.rms48Phases?.words != distinct.rms48Phases?.words,
+              portrait6.rms48Phases?.words != portrait8.rms48Phases?.words
+        else {throw RawCaptureData.ImportError.unsupported}
+        var on=DevelopmentSettings(stock:.kodakTmax100)
+        on.grainMode = .rms48;on.grainScale=0.82;on.halationScale=0;on.conservativeOptics=true
+        var off=on;off.grainScale=0
+        func full(_ c:RawCaptureData,_ s:DevelopmentSettings)throws->Data {
+            guard let p=engine.renderExport(capture:c,settings:s)?.pngData() else {throw RawCaptureData.ImportError.unsupported}
+            return p
+        }
+        let a=try full(original,on),b=try full(distinct,on),a0=try full(original,off)
+        guard a != b, a != a0, a == (try full(renamed,on)), a0 == (try full(distinct,off)),
+              let reduced=engine.prepareLinearFrame(from:original,maxDim:193),
+              let native=engine.prepareLinearFrame(from:original,maxDim:4096),
+              reduced.rms48Phases?.words==native.rms48Phases?.words,
+              reduced.rms48Geometry==native.rms48Geometry,
+              reduced.texture.width<native.texture.width
+        else {throw RawCaptureData.ImportError.unsupported}
+        let crop=SIMD4<Float>(0.31,0.42,0.18,0.18)
+        guard engine.develop(source:reduced,settings:on,cropRect:crop) != nil, try a==full(original,on)
+        else {throw RawCaptureData.ImportError.unsupported}
+        for c in [portrait6,portrait8] {
+            guard let frame=engine.renderExport(capture:c,settings:on),let cg=frame.cgImage,
+                  cg.width==256,cg.height==384,let encoded=frame.pngData(),try encoded != full(c,off)
+            else {throw RawCaptureData.ImportError.unsupported}
+        }
+        try a.write(to:folder.appendingPathComponent("sl-phase-a.png"),options:.atomic)
+        try b.write(to:folder.appendingPathComponent("sl-phase-b.png"),options:.atomic)
+        try a0.write(to:folder.appendingPathComponent("sl-phase-off.png"),options:.atomic)
+        try "Same bytes renamed: identical; distinct Bayer container: identical OFF, different RMS48 ON; EXIF 6/8 and full/preview/loupe verified"
+            .write(to:folder.appendingPathComponent("sl-phase-status.txt"),atomically:true,encoding:.utf8)
+    }
+
     @MainActor private func negativeArchiveSmoke(folder:URL) {
         let e=MetalFilmEngine.shared
         let result=folder.appendingPathComponent("sl-negative-result.txt")

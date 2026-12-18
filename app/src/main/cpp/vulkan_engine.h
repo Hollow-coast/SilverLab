@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 
 #include <cstdint>
 #include <functional>
@@ -46,7 +47,14 @@ struct alignas(16) GrainDirUniforms {
     int32_t reserved[2];
     float grid[4];  // film origin and pixel footprint in cells
     float model[4]; // amplitude, clumping, Dmin, measured density span
+    alignas(16) float rms48Phases[32]; // V1 packed vec4[8], offset 64
+    int32_t rms48PhaseVersion; // 0 = fixed historical phases
+    int32_t rms48Padding[3];
 };
+static_assert(offsetof(GrainDirUniforms, grid) == 32, "GrainDir legacy prefix");
+static_assert(offsetof(GrainDirUniforms, rms48Phases) == 64, "RMS48 Vk std140 phase offset");
+static_assert(offsetof(GrainDirUniforms, rms48PhaseVersion) == 192, "RMS48 Vk std140 phase version");
+static_assert(sizeof(GrainDirUniforms) == 208, "GrainDir Vk std140 ABI");
 
 struct HalationPsfConfig {
     float halationRadius;

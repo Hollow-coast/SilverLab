@@ -373,7 +373,7 @@ class FilmGpuEngine {
         val grainMat = if (referenceD76) null else effSettings.tableGrain()
         val sourceRaster = Rms48Geometry.fromSource(frame.width, frame.height, frame.rotationDegrees)
         val field = GrainField.build(if (referenceD76) effSettings.copy(grainScale = 0f) else effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
-            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null, sourceRaster)
+            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null, sourceRaster, frame.rms48Phases)
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
             buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,
@@ -1577,6 +1577,8 @@ class FilmGpuEngine {
         GLES30.glUniform1i(loc(p, "uDensityOnly"), if (densityTarget != 0) 1 else 0)
         GLES30.glUniform4fv(loc(p, "uGrainGrid"), 1, field.grid, 0)
         GLES30.glUniform4fv(loc(p, "uGrainModel"), 1, field.model, 0)
+        GLES30.glUniform1i(loc(p,"uRms48PhaseVersion"),field.phaseVersion)
+        field.phases?.let { GLES30.glUniform4fv(loc(p,"uRms48Phases[0]"),8,it.words,0) }
 
         // Datasheet Film Stock
         GLES30.glUniform1i(loc(p, "uIsMonochrome"), if (stock.isMonochrome) 1 else 0)

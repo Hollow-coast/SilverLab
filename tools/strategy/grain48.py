@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the shared, opt-in 48 µm aperture-referenced grain field (GLSL/Metal).
 Two broad bands are a *model*, not a recovered crystal-size distribution.
-Fixed phases support repeatable crops and tests; no image-dependent seed."""
+Legacy fixed phases remain; the V1 block accepts 32 original-container phases."""
 from pathlib import Path
 import math
 import sys
@@ -50,7 +50,46 @@ float rms48Residual(float normD, float reference, float amplitude, V2 center, V2
     float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
     return amplitude * envelope * rms48Field(center, footprint);
 }
-'''.replace('V2',v2).replace('V4',v4)+END)
+'''.replace('V2',v2).replace('V4',v4)+seeded_block(metal,v2,v4)+END)
+
+def seeded_block(metal,v2,v4):
+    abi='constant float4 *phases' if metal else 'vec4 phases[8]'
+    return '''
+// V1 deterministic math: some shader drivers use a low-accuracy native sine.
+// Reduce to +/- pi/2 with split pi; 3.140625 is 201/64 and its product with
+// every reduced integer in this interval is exact in Float32. The Taylor
+// remainder (degree 11) is < 5.7e-8 in exact arithmetic over that reduced interval.
+// Outside the supported physical scale preserve the ordinary library behavior.
+float rms48SinV1(float x) {
+    if (!(abs(x) < 65536.0)) return sin(x);
+    float period = floor(x * 0.3183098861837907 + 0.5);
+    float t = (x - period * 3.140625) - period * 0.0009676535897932385;
+    float z = t * t;
+    float a = t * (1.0 + z * (-0.16666666666666666 + z * (0.008333333333333333
+        + z * (-0.0001984126984126984 + z * (0.0000027557319223985893
+        - z * 0.00000002505210838544172)))));
+    return ((int(period) & 1) == 0) ? a : -a;
+}
+float rms48SincV1(float x) { return abs(x) < 0.0001 ? 1.0 : rms48SinV1(x) / x; }
+
+// V1: 32 Float32 values in eight packed vec4s, phase i at phases[i/4][i%4].
+// Replaces only phase; w.xy frequencies, w.w weights and pixel/aperture model stay fixed.
+float rms48SeededField(V2 center, V2 footprint, PHASES) {
+    float sum = 0.0;
+    for (int i = 0; i < 32; ++i) {
+        V4 w = rms48Wave[i];
+        V2 halfWidth = 0.5 * w.xy * footprint;
+        float phase = phases[i/4][i%4];
+        sum += w.w * rms48SinV1(dot(w.xy, center) + phase) * rms48SincV1(halfWidth.x) * rms48SincV1(halfWidth.y);
+    }
+    return sum;
+}
+float rms48SeededResidual(float normD, float reference, float amplitude, V2 center, V2 footprint, PHASES) {
+    float d = clamp(normD, 0.0, 1.0);
+    float envelope = sqrt(max(d*(1.0-d), 0.0) / max(reference*(1.0-reference), 0.000001));
+    return amplitude * envelope * rms48SeededField(center, footprint, phases);
+}
+'''.replace('V2',v2).replace('V4',v4).replace('PHASES',abi)
 
 if __name__ == '__main__':
     for filename,metal in [('app/src/main/resources/silverlab/grain.glsl',False),('ios/SilverLab/Engine/FilmEmulsion.metal',True)]:

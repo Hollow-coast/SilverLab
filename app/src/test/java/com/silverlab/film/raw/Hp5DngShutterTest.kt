@@ -46,6 +46,18 @@ class Hp5DngShutterTest {
         }
     }
 
+    @Test fun rms48UsesOriginalBytesNotPathAndKeepsProcessedCapturesFixed() {
+        val bytes=dng(1 to 100)
+        val a=DngDecoder.parseHighBitDepthDng(bytes,0,"a.dng")!!
+        val nameOnly=DngDecoder.parseHighBitDepthDng(bytes,0,"name-only-burst.dng")!!
+        val changed=DngDecoder.parseHighBitDepthDng(bytes+byteArrayOf(1),0,"a.dng")!!
+        assertArrayEquals(a.bayerData!!,changed.bayerData!!)
+        assertArrayEquals(a.rms48Phases!!.words,nameOnly.rms48Phases!!.words,0f)
+        assertFalse(a.rms48Phases!!.words.contentEquals(changed.rms48Phases!!.words))
+        assertNull(DngDecoder.parseHighBitDepthDng(dng(10 to 1,"SilverLab Burst 6x RAW"),0,null)!!.rms48Phases)
+        assertNull(DngDecoder.parseHighBitDepthDng(dng(10 to 1,rawLink=true),0,null)!!.rms48Phases)
+    }
+
     @Test fun missingInvalidAndKnownMergedFilesHaveNoAutomaticTrigger() {
         for (ratio in listOf(null,10 to 0,0 to 1)) {
             val frame=DngDecoder.parseHighBitDepthDng(dng(ratio),0,null)!!

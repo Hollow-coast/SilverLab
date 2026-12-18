@@ -51,6 +51,8 @@ Path(sys.argv[2]).write_bytes(b)
 PY_ROTATE
 python3 tools/strategy/ptc_fixture.py "$docs/c05" --metadata-only
 PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/paper_fixture.py "$docs/sl-paper-color.dng"
+PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/rms48_phase_oracle.py fixture "$docs/phase"
+python3 tools/strategy/hp5_fixture.py "$docs/phase" --single multi
 xcrun simctl launch "$udid" "$bid" --silverlab-smoke
 for ((i=0;i<100;i++)); do test -s "$docs/sl-result.txt" && break; sleep 1; done
 cp "$docs/sl-result.txt" "$out/status.txt"
@@ -109,6 +111,8 @@ PY_CHECK
     swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-analytic.png" "Endura C1+C2 vs analytic paper, native Bayer" 384 256 | tee "$out/paper-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-paper-on.png" "$out/sl-paper-with-output-lut.png" "Endura plus separate output 3D LUT" 384 256 | tee "$out/paper-output-lut-pixels.txt"
     swift tools/strategy/CheckImages.swift "$out/sl-hp5-off.png" "$out/sl-hp5-on.png" "HP5: base vs confirmed 10 s" 384 256 | tee "$out/hp5-pixels.txt"
+    cp "$docs/sl-phase-a.png" "$docs/sl-phase-b.png" "$docs/sl-phase-off.png" "$docs/sl-phase-status.txt" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-phase-a.png" "$out/sl-phase-b.png" "Distinct native Bayer container RMS48 phases" 384 256 | tee "$out/phase-pixels.txt"
     python3 tools/strategy/negative_wire.py fixture "$docs/sl-negative-independent.slneg"
     xcrun simctl terminate "$udid" "$bid"
     xcrun simctl launch "$udid" "$bid" --silverlab-negative-smoke

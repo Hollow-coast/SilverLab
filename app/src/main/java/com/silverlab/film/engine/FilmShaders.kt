@@ -541,6 +541,8 @@ out vec4 fragColor;
 const float SHOULDER_KNEE = ${Sensitometry.SHOULDER_KNEE}; // shared with Sensitometry (F-06)
 uniform vec4 uGrainGrid;
 uniform vec4 uGrainModel;
+uniform highp vec4 uRms48Phases[8];
+uniform int uRms48PhaseVersion;
 uniform int uDensityOnly;
 $GRAIN_GLSL
 $OPTICS_GLSL
@@ -839,8 +841,14 @@ void main() {
         if (uHasVkGrainDir == 1) {
             delta = texelFetch(uVkGrainDirTex, ivec2(gl_FragCoord.xy), 0).rgb;
         } else {
-            delta = grainResidual(grainDelta(grainInput(normD), gl_FragCoord.xy,
-                uGrainGrid, uGrainModel, uMonteCarloSamples, uIsMonochrome == 1));
+            // Leave the legacy path and its ABI intact for every other mode.
+            if (uRms48PhaseVersion == 1 && uGrainModel.w == -3.0) {
+                delta = grainResidual(grainDeltaWithPhase(grainInput(normD), gl_FragCoord.xy,
+                    uGrainGrid, uGrainModel, uMonteCarloSamples, uIsMonochrome == 1, uRms48PhaseVersion, uRms48Phases));
+            } else {
+                delta = grainResidual(grainDelta(grainInput(normD), gl_FragCoord.xy,
+                    uGrainGrid, uGrainModel, uMonteCarloSamples, uIsMonochrome == 1));
+            }
         }
         developedD = clamp(normD + delta, vec3(0.0), vec3(1.0));
     }

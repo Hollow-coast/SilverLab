@@ -156,12 +156,15 @@ extension RawCameraManager: AVCapturePhotoCaptureDelegate {
         }
         let shutter = actualBayer ? Hp5Shutter(source:.nativeSingleBayer,reportedSeconds:reported):.unknown
         let label = photo.isRawPhoto ? (actualBayer ? "12-bit Bayer RAW DNG" : "Apple ProRAW DNG") : "Photo Capture"
-        let capture = RawCaptureData(
-            dngData: photo.isRawPhoto ? data : nil,
-            fallbackImage: photo.isRawPhoto ? nil : UIImage(data: data),
-            label: label,hp5Shutter:shutter,reportedShutterSeconds:reported,
-            noiseAssessment:photo.isRawPhoto ? DngNoiseAssessment.inspect(data):.absent
-        )
-        DispatchQueue.main.async { cb?(.success(capture)) }
+        let isRaw=photo.isRawPhoto, exposure=reported
+        queue.async {
+            let capture=RawCaptureData(
+                dngData:isRaw ? data:nil,fallbackImage:isRaw ? nil:UIImage(data:data),
+                label:label,hp5Shutter:shutter,reportedShutterSeconds:exposure,
+                noiseAssessment:isRaw ? DngNoiseAssessment.inspect(data):.absent,
+                rms48Phases:actualBayer ? Rms48Phases.fromOriginalContainer(data):nil
+            )
+            DispatchQueue.main.async {cb?(.success(capture))}
+        }
     }
 }

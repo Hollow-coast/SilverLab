@@ -274,8 +274,9 @@ object VulkanComputeBridge {
         onProgress: ((Float) -> Unit)? = null
     ): Boolean {
         if (!probe() || !inRgba16fDirectBuf.isDirect || !outRgba16fDirectBuf.isDirect) return false
-        val intParams = intArrayOf(rayCount, if (film.mono) 1 else 0, originY)
-        val floatParams = film.grid + film.model
+        val intParams = intArrayOf(rayCount, if (film.mono) 1 else 0, originY, film.phaseVersion)
+        val base = film.grid + film.model
+        val floatParams = film.phases?.let { base + it.words } ?: base
         val listener = if (onProgress != null) {
             object : ProgressListener {
                 override fun onProgress(fraction: Float) {

@@ -13,6 +13,8 @@ layout(std140, binding=2) uniform GrainParams {
     ivec2 stripOrigin;
     vec4 grid;
     vec4 model;
+    vec4 rms48Phases[8];
+    int rms48PhaseVersion;
 } u;
 
 void main() {
@@ -21,7 +23,13 @@ void main() {
     int index = pixel.y * u.size.x + pixel.x;
     uvec2 packedD = inputD[index];
     vec3 d = vec3(unpackHalf2x16(packedD.x), unpackHalf2x16(packedD.y).x);
-    vec3 delta = grainDelta(d, vec2(pixel + u.stripOrigin) + 0.5, u.grid, u.model, u.rays, u.mono != 0);
+    vec2 centerPixel = vec2(pixel + u.stripOrigin) + 0.5;
+    vec3 delta;
+    if (u.rms48PhaseVersion == 1 && u.model.w == -3.0) {
+        delta = grainDeltaWithPhase(d, centerPixel, u.grid, u.model, u.rays, u.mono != 0, u.rms48PhaseVersion, u.rms48Phases);
+    } else {
+        delta = grainDelta(d, centerPixel, u.grid, u.model, u.rays, u.mono != 0);
+    }
     delta = grainResidual(delta);
     outputD[index] = uvec2(packHalf2x16(delta.xy), packHalf2x16(vec2(delta.z, 0.0)));
 }

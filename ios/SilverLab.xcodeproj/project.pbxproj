@@ -12,6 +12,7 @@
 		A10000030000000000000001 /* AssetLoaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* AssetLoaders.swift */; };
 		A10000120000000000000001 /* ReferenceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000120000000000000001 /* ReferenceCatalog.swift */; };
 		A10000180000000000000001 /* Rms48Geometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000180000000000000001 /* Rms48Geometry.swift */; };
+		A100001C0000000000000001 /* Rms48Phases.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001C0000000000000001 /* Rms48Phases.swift */; };
 		A10000190000000000000001 /* EnduraPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000190000000000000001 /* EnduraPaper.swift */; };
 		A100001B0000000000000001 /* NegativeViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001B0000000000000001 /* NegativeViewer.swift */; };
 		A100001A0000000000000001 /* NegativeArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001A0000000000000001 /* NegativeArchive.swift */; };
@@ -33,6 +34,7 @@
 		F10000030000000000000001 /* AssetLoaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/AssetLoaders.swift; sourceTree = "<group>"; };
 		F10000120000000000000001 /* ReferenceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/ReferenceCatalog.swift; sourceTree = "<group>"; };
 		F10000180000000000000001 /* Rms48Geometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Rms48Geometry.swift; sourceTree = "<group>"; };
+		F100001C0000000000000001 /* Rms48Phases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Rms48Phases.swift; sourceTree = "<group>"; };
 		F10000190000000000000001 /* EnduraPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/EnduraPaper.swift; sourceTree = "<group>"; };
 		F100001B0000000000000001 /* NegativeViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/NegativeViewer.swift; sourceTree = "<group>"; };
 		F100001A0000000000000001 /* NegativeArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/NegativeArchive.swift; sourceTree = "<group>"; };
@@ -67,6 +69,7 @@
 				F10000030000000000000001 /* AssetLoaders.swift */,
 				F10000120000000000000001 /* ReferenceCatalog.swift */,
 				F10000180000000000000001 /* Rms48Geometry.swift */,
+				F100001C0000000000000001 /* Rms48Phases.swift */,
 				F10000190000000000000001 /* EnduraPaper.swift */,
 				F100001B0000000000000001 /* NegativeViewer.swift */,
 				F100001A0000000000000001 /* NegativeArchive.swift */,
@@ -162,6 +165,7 @@
 				A10000030000000000000001 /* AssetLoaders.swift in Sources */,
 				A10000120000000000000001 /* ReferenceCatalog.swift in Sources */,
 				A10000180000000000000001 /* Rms48Geometry.swift in Sources */,
+				A100001C0000000000000001 /* Rms48Phases.swift in Sources */,
 				A10000190000000000000001 /* EnduraPaper.swift in Sources */,
 				A100001B0000000000000001 /* NegativeViewer.swift in Sources */,
 				A100001A0000000000000001 /* NegativeArchive.swift in Sources */,

@@ -1,6 +1,7 @@
 package com.silverlab.film.engine
 
 import kotlin.math.abs
+import com.silverlab.film.raw.Rms48Phases
 
 // Source labels do not identify a Kodak emulsion batch. Restrict this optional
 // scan look to corresponding speeds and standard development.
@@ -18,11 +19,13 @@ val DevelopmentSettings.effectiveGrainMode: GrainMode
     }
 
 /** GPU ABI shared by the GLES fragment and Vulkan compute paths. */
-class GrainField private constructor(val grid: FloatArray, val model: FloatArray, val mono: Boolean) {
+class GrainField private constructor(val grid: FloatArray, val model: FloatArray, val mono: Boolean,
+                                    internal val phases: Rms48Phases? = null) {
+    internal val phaseVersion: Int get() = if (phases == null) 0 else Rms48Phases.ABI_VERSION
     companion object {
         internal fun build(s: DevelopmentSettings, width: Int, height: Int, crop: FloatArray,
                            outputWidth: Int, outputHeight: Int, profile: FilmProfileData?, tableActive: Boolean,
-                           rms48Geometry: Rms48Geometry): GrainField {
+                           rms48Geometry: Rms48Geometry, phases: Rms48Phases? = null): GrainField {
             val stock = s.stock
             val push = s.chemicalPushStops
             val measured = stock.id == "ilford_hp5_400" && profile?.id == "hp5plus400" &&
@@ -39,7 +42,7 @@ class GrainField private constructor(val grid: FloatArray, val model: FloatArray
                     // Only the RMS48 physical grid uses the pre-resize source geometry.
                     val grid = rms48Geometry.grid(gateUm, crop, outputWidth, outputHeight)
                     val amplitude=if(tableActive || s.grainScale<=0.02f) 0f else rms*s.grainScale/range
-                    return GrainField(grid,floatArrayOf(amplitude,reference,0f,-3f),stock.isMonochrome)
+                    return GrainField(grid,floatArrayOf(amplitude,reference,0f,-3f),stock.isMonochrome,phases.takeIf { amplitude>0f })
                 }
             }
             // Estimated sampling pitch from a 12.5 mm wide gate at 4096 pixels.

@@ -17,13 +17,14 @@ struct RawCaptureData {
     // Preserve geometry from the same source header before that lossy size rounding.
     var importedBitmapGeometry: Rms48Geometry? = nil
     var archivedNegative: NegativeDisplay? = nil
+    var rms48Phases: Rms48Phases? = nil
 
     enum ImportError: Error { case unsupported, tooLarge }
     static let maxImportBytes = 160 * 1024 * 1024
 
-    /// A Photos original or Files document follows exactly the same route.
+    /// Files and Photos share detection; only the Files path guarantees original bytes here.
     /// Detect DNG by content, not filename; never silently develop its embedded JPEG.
-    static func imported(_ bytes: Data) throws -> RawCaptureData {
+    static func imported(_ bytes: Data, originalRawContainer:Bool=false) throws -> RawCaptureData {
         guard !bytes.isEmpty, bytes.count <= maxImportBytes else { throw ImportError.tooLarge }
         guard let source=CGImageSourceCreateWithData(bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
               let type=CGImageSourceGetType(source),
@@ -34,10 +35,11 @@ struct RawCaptureData {
         let reported=Hp5Reciprocity.reportedExposure(info[kCGImagePropertyExifDictionary])
         if info[kCGImagePropertyDNGDictionary] != nil || UTType(type as String)?.conforms(to:.rawImage)==true {
             guard Int64(w)*Int64(h)<=60_000_000, CIRAWFilter(imageData:bytes,identifierHint:type as String) != nil else { throw ImportError.unsupported }
-            let shutter = Hp5Reciprocity.isUnverifiedBayerDng(bytes)
-                ? Hp5Shutter(source:.importedCfaUnverified,reportedSeconds:reported):.unknown
+            let singleCfa = Hp5Reciprocity.isUnverifiedBayerDng(bytes)
+            let shutter = singleCfa ? Hp5Shutter(source:.importedCfaUnverified,reportedSeconds:reported):.unknown
             return RawCaptureData(dngData:bytes,fallbackImage:nil,label:"Imported RAW",
-                                  hp5Shutter:shutter,reportedShutterSeconds:reported,noiseAssessment:DngNoiseAssessment.inspect(bytes))
+                                  hp5Shutter:shutter,reportedShutterSeconds:reported,noiseAssessment:DngNoiseAssessment.inspect(bytes),
+                                  rms48Phases:(originalRawContainer && singleCfa) ? Rms48Phases.fromOriginalContainer(bytes):nil)
         }
         // Downsample during ImageIO decode; a huge JPEG must not expand to a 200 MP bitmap.
         let longest=max(w,h)
@@ -69,13 +71,14 @@ struct RawCaptureData {
             let display=try NegativeDisplay(archive)
             return RawCaptureData(dngData:nil,fallbackImage:nil,label:"D-76 density negative",archivedNegative:display)
         }
-        return try imported(Data(contentsOf:url))
+        return try imported(Data(contentsOf:url),originalRawContainer:true)
     }
 }
 
 struct PreparedLinearFrame {
     let texture: MTLTexture
     let rms48Geometry: Rms48Geometry
+    var rms48Phases: Rms48Phases? = nil
 }
 
 /// Apple Metal compute engine mirroring Android FilmGpuEngine + Lut3DRenderer (v0.38).
@@ -86,6 +89,7 @@ final class MetalFilmEngine {
     private let queue: MTLCommandQueue?
     private let ciContext: CIContext?
     private var emulsionPipe: MTLComputePipelineState?
+    private var rms48V1Pipe: MTLComputePipelineState?
     private var lut3dPipe: MTLComputePipelineState?
     private var d76ArchivePipe: MTLComputePipelineState?
     private var enduraPipe: MTLComputePipelineState?
@@ -181,6 +185,9 @@ final class MetalFilmEngine {
             if let lib = dev.makeDefaultLibrary() {
                 if let fn1 = lib.makeFunction(name: "emulsionKernel") {
                     self.emulsionPipe = try? dev.makeComputePipelineState(function: fn1)
+                }
+                if let seeded=lib.makeFunction(name:"emulsionRms48V1Kernel") {
+                    self.rms48V1Pipe=try? dev.makeComputePipelineState(function:seeded)
                 }
                 if let fn2 = lib.makeFunction(name: "outputLut3dKernel") {
                     self.lut3dPipe = try? dev.makeComputePipelineState(function: fn2)
@@ -302,7 +309,7 @@ final class MetalFilmEngine {
         cmd.commit()
         cmd.waitUntilCompleted()
         guard cmd.status == .completed else { return nil }
-        return PreparedLinearFrame(texture:tex,rms48Geometry:original)
+        return PreparedLinearFrame(texture:tex,rms48Geometry:original,rms48Phases:capture.rms48Phases)
     }
 
     func develop(
@@ -383,6 +390,13 @@ final class MetalFilmEngine {
             enc.setTexture(enduraPaper.c2,index:3)
             var p=enduraPaper.params
             enc.setBytes(&p,length:MemoryLayout<EnduraPaperGPUParams>.stride,index:2)
+        } else if params.rms48>0,params.grainScale>0.02,params.d76Minutes<=0,
+                  let seeded=rms48V1Pipe,let phases=source.rms48Phases {
+            enc.setComputePipelineState(seeded)
+            phases.words.withUnsafeBytes { b in
+                precondition(b.count==128) // V1, eight FP32 vec4 blocks
+                enc.setBytes(b.baseAddress!,length:b.count,index:2)
+            }
         } else {
             enc.setComputePipelineState(pipe)
         }

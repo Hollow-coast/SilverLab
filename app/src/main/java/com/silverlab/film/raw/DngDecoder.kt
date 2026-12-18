@@ -410,13 +410,13 @@ object DngDecoder {
             exposures.all { kotlin.math.abs(it - first) < 1e-6 * first }
         }
         val exposureNs = exposure?.takeIf { it < 1e6 }?.let { kotlin.math.round(it*1e9).toLong() }?.takeIf { it > 0L }
-        val rawLooksSingleCfa = isBayer && rawIfd.samplesPerPixel == 1 &&
+        val originalBayerContainer = isBayer && rawIfd.samplesPerPixel == 1 &&
             candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
             (ifd0.dngVersion || rawIfd.dngVersion) &&
             rawIfd.cfaDimensions?.contentEquals(intArrayOf(2,2)) == true &&
             rawIfd.cfaPattern?.map { it.toInt() }?.sorted() == listOf(0,1,1,2) &&
-            !candidates.any { it.computational || it.nextIfdOffset != 0 } && exifIfd?.computational != true &&
-            !Hp5Reciprocity.markedComputational(savedPath?.substringAfterLast('/'))
+            !candidates.any { it.computational || it.nextIfdOffset != 0 } && exifIfd?.computational != true
+        val rawLooksSingleCfa = originalBayerContainer && !Hp5Reciprocity.markedComputational(savedPath?.substringAfterLast('/'))
         val hp5Shutter = if (rawLooksSingleCfa) Hp5Shutter(Hp5ShutterSource.IMPORTED_CFA_UNVERIFIED, exposure)
             else Hp5Shutter.UNKNOWN
         val aperture = (ifd0.apertureFNumber ?: rawIfd.apertureFNumber ?: exifIfd?.apertureFNumber)
@@ -447,6 +447,9 @@ object DngDecoder {
             SensorNoise.parse(rawIfd.noiseProfile ?: ifd0.noiseProfile) else null
 
         val compTag = if (rawIfd.compression == 7) "Lossless DNG" else "Uncompressed DNG"
+        // Accepted native DNG bytes are already in memory. Do not re-open a
+        // path, distinguish a rename, or keep an identity for a bitmap fallback.
+        val phases = if (originalBayerContainer) Rms48Phases.fromOriginalContainer(bytes) else null
 
         return if (isBayer) {
             RawFrame(
@@ -469,7 +472,8 @@ object DngDecoder {
                 focalLengthMm = focalLength,
                 bitDepth = detectedBitDepth,
                 sceneCct = sceneCct,
-                savedDngPath = savedPath
+                savedDngPath = savedPath,
+                rms48Phases = phases
             )
         } else {
             RawFrame(
