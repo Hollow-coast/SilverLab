@@ -86,12 +86,13 @@ case "$status" in
       case "$variant" in denied|m16-incomplete|m16-multi) panel=refused;; esac
       if [[ "$variant" == m16-* ]]; then
         prefix="sl-$variant"
+        mode=${variant#m16-}
         cp "$docs/sl-m16-full.png" "$out/$prefix-full.png"
         cp "$docs/sl-m16-owned.txt" "$out/$prefix-owned.txt"
         cp "$docs/$prefix.dng" "$out/$prefix.dng"
         cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
         PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sof3_fixture.py verify "$out/sl-m16-oracle.json" \
-          "$out/$prefix-visible.json" "$out/$prefix-owned.txt" "\${variant#m16-}" | tee "$out/$prefix-proof.txt"
+          "$out/$prefix-visible.json" "$out/$prefix-owned.txt" "$mode" | tee "$out/$prefix-proof.txt"
       else
         prefix="sl-m14-$variant"
         cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
