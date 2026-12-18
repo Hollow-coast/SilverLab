@@ -38,6 +38,9 @@
 		A10000080000000000000001 /* CameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000080000000000000001 /* CameraView.swift */; };
 		A10000090000000000000001 /* DarkroomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000090000000000000001 /* DarkroomView.swift */; };
 		A10000100000000000000001 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = F10000100000000000000001 /* assets */; };
+		A100002F0000000000000001 /* DngDensityProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100002F0000000000000001 /* DngDensityProfile.swift */; };
+		A10000300000000000000001 /* DensityProfileFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000300000000000000001 /* DensityProfileFiles.swift */; };
+		A10000310000000000000001 /* DensityProfileSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000310000000000000001 /* DensityProfileSection.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -74,6 +77,9 @@
 		F10000090000000000000001 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/DarkroomView.swift; sourceTree = "<group>"; };
 		F10000100000000000000001 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../app/src/main/assets; sourceTree = "<group>"; };
 		F10000110000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SilverLab/Info.plist; sourceTree = "<group>"; };
+		F100002F0000000000000001 /* DngDensityProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/DngDensityProfile.swift; sourceTree = "<group>"; };
+		F10000300000000000000001 /* DensityProfileFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/DensityProfileFiles.swift; sourceTree = "<group>"; };
+		F10000310000000000000001 /* DensityProfileSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/DensityProfileSection.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -105,6 +111,9 @@
 				F100002D0000000000000001 /* PtcPairFiles.swift */,
 				F100002C0000000000000001 /* PtcPairStats.swift */,
 				F100002B0000000000000001 /* PtcDngReader.swift */,
+				F10000310000000000000001 /* DensityProfileSection.swift */,
+				F10000300000000000000001 /* DensityProfileFiles.swift */,
+				F100002F0000000000000001 /* DngDensityProfile.swift */,
 				F10000210000000000000001 /* LinearTransmissionPNG.swift */,
 				F10000220000000000000001 /* ColorPrintMaster.swift */,
 				F10000240000000000000001 /* RawCodeLevelsSheet.swift */,
@@ -214,6 +223,9 @@
 				A100002D0000000000000001 /* PtcPairFiles.swift in Sources */,
 				A100002C0000000000000001 /* PtcPairStats.swift in Sources */,
 				A100002B0000000000000001 /* PtcDngReader.swift in Sources */,
+				A10000310000000000000001 /* DensityProfileSection.swift in Sources */,
+				A10000300000000000000001 /* DensityProfileFiles.swift in Sources */,
+				A100002F0000000000000001 /* DngDensityProfile.swift in Sources */,
 				A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */,
 				A10000220000000000000001 /* ColorPrintMaster.swift in Sources */,
 				A10000240000000000000001 /* RawCodeLevelsSheet.swift in Sources */,

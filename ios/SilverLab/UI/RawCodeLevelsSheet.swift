@@ -6,6 +6,7 @@ struct RawCodeLevelsSheet: View {
     #if DEBUG && targetEnvironment(simulator)
     var sfrSmokeRound=0
     var ptcSmokeRound=0
+    var densityProfileSmokeRound=0
     #endif
     @ObservedObject private var strings=AppStrings.shared
     @Environment(\.dismiss) private var dismiss
@@ -29,11 +30,14 @@ struct RawCodeLevelsSheet: View {
                                           smokeBankWrites: loadedPanel?.bankWrites ?? 0)
                         .id(input.id)
                     PtcPairSection(input:input,smokeRound:ptcSmokeRound,smokeDismiss:{dismiss()})
+                    DensityProfileSection(input:input,smokeRound:densityProfileSmokeRound,smokeDismiss:{dismiss()})
+                        .id(input.id)
                     #else
                     BayerSlantedEdgeSection(input:input,availability:edgeAvailability,
                                           activeWidth: activeSize?.activeWidth, activeHeight: activeSize?.activeHeight)
                         .id(input.id)
                     PtcPairSection(input:input)
+                    DensityProfileSection(input:input).id(input.id)
                     #endif
                     switch outcome {
                     case .loading:

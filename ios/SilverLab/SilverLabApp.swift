@@ -133,6 +133,12 @@ struct SilverLabApp: App {
                     }
                     return
                 }
+                if let i = arguments.firstIndex(of: "--silverlab-density-profile-smoke") {
+                    guard arguments.contains("--silverlab-smoke"), i + 1 < arguments.count,
+                          ["profile","duplicate"].contains(arguments[i+1]) else { return }
+                    densityProfileSmoke(folder:folder,mode:arguments[i+1])
+                    return
+                }
                 if let i = arguments.firstIndex(of: "--silverlab-field-sfr-smoke") {
                     guard arguments.contains("--silverlab-smoke"), i + 1 < arguments.count,
                           ["wire12", "plain-o8"].contains(arguments[i + 1]) else { return }
@@ -476,6 +482,40 @@ struct SilverLabApp: App {
         } catch {
             try? "S_RGB16_FILES_FAILED: \(error)".write(to:result,atomically:true,encoding:.utf8)
         }
+    }
+
+    @MainActor private func densityProfileSmoke(folder: URL, mode: String) {
+        do {
+            let original=folder.appendingPathComponent("m28-"+mode+"-negative.dng")
+            let imported=try RawCaptureData.importedFile(original)
+            let input=imported.rawCodeRequest
+            guard let raw=input.filesDng else {throw PtcRefusal.source}
+            var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+            model.grainScale=0;model.halationScale=0
+            try Self.densityProfileSmokeExports(capture:imported,settings:model,folder:folder,prefix:"sl-m28-before")
+            let sha=SHA256.hash(data:raw).map{String(format:"%02x",$0)}.joined()
+            let owned=["captureID":input.id.uuidString,"sha256":sha,"mode":mode,"state":"imported"]
+            try JSONSerialization.data(withJSONObject:owned,options:.sortedKeys).write(
+                to:folder.appendingPathComponent("sl-m28-owned.json"),options:.atomic)
+            settings=model;currentCapture=imported;showSplash=false
+        } catch {
+            try? "M28 original Files import/Metal export failed".write(
+                to:folder.appendingPathComponent("sl-m28-error.txt"),atomically:true,encoding:.utf8)
+        }
+    }
+
+    // Only the disposable DEBUG Simulator smoke writes these synthetic exports.
+    @MainActor static func densityProfileSmokeExports(capture: RawCaptureData, settings: DevelopmentSettings,
+                                                       folder: URL, prefix: String) throws {
+        let engine=MetalFilmEngine.shared
+        guard let full=engine.renderExport(capture:capture,settings:settings),
+              let png=full.pngData(),
+              let jpeg=engine.jpegForExport(image:full,reportedShutter:capture.reportedShutterSeconds,
+                                           reciprocity:nil) else {throw PtcRefusal.storage}
+        let master=try engine.renderColorMaster(capture:capture,settings:settings)
+        try png.write(to:folder.appendingPathComponent(prefix+".png"),options:.atomic)
+        try jpeg.write(to:folder.appendingPathComponent(prefix+".jpg"),options:.atomic)
+        try Data(contentsOf:master.file).write(to:folder.appendingPathComponent(prefix+"-rgb16.png"),options:.atomic)
     }
 
     @MainActor private func fieldSfrSmoke(folder: URL, mode: String) {

@@ -49,6 +49,7 @@ struct DarkroomView: View {
     @State private var rawCodeSmokeOpened=false
     @State private var sfrSmokeRound=0
     @State private var ptcSmokeRound=0
+    @State private var densityProfileSmokeRound=0
     @State private var rawCodeSmokeSettings:DevelopmentSettings?
     @State private var rawCodeSmokeZoom:Int?
     @State private var rawCodeSmokePreview:Data?
@@ -364,7 +365,10 @@ struct DarkroomView: View {
         .onChange(of:capture.rawCodesIdentity) { _, _ in rawCodeSheet=nil }
         .sheet(item:$rawCodeSheet,onDismiss:rawCodeDismissed) { input in
             #if DEBUG && targetEnvironment(simulator)
-            if ptcSmokeRound>0 {
+            if densityProfileSmokeRound>0 {
+                RawCodeLevelsSheet(input:input,densityProfileSmokeRound:densityProfileSmokeRound)
+                    .id(input.id.uuidString+"-density-profile-"+String(densityProfileSmokeRound))
+            } else if ptcSmokeRound>0 {
                 RawCodeLevelsSheet(input:input,ptcSmokeRound:ptcSmokeRound)
                     .id(input.id.uuidString+"-ptc-"+String(ptcSmokeRound))
             } else if sfrSmokeRound>0 {
@@ -524,11 +528,13 @@ struct DarkroomView: View {
                     smokeArgs.contains("--silverlab-sof3-sfr-smoke") ||
                     smokeArgs.contains("--silverlab-field-sfr-smoke")
                 let isPtcSmoke=smokeArgs.contains("--silverlab-ptc-pair-smoke")
+                let isProfileSmoke=smokeArgs.contains("--silverlab-density-profile-smoke")
                 if img != nil,!rawCodeSmokeOpened,
-                   smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke || isPtcSmoke {
+                   smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke || isPtcSmoke || isProfileSmoke {
                     rawCodeSmokeOpened=true
                     sfrSmokeRound=isSfrSmoke ? 1 : 0
                     ptcSmokeRound=isPtcSmoke ? 1 : 0
+                    densityProfileSmokeRound=isProfileSmoke ? 1 : 0
                     rawCodeSmokeSettings=settings;rawCodeSmokeZoom=grainZoom
                     rawCodeSmokePreview=img?.pngData()
                     rawCodeSheet=capture.rawCodeRequest
@@ -566,10 +572,39 @@ struct DarkroomView: View {
         let fieldSfr=args.contains("--silverlab-field-sfr-smoke")
         let sfr=args.contains("--silverlab-sfr-smoke") || losslessSfr || fieldSfr
         let ptc=args.contains("--silverlab-ptc-pair-smoke")
-        guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr || ptc else{return}
+        let profile=args.contains("--silverlab-density-profile-smoke")
+        guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr || ptc || profile else{return}
         let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
         let unchanged=rawCodeSmokeSettings==settings && rawCodeSmokeZoom==grainZoom &&
             rawCodeSmokePreview != nil && rawCodeSmokePreview==developedImage?.pngData()
+        if profile {
+            let round=densityProfileSmokeRound,id=capture.rawCodeRequest.id
+            let prefix="sl-m28-r"+String(round)
+            var passed=unchanged
+            do {
+                try SilverLabApp.densityProfileSmokeExports(capture:capture,settings:settings,folder:folder,prefix:prefix+"-after")
+                for ext in [".png",".jpg","-rgb16.png"] {
+                    let before=try Data(contentsOf:folder.appendingPathComponent("sl-m28-before"+ext))
+                    let after=try Data(contentsOf:folder.appendingPathComponent(prefix+"-after"+ext))
+                    passed=passed && before==after
+                }
+            } catch {passed=false}
+            let marker=(passed ? "DENSITY_PROFILE_CLOSED_UNCHANGED " : "DENSITY_PROFILE_CLOSE_FAILED ")+id.uuidString
+            try? marker.write(to:folder.appendingPathComponent(prefix+"-closed.txt"),atomically:true,encoding:.utf8)
+            let again=args.firstIndex(of:"--silverlab-density-profile-smoke").map {
+                $0+1<args.count && args[$0+1]=="profile"
+            } ?? false
+            if passed,round==1,again {
+                Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled,densityProfileSmokeRound==1,rawCodeSheet==nil,capture.rawCodeRequest.id==id
+                    else {return}
+                    densityProfileSmokeRound=2
+                    rawCodeSheet=capture.rawCodeRequest
+                }
+            }
+            return
+        }
         if ptc {
             let round=ptcSmokeRound
             try? (unchanged ? "PTC_PAIR_CLOSED_UNCHANGED" : "PTC_PAIR_CLOSE_FAILED")

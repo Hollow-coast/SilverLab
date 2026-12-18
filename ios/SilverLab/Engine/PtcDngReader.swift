@@ -74,11 +74,21 @@ enum PtcDngReader {
         let shutter:Fraction
         let make,model,uniqueModel:String?
     }
+    // Additional captured settings for D(x) only. Equality of tags does not
+    // prove physical module identity or an unchanged scene/light.
+    struct ScanMode: Equatable {
+        let exposureProgram, exposureMode, gainControl: Int?
+        let fNumber, focalLength: Fraction?
+        let lensModel: String?
+        let analogBalance: [Fraction]?
+    }
+
     struct Layout {
         let metadata:Metadata
         let littleEndian:Bool
         let rowsPerStrip:Int
         let offsets:[Int]
+        let scanMode: ScanMode?
         func rowStart(_ y:Int)->Int {offsets[y/rowsPerStrip]+(y%rowsPerStrip)*metadata.width*2}
     }
 
@@ -86,6 +96,15 @@ enum PtcDngReader {
         abs(a.value-b.value)<=max(1e-9,1e-5*max(a.value,b.value))
     }
     static func read(_ source:PtcReadAt,check:() throws -> Void = {})throws->Layout {
+        try read(source, density: false, check: check)
+    }
+
+    // Keep the established even-origin, tolerant PTC pair path unchanged.
+    static func readDensity(_ source: PtcReadAt, check: () throws -> Void = {}) throws -> Layout {
+        try read(source, density: true, check: check)
+    }
+
+    private static func read(_ source: PtcReadAt, density: Bool, check: () throws -> Void) throws -> Layout {
         guard (16...maximumBytes).contains(source.size) else {throw PtcRefusal.storage}
         try check()
         let h=try source.bytes(0,8)
@@ -93,7 +112,7 @@ enum PtcDngReader {
         if h[0]==73,h[1]==73 {little=true}
         else if h[0]==77,h[1]==77 {little=false}
         else {throw PtcRefusal.source}
-        var p=Parser(source:source,little:little)
+        var p=Parser(source:source,little:little,density:density)
         guard p.u16(h,2)==42 else {throw PtcRefusal.source}
         return try p.layout(first:p.u32(h,4),check:check)
     }
@@ -103,6 +122,7 @@ enum PtcDngReader {
     private struct Parser {
         let source:PtcReadAt
         let little:Bool
+        let density: Bool
         var occupied:[Range<Int>]=[]
         var directories:[Range<Int>]=[]
 
@@ -245,7 +265,8 @@ enum PtcDngReader {
             default:throw PtcRefusal.cfa
             }
             let a=t[50829]==nil ? [0,0,h,w] : try integers(field(t,50829,4,.activeArea,[3,4]))
-            guard a[2]<=h,a[3]<=w,a[0]<a[2],a[1]<a[3],a[0]%2==0,a[1]%2==0 else {throw PtcRefusal.activeArea}
+            guard a[2]<=h,a[3]<=w,a[0]<a[2],a[1]<a[3],density || (a[0]%2==0 && a[1]%2==0)
+            else {throw PtcRefusal.activeArea}
             let area=Area(top:a[0],left:a[1],bottom:a[2],right:a[3])
             var blackCount=1
             if t[50713] != nil {
@@ -292,13 +313,38 @@ enum PtcDngReader {
             let times=try both.filter{$0[33434] != nil}.map {
                 try fractions(field($0,33434,1,.exposure,[5]),.exposure)[0]
             }
-            guard let shutter=times.first,times.allSatisfy({$0.n>0 && sameShutter(shutter,$0)})
+            guard let shutter=times.first,times.allSatisfy({$0.n>0 && (density ? shutter==$0 : sameShutter(shutter,$0))})
             else {throw PtcRefusal.exposure}
             let ori=try both.filter{$0[274] != nil}.map{try scalar($0,274,.orientation,[3])}
             guard ori.allSatisfy({(1...8).contains($0)}),Set(ori).count<=1 else {throw PtcRefusal.orientation}
             let metadata=try Metadata(width:w,height:h,active:area,cfa:cfa,black:black,white:white,orientation:ori.first ?? 1,
                                       iso:fixed,shutter:shutter,make:identity(271),model:model,uniqueModel:unique)
-            return Layout(metadata:metadata,littleEndian:little,rowsPerStrip:rows,offsets:offsets)
+            let mode: ScanMode?
+            if density {
+                guard metadata.uniqueModel != nil || (metadata.make != nil && metadata.model != nil)
+                else { throw PtcRefusal.identity }
+                guard !ori.isEmpty else { throw PtcRefusal.orientation }
+                func flag(_ tag: Int, _ range: ClosedRange<Int>) throws -> Int? {
+                    let a = try both.filter { $0[tag] != nil }.map { try scalar($0, tag, .processing, [3]) }
+                    guard Set(a).count <= 1, a.allSatisfy(range.contains) else { throw PtcRefusal.processing }
+                    return a.first
+                }
+                func optical(_ tag: Int) throws -> Fraction? {
+                    let a = try both.filter { $0[tag] != nil }.map {
+                        try fractions(field($0, tag, 1, .processing, [5]), .processing)[0]
+                    }
+                    guard a.allSatisfy({ $0.n > 0 && $0 == a.first }) else { throw PtcRefusal.processing }
+                    return a.first
+                }
+                // AnalogBalance describes gains already applied to the raw DN.
+                guard e[50727] == nil else { throw PtcRefusal.processing }
+                let analog = t[50727] == nil ? nil : try fractions(field(t,50727,3,.processing,[5]),.processing)
+                guard analog?.allSatisfy({ $0.n > 0 }) ?? true else { throw PtcRefusal.processing }
+                mode = try ScanMode(exposureProgram: flag(34850,0...8), exposureMode: flag(41986,0...2),
+                    gainControl: flag(41991,0...4), fNumber: optical(33437), focalLength: optical(37386),
+                    lensModel: identity(42036), analogBalance: analog)
+            } else { mode = nil }
+            return Layout(metadata:metadata,littleEndian:little,rowsPerStrip:rows,offsets:offsets,scanMode:mode)
         }
     }
 }

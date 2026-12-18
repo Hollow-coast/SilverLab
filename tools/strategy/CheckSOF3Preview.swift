@@ -173,6 +173,59 @@ func checkDensityPanel(_ path:String,_ mode:String) throws {
     print(mode,"actual SwiftUI density panel readable, no camera overlay")
 }
 
+// M28: match coordinates and the displayed numeric bands against the
+// independently checked JSON. Do not accept digits guessed from OCR.
+func checkRawDensityProfilePanel(_ path:String,_ receipt:String) throws {
+    let img=try read(path)
+    let data=try Data(contentsOf:URL(fileURLWithPath:receipt))
+    guard img.width>=600,img.height>img.width,
+          let value=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+          let state=value["state"] as? String else {throw Check.screenshot}
+    let request=VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages=["en-US"]
+    try VNImageRequestHandler(cgImage:img).perform([request])
+    let text=(request.results?.compactMap{$0.topCandidates(1).first?.string.lowercased()} ?? [])
+        .joined(separator:" ")
+    func has(_ pattern:String)->Bool {text.range(of:pattern,options:.regularExpression) != nil}
+    let cfa = #"g\s*[_ -]?\s*r"#
+    let named=text.contains("effective transmission profile")
+    let readable:Bool
+    switch state {
+    case "refused":
+        guard value["reason"] as? String == "duplicate",value["report"]==nil else {throw Check.input}
+        readable = !named && text.contains("profile not measured") && has(#"identical\s+"# + cfa + #"\s+samples"#)
+    case "ready":
+        guard let report=value["report"] as? [String:Any],let region=report["region"] as? [String:Int],
+              let x=region["firstX"],let y=region["firstY"],(0...12000).contains(x),(0...12000).contains(y),
+              let bands=report["bands"] as? [[String:Any]],bands.count==8 else {throw Check.input}
+        let coords = #"\bfirst\s+"# + cfa
+            + #"\s+sample\s*:\s*x\s*=\s*"# + String(x) + #"\s*,?\s*y\s*=\s*"# + String(y)
+            + #"\b[^0-9]{0,8}64\s*[×x]\s*64\b"#
+        let posix=Locale(identifier:"en_US_POSIX")
+        var matches=0
+        for (index,band) in bands.enumerated() {
+            guard let first=band["firstX"] as? Int,first==x+16*index,
+                  let t=band["transmission"] as? Double,t>0,t<=1,
+                  let d=band["density"] as? Double,d.isFinite,d>=0 else {throw Check.input}
+            let tText=NSRegularExpression.escapedPattern(for:String(format:"%.5f",locale:posix,t))
+            let dText=NSRegularExpression.escapedPattern(for:String(format:"%.5f",locale:posix,d))
+            let row = #"\bx\s*=\s*"# + String(first) + #"\b[^a-z0-9]{0,8}t\s*=\s*"# + tText
+                + #"\b[^a-z0-9]{0,8}d\s*=\s*"# + dText + #"\b"#
+            if has(row) {matches += 1}
+        }
+        readable = named && has(coords) && matches>=2
+    default:
+        throw Check.input
+    }
+    guard text.contains("raw levels"),!text.contains("central density"),!text.contains("access the camera"),
+          !text.contains("would like to access"),!text.contains("allow access"),readable else {
+        fputs("RAW transmission profile not readable: \(text)\n",stderr)
+        throw Check.screenshot
+    }
+    print(state,"actual SwiftUI RAW transmission profile readable, no camera overlay")
+}
+
 func readablePtcPanelText(_ text:String,_ mode:String)->Bool {
     guard text.contains("raw levels"),!text.contains("access the camera"),
           !text.contains("would like to access"),!text.contains("allow access") else {return false}
@@ -219,6 +272,7 @@ do {
     case "sfr-field-panel":try checkFieldSfrPanel(args[2],args[3])
     case "density-panel":try checkDensityPanel(args[2],args[3])
     case "ptc-panel":try checkPtcPanel(args[2],args[3])
+    case "raw-profile-panel":try checkRawDensityProfilePanel(args[2],args[3])
     default:throw Check.input
     }
 } catch {

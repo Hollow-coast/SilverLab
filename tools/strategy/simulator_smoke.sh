@@ -370,6 +370,64 @@ M26REQ
       "$d/so-framework-check" sfr-field-raster "$out/$prefix-full.png" 1101x1201 | tee "$out/$prefix-render-proof.txt"
       cmp "$docs/m26-$mode.dng" "$out/m26-$mode.dng"
     done
+    # M28: explicit synthetic negative/open/dark through the production Files
+    # reader, with a visible fixture-backed report and UUID-bound dismissal.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_profile_fixture.py fixtures "$docs"
+    swiftc -swift-version 5 -D DEBUG -O -parse-as-library ios/SilverLab/Engine/{PtcDngReader,PtcPairStats,DngDensityProfile,DensityProfileFiles}.swift \
+      tools/strategy/CheckDngDensityProfile.swift -o "$d/m28-native-check"
+    "$d/m28-native-check" "$docs" | tee "$out/sl-m28-host-proof.txt"
+    cp "$docs/m28-oracle.json" "$out/"
+    for mode in profile duplicate; do
+      prefix="sl-m28-$mode"
+      for role in negative open dark; do cp "$docs/m28-$mode-$role.dng" "$out/"; done
+      rm -f "$docs"/sl-m28-r{1,2}-{visible.json,close.mock,closed.txt,after.png,after.jpg,after-rgb16.png} \
+        "$docs"/sl-m28-{owned.json,error.txt,before.png,before.jpg,before-rgb16.png}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-density-profile-smoke "$mode"
+      for ((i=0;i<85;i++)); do
+        if [[ -s "$docs/sl-m28-error.txt" ]]; then cat "$docs/sl-m28-error.txt" >&2; exit 1; fi
+        [[ -s "$docs/sl-m28-owned.json" ]] && break
+        sleep 1
+      done
+      test -s "$docs/sl-m28-owned.json"
+      cp "$docs/sl-m28-owned.json" "$out/$prefix-owned.json"
+      identity="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["captureID"])' "$out/$prefix-owned.json")"
+      rounds=(1)
+      if [[ "$mode" == profile ]]; then rounds+=(2); fi
+      for round in "${rounds[@]}"; do
+        r="sl-m28-r$round"
+        record="$out/$prefix-r$round"
+        for ((i=0;i<85;i++)); do
+          if [[ -s "$docs/sl-m28-error.txt" ]]; then cat "$docs/sl-m28-error.txt" >&2; exit 1; fi
+          [[ -s "$docs/$r-visible.json" ]] && break
+          sleep 1
+        done
+        if [[ ! -s "$docs/$r-visible.json" ]]; then echo "Missing M28 visible $mode panel round $round" >&2; exit 1; fi
+        xcrun simctl io "$udid" screenshot "$record-panel.png"
+        touch "$docs/$r-close.mock"
+        cp "$docs/$r-visible.json" "$record-visible.json"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_profile_fixture.py verify \
+          "$out/m28-oracle.json" "$mode" "$out/$prefix-owned.json" "$record-visible.json" | tee "$record-proof.txt"
+        "$d/so-framework-check" raw-profile-panel "$record-panel.png" "$record-visible.json" | tee "$record-screen-proof.txt"
+        wait_for_panel_close "$docs/$r-closed.txt" "$record-closed.txt" "DENSITY_PROFILE_CLOSED_UNCHANGED $identity"
+        for ext in .png .jpg -rgb16.png; do
+          cp "$docs/$r-after$ext" "$record-after$ext"
+          cmp "$docs/sl-m28-before$ext" "$record-after$ext"
+        done
+      done
+      for ext in .png .jpg -rgb16.png; do cp "$docs/sl-m28-before$ext" "$out/$prefix-before$ext"; done
+      for role in negative open dark; do cmp "$docs/m28-$mode-$role.dng" "$out/m28-$mode-$role.dng"; done
+      "$d/so-framework-check" sfr-raster "$out/$prefix-before.png" 267x301 | tee "$out/$prefix-render-proof.txt"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_profile_fixture.py exports \
+        "$out/$prefix-before.jpg" "$out/$prefix-before-rgb16.png" | tee "$out/$prefix-color-proof.txt"
+    done
+    python3 - "$out/sl-m28-profile-r1-visible.json" "$out/sl-m28-profile-r2-visible.json" <<'M28REQ'
+import json,sys
+first,second=[json.load(open(f)) for f in sys.argv[1:]]
+assert first.pop("request") != second.pop("request")
+assert first == second and first["state"] == "ready"
+M28REQ
+
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
