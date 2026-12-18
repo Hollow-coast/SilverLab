@@ -473,7 +473,12 @@ object DngDecoder {
                 bitDepth = detectedBitDepth,
                 sceneCct = sceneCct,
                 savedDngPath = savedPath,
-                rms48Phases = phases
+                rms48Phases = phases,
+                rawCodeLevels = DngCodeLevels.inspect(
+                    buf, ifd0Offset, fullW, fullH, finalW, finalH,
+                    rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
+                        !ifd0.computational && exifIfd?.computational != true
+                )
             )
         } else {
             RawFrame(

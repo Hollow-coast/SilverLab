@@ -80,7 +80,8 @@ data class RawFrame(
     val sensorNoise: SensorNoise? = null,
     val hp5Shutter: Hp5Shutter = Hp5Shutter.UNKNOWN,
     val noiseAssessment: NoiseAssessment = NoiseAssessment.NONE,
-    val rms48Phases: Rms48Phases? = null
+    val rms48Phases: Rms48Phases? = null,
+    val rawCodeLevels: RawCodeLevels = RawCodeLevels.Unavailable(RawCodeLevels.Reason.SOURCE)
 ) {
     val isPureBayer: Boolean get() = bayerData != null
     val isLinearRgb16: Boolean get() = linearRgb16Data != null

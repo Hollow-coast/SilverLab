@@ -33,6 +33,8 @@ import com.silverlab.film.raw.ColorScience
 import com.silverlab.film.raw.DngDecoder
 import com.silverlab.film.raw.DngWriter
 import com.silverlab.film.raw.RawFrame
+import com.silverlab.film.raw.RawCodeLevels
+import com.silverlab.film.raw.RawLevelEligibility
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteOrder
@@ -1096,6 +1098,34 @@ class RawCameraController(private val context: Context) {
         }
     }
 
+    private fun nativeCodeLevels(
+        image: Image, chars: CameraCharacteristics, result: TotalCaptureResult
+    ): RawCodeLevels {
+        // Evidence only. Never feed these decisions back into the capture, archive or renderer.
+        val crop = image.cropRect
+        val plane = image.planes.singleOrNull()
+        val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
+        val width = image.width
+        val height = image.height
+        val complete = image.format == ImageFormat.RAW_SENSOR && plane != null && width > 0 && height > 0 &&
+            crop.left == 0 && crop.top == 0 && crop.right == width && crop.bottom == height &&
+            timestamp != null && timestamp > 0L && timestamp == image.timestamp &&
+            plane.pixelStride == 2 && plane.rowStride >= 2L * width && plane.buffer.position() == 0 &&
+            plane.buffer.limit().toLong() >= (height - 1L) * plane.rowStride + 2L * width
+        val size = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val active = chars.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
+        val overlapsOpticalBlack = active != null &&
+            chars.get(CameraCharacteristics.SENSOR_OPTICAL_BLACK_REGIONS)?.any { Rect.intersects(active, it) } == true
+        val region = active?.takeUnless { overlapsOpticalBlack }
+            ?.let { RawCodeLevels.Region(it.left, it.top, it.right, it.bottom) }
+        return RawLevelEligibility.camera2(
+            complete, true, chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT),
+            width, height, size?.width, size?.height, region,
+            result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL),
+            result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+        )
+    }
+
     private fun extractBayerPlane(image: Image): ShortArray {
         val width = image.width
         val height = image.height
@@ -1305,6 +1335,12 @@ class RawCameraController(private val context: Context) {
                 Log.w(TAG, "DngCreator archive skipped: ${e.message}")
             }
 
+            // Optional code-space evidence checks the still-open plane without modifying its buffer.
+            val rawCodeLevels = try {
+                nativeCodeLevels(image, chars, result)
+            } catch (_: Exception) {
+                RawCodeLevels.Unavailable(RawCodeLevels.Reason.SOURCE)
+            }
             // 2. Copy exact 16-bit Bayer plane into ShortArray (handling rowStride padding safely)
             val bayer = extractBayerPlane(image)
 
@@ -1318,7 +1354,7 @@ class RawCameraController(private val context: Context) {
                 savedPath = savedPath,
                 sourceLabel = "Camera2 RAW",
                 burstCount = 1
-            ).copy(rms48Phases=rms48Phases)
+            ).copy(rms48Phases=rms48Phases, rawCodeLevels=rawCodeLevels)
             cb(Result.success(frame))
         } catch (e: Exception) {
             cb(Result.failure(e))

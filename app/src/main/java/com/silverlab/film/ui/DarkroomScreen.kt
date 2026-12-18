@@ -183,9 +183,13 @@ fun DarkroomScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (rawFrame.isPureBayer || rawFrame.isLinearRgb16) {
-                    Text(rawNoiseCaption(rawFrame.noiseAssessment), color = Color(0xFF8E8E9A),
-                        fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rawFrame.isPureBayer || rawFrame.isLinearRgb16) {
+                        Text(rawNoiseCaption(rawFrame.noiseAssessment), color = Color(0xFF8E8E9A),
+                            fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                    }
+                    RawCodeLevelsAction(rawFrame)
                 }
             }
 
