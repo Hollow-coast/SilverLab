@@ -11,6 +11,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ internal fun NegativeViewer(negative: NegativePreview,onBack: () -> Unit) {
     val scope=rememberCoroutineScope()
     var exporting by remember(negative) { mutableStateOf(false) }
     var status by remember(negative) { mutableStateOf<String?>(null) }
+    var showDensity by remember(negative.archive) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color(0xff0b0b0d)).statusBarsPadding().navigationBarsPadding()) {
         Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(8.dp)) {
             IconButton(onBack) {
@@ -83,5 +85,9 @@ internal fun NegativeViewer(negative: NegativePreview,onBack: () -> Unit) {
                  else AppStrings.tr("Linear transmission · 16-bit PNG","Линейная трансмиссия · PNG 16 бит"))
         }
         status?.let { Text(it,color=Color.LightGray,fontSize=11.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(6.dp)) }
+        TextButton(onClick={ showDensity=true },modifier=Modifier.align(Alignment.CenterHorizontally)) {
+            Text(AppStrings.tr("Central density","Плотность в центре"),color=safelight)
+        }
     }
+    if (showDensity) NegativeDensityPanel(negative.archive) { showDensity=false }
 }
