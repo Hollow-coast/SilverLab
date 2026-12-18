@@ -162,6 +162,13 @@ class FilmGpuEngine {
         val crystalEvaluationsBillions: Float
     )
 
+    internal data class PrintMasterResult(val crystalEvaluationsBillions: Float)
+
+    private data class FrameResult(
+        val bitmap: Bitmap?,
+        val crystalEvaluationsBillions: Float
+    )
+
     @Synchronized
     fun develop(
         frame: RawFrame,
@@ -178,9 +185,50 @@ class FilmGpuEngine {
         on16BitStrip: Rgb16StripSink? = null,
         hp5AssumedSeconds: Double? = null
     ): DevelopResult? {
+        val frameResult = developWithOutput(frame, settings, maxDimension, cropUvRect,
+            targetViewportWidth, targetViewportHeight, monteCarloRays, useVulkanUltraLab,
+            isCancelled, onProgress, output16Bit, on16BitStrip, hp5AssumedSeconds,
+            makeMasterPreview = true) ?: return null
+        return DevelopResult(checkNotNull(frameResult.bitmap), frameResult.crystalEvaluationsBillions)
+    }
+
+    /** Gallery masters only need packed rows and render statistics, not an ARGB copy. */
+    @Synchronized
+    internal fun developPrintMaster(
+        frame: RawFrame,
+        settings: DevelopmentSettings,
+        maxDimension: Int,
+        cropUvRect: FloatArray,
+        targetViewportWidth: Int,
+        targetViewportHeight: Int,
+        monteCarloRays: Int,
+        useVulkanUltraLab: Boolean,
+        isCancelled: (() -> Boolean)?,
+        onProgress: ((percent: Int, billionsDone: Float) -> Unit)?,
+        on16BitStrip: Rgb16StripSink,
+        hp5AssumedSeconds: Double? = null
+    ): PrintMasterResult? {
+        val progress = onProgress?.let { report ->
+            { percent: Int, _: Bitmap?, billionsDone: Float -> report(percent, billionsDone) }
+        }
+        val frameResult = developWithOutput(frame, settings, maxDimension, cropUvRect,
+            targetViewportWidth, targetViewportHeight, monteCarloRays, useVulkanUltraLab,
+            isCancelled, progress, output16Bit = true, on16BitStrip = on16BitStrip,
+            hp5AssumedSeconds = hp5AssumedSeconds, makeMasterPreview = false) ?: return null
+        return PrintMasterResult(frameResult.crystalEvaluationsBillions)
+    }
+
+    private fun developWithOutput(
+        frame: RawFrame, settings: DevelopmentSettings, maxDimension: Int, cropUvRect: FloatArray,
+        targetViewportWidth: Int, targetViewportHeight: Int, monteCarloRays: Int, useVulkanUltraLab: Boolean,
+        isCancelled: (() -> Boolean)?, onProgress: ((Int, Bitmap?, Float) -> Unit)?,
+        output16Bit: Boolean, on16BitStrip: Rgb16StripSink?, hp5AssumedSeconds: Double?,
+        makeMasterPreview: Boolean
+    ): FrameResult? {
         try {
             return developFrame(frame, settings, maxDimension, cropUvRect, targetViewportWidth, targetViewportHeight,
-                monteCarloRays, useVulkanUltraLab, isCancelled, onProgress, output16Bit, on16BitStrip, hp5AssumedSeconds)
+                monteCarloRays, useVulkanUltraLab, isCancelled, onProgress, output16Bit, on16BitStrip,
+                hp5AssumedSeconds, makeMasterPreview)
         } catch (e: HiBitExportException) {
             if (e.reason == HiBitExportException.Reason.GL_FAILURE) {
                 // A failed GPU operation may have invalidated cached data. Rebuild on retry.
@@ -302,8 +350,9 @@ class FilmGpuEngine {
         frame: RawFrame, settings: DevelopmentSettings, maxDimension: Int, cropUvRect: FloatArray,
         targetViewportWidth: Int, targetViewportHeight: Int, monteCarloRays: Int, useVulkanUltraLab: Boolean,
         isCancelled: (() -> Boolean)?, onProgress: ((percent: Int, partialBitmap: Bitmap?, billionsDone: Float) -> Unit)?,
-        output16Bit: Boolean, on16BitStrip: Rgb16StripSink?, hp5AssumedSeconds: Double?
-    ): DevelopResult? {
+        output16Bit: Boolean, on16BitStrip: Rgb16StripSink?, hp5AssumedSeconds: Double?,
+        makeMasterPreview: Boolean
+    ): FrameResult? {
         lastGrainBackend = GrainBackend.NONE
         ensureEglAndShaders()
         if (output16Bit) {
@@ -399,10 +448,11 @@ class FilmGpuEngine {
                 onProgress = onProgress,
                 hdrOutput = output16Bit,
                 on16BitStrip = if (output16Bit) on16BitStrip else null,
-                hp5Ev = hp5Ev
+                hp5Ev = hp5Ev,
+                makeMasterPreview = makeMasterPreview
             )
-            if (res != null) {
-                val bmp = res.bitmap
+            val bmp = res?.bitmap
+            if (bmp != null) {
                 val sx = (bmp.width / 96).coerceAtLeast(1)
                 val sy = (bmp.height / 96).coerceAtLeast(1)
                 val lum = ArrayList<Float>(4096)
@@ -1449,8 +1499,9 @@ class FilmGpuEngine {
         densityTarget: Int = 0,
         hdrOutput: Boolean = false,
         on16BitStrip: Rgb16StripSink? = null,
-        hp5Ev: Float = 0f
-    ): DevelopResult? {
+        hp5Ev: Float = 0f,
+        makeMasterPreview: Boolean = true
+    ): FrameResult? {
         val stock = settings.stock
         val scanner = settings.scanner
         val p = progEmulsion
@@ -1739,16 +1790,18 @@ class FilmGpuEngine {
         // A float attachment need not support GL_UNSIGNED_BYTE readback. A second read
         // left GL_INVALID_OPERATION queued on Adreno and poisoned the following export.
         val bmp = if (hdrOutput && on16BitStrip != null) {
-            readFramebuffer16BitRows(renderW, renderH, on16BitStrip)
+            readFramebuffer16BitRows(renderW, renderH, on16BitStrip, makeMasterPreview)
         } else readFramebufferToBitmap(renderW, renderH, 1)
-        return DevelopResult(bmp, totalCrystalsBillions)
+        return FrameResult(bmp, totalCrystalsBillions)
     }
 
     /**
      * Reads the currently bound framebuffer in row strips and emits big-endian RGB16 rows.
      * Strip height is sized to keep the direct read-back buffer near 8 MB.
      */
-    private fun readFramebuffer16BitRows(srcW: Int, srcH: Int, sink: Rgb16StripSink): Bitmap {
+    private fun readFramebuffer16BitRows(
+        srcW: Int, srcH: Int, sink: Rgb16StripSink, makePreview: Boolean
+    ): Bitmap? {
         val bound = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, bound, 0)
         val srcIs16 = when {
@@ -1761,8 +1814,8 @@ class FilmGpuEngine {
         val bytesPerRow = srcW * mode.bytesPerPixel
         val stripRows = Rgb16Pack.maxStripRows(srcW, srcH, mode.bytesPerPixel)
         val buf = ByteBuffer.allocateDirect(stripRows * bytesPerRow).order(ByteOrder.nativeOrder())
-        val preview = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(stripRows * srcW)
+        val preview = if (makePreview) Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888) else null
+        val pixels = if (preview != null) IntArray(stripRows * srcW) else null
         val out = ByteArray(stripRows * srcW * 6)
         val floatRow = if (mode == HiBitExportPrecision.Readback.FLOAT) FloatArray(srcW * 4) else null
         val readType = when (mode) {
@@ -1783,8 +1836,10 @@ class FilmGpuEngine {
                 HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, rows, out, checkNotNull(floatRow))
                 HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, rows, out)
             }
-            Rgb16Pack.toPreview(out, srcW * rows, pixels)
-            preview.setPixels(pixels, 0, srcW, 0, firstRow, srcW, rows)
+            if (preview != null && pixels != null) {
+                Rgb16Pack.toPreview(out, srcW * rows, pixels)
+                preview.setPixels(pixels, 0, srcW, 0, firstRow, srcW, rows)
+            }
             sink.onStrip(out, srcW, srcH, rows)
         }
         return preview

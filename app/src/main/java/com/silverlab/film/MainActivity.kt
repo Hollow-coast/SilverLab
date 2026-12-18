@@ -703,7 +703,7 @@ private fun SilverLabApp(
                                             usedExportRays = exportRays
                                             val hiRes = kotlinx.coroutines.runBlocking {
                                                 withContext(glDispatcher) {
-                                                    gpuEngine.develop(
+                                                    gpuEngine.developPrintMaster(
                                                         frame = activeFrame,
                                                         settings = exportSettings,
                                                         hp5AssumedSeconds = shutterOverride,
@@ -714,7 +714,7 @@ private fun SilverLabApp(
                                                         monteCarloRays = exportRays,
                                                         useVulkanUltraLab = usedExportVk,
                                                         isCancelled = { renderEpoch.get() != myEpoch },
-                                                        onProgress = { pct, _, doneB ->
+                                                        onProgress = { pct, doneB ->
                                                             activity.runOnUiThread {
                                                                 if (renderEpoch.get() == myEpoch) {
                                                                     monteCarloProgress = pct
@@ -722,7 +722,6 @@ private fun SilverLabApp(
                                                                 }
                                                             }
                                                         },
-                                                        output16Bit = true,
                                                         on16BitStrip = sink
                                                     )
                                                 }
