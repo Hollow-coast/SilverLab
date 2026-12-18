@@ -62,6 +62,8 @@ case "$status" in
     cp "$docs/sl-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
     swift tools/strategy/CheckImages.swift "$out/sl-rms48-rotated-on.png" "$out/sl-rms48-rotated-off.png" "RMS48 rotated Bayer" 256 384 | tee "$out/rms48-rotated-pixels.txt"
+    cp "$docs/sl-optics-on.png" "$docs/sl-optics-off.png" "$out"
+    swift tools/strategy/CheckImages.swift "$out/sl-optics-on.png" "$out/sl-optics-off.png" "Conservative optics: rotated Bayer vs zero strength" 256 384 | tee "$out/optics-rotated-pixels.txt"
     python3 - "$out/sl-result.png" "$out/sl-export.jpg" <<'PY_CHECK' | tee "$out/export-format.txt"
 from pathlib import Path
 import struct, sys

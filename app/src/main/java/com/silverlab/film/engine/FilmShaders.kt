@@ -2,6 +2,15 @@ package com.silverlab.film.engine
 
 object FilmShaders {
 
+    // Inverse virtual film extent. Keep native-size arithmetic order,
+    // but take the same pre-resize-oriented dimensions used by RMS48.
+    const val CONSERVATIVE_OPTICAL_GEOMETRY = """
+vec2 slOpticalUvPerUm(vec2 orientedSourceRaster, float formatScale) {
+    return (1.0 / orientedSourceRaster) *
+        (min(orientedSourceRaster.x, orientedSourceRaster.y) / (24000.0 * max(formatScale, 0.25)));
+}
+"""
+
     const val FULLSCREEN_VERT = """#version 300 es
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;
@@ -453,6 +462,7 @@ uniform highp sampler2D uCurveLut;   // v3.4: 1D sampled-profile LUT (512x4 RGBA
 uniform highp sampler3D uPaperLutC1; // v3.4: C1 LUT, density above base -> paper log exposure
 uniform highp sampler3D uPaperLutC2; // v3.4: C2 LUT, paper log exposure -> linear print RGB
 uniform vec2 uFullFilmSize;
+uniform vec2 uOpticalSourceRaster;
 uniform vec2 uViewportSize;      // current band viewport (renderW, bandH)
 uniform vec2 uOutputSize;        // full output render size (renderW, renderH)
 uniform vec4 uCropRect;
@@ -720,6 +730,8 @@ vec3 dyeUnmixDensity(vec3 d) {
     return clamp(mix(d, u, ${Sensitometry.DYE_UNMIX_STRENGTH}), vec3(0.0), vec3(1.0));
 }
 
+$CONSERVATIVE_OPTICAL_GEOMETRY
+
 void main() {
     vec2 filmUvBase = clamp(uCropRect.xy + vUv * uCropRect.zw, vec2(0.0), vec2(1.0));
 
@@ -750,7 +762,7 @@ void main() {
     vec4 turbidCenter = sampleEmulsionTurbidity(uTurbidTex, filmUvBase, filmTexel, mtfScale);
     vec3 linScattered = turbidCenter.rgb * expMult;
     if (uConservativeOptics == 1) {
-        vec2 uvPerUm = filmTexel * (shortSide / (24000.0 * formatScale));
+        vec2 uvPerUm = slOpticalUvPerUm(uOpticalSourceRaster, formatScale);
         linScattered = slOpticalTransfer(uTurbidTex,filmUvBase,uvPerUm,uHalationTint,
             uHalationStrength*uHalationScale)*expMult;
     }

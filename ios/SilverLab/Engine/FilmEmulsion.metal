@@ -39,10 +39,17 @@ struct EmulsionParams {
     float3 paperWhite;
     float4 cropRect; // minX, minY, spanX, spanY
     float2 rms48FrameUm; // oriented original virtual film extent, never the working texture aspect
+    float2 opticalSourceRaster; // original oriented px; inverse virtual film extent for optics only
 };
 static_assert(__builtin_offsetof(EmulsionParams, cropRect) == 224, "Swift/Metal cropRect ABI");
 static_assert(__builtin_offsetof(EmulsionParams, rms48FrameUm) == 240, "Swift/Metal RMS48 extent ABI");
+static_assert(__builtin_offsetof(EmulsionParams, opticalSourceRaster) == 248, "Swift/Metal original optics raster ABI");
 static_assert(sizeof(EmulsionParams) == 256, "Swift/Metal EmulsionParams stride");
+
+float2 slOpticalUvPerUm(float2 orientedSourceRaster, float formatScale) {
+    float shortSide = min(orientedSourceRaster.x, orientedSourceRaster.y);
+    return (1.0f / orientedSourceRaster) * (shortSide / (24000.0f * max(formatScale, 0.25f)));
+}
 
 struct Lut3DParams {
     int lutSize;
@@ -376,8 +383,7 @@ kernel void emulsionKernel(
     ) * expMult;
 
     if (P.conservativeOptics != 0) {
-        float shortSide=float(min(inLinear.get_width(),inLinear.get_height()));
-        float2 uvPerUm=texel*(shortSide/(24000.0f*max(P.formatScale,0.25f)));
+        float2 uvPerUm=slOpticalUvPerUm(P.opticalSourceRaster,P.formatScale);
         linScattered=slOpticalTransfer(inLinear,uv,uvPerUm,P.halationTint,P.halationStrength*P.halationScale)*expMult;
     }
 

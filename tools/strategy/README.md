@@ -54,3 +54,5 @@ See also [the separate T-Max 100 / D-76 reference negative](D76.md) and its nati
 [Android print-master export](HIBIT_EXPORT.md): verified float/half readback, no silent RGBA8 promotion, and separate honest JPEG on iOS.
 
 [RMS48 frame geometry](RMS48_GEOMETRY.md): same original film-field coordinates across working sizes and both Android/iOS render paths.
+
+[Conservative optical geometry](OPTICS_GEOMETRY.md): original oriented frame units, synthetic edge/impulse/ROI checks, and why resized rasters do not change the physical radius.

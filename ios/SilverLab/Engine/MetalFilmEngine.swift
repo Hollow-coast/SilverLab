@@ -135,12 +135,14 @@ final class MetalFilmEngine {
         var paperWhite: SIMD3<Float>
         var cropRect: SIMD4<Float>
         var rms48FrameUm: SIMD2<Float>
+        var opticalSourceRaster: SIMD2<Float>
     }
 
     // Metal checks the same offsets/stride at shader compile time.
     static func rms48ParamsABIIsValid() -> Bool {
         MemoryLayout<EmulsionParams>.offset(of: \EmulsionParams.cropRect) == 224 &&
         MemoryLayout<EmulsionParams>.offset(of: \EmulsionParams.rms48FrameUm) == 240 &&
+        MemoryLayout<EmulsionParams>.offset(of: \EmulsionParams.opticalSourceRaster) == 248 &&
         MemoryLayout<EmulsionParams>.stride == 256
     }
 
@@ -306,7 +308,8 @@ final class MetalFilmEngine {
             midWarmth: sc.midtoneWarmth,
             paperWhite: sc.paperWhite,
             cropRect: cropRect,
-            rms48FrameUm: source.rms48Geometry.extentUm(shortSideUm:settings.filmFormat.rms48GateShortUm)
+            rms48FrameUm: source.rms48Geometry.extentUm(shortSideUm:settings.filmFormat.rms48GateShortUm),
+            opticalSourceRaster: SIMD2(source.rms48Geometry.width,source.rms48Geometry.height)
         )
 
         enc.setComputePipelineState(pipe)

@@ -263,13 +263,13 @@ class FilmGpuEngine {
         }
 
         val grainMat = if (referenceD76) null else effSettings.tableGrain()
+        val sourceRaster = Rms48Geometry.fromSource(frame.width, frame.height, frame.rotationDegrees)
         val field = GrainField.build(if (referenceD76) effSettings.copy(grainScale = 0f) else effSettings, linearWidth, linearHeight, cropUvRect, renderW, renderH,
-            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null,
-            Rms48Geometry.fromSource(frame.width, frame.height, frame.rotationDegrees))
+            FilmProfileRepository.profileFor(effSettings.stock), grainMat != null, sourceRaster)
         val effectiveRays = monteCarloRays.coerceIn(1, 64)
         val vkGrainDirTex = if (useVkUltra && field.model[0] > 0f) {
             buildVulkanGrainDirTexture(effSettings, frame.sceneCct, cropUvRect, renderW, renderH,
-                field, effectiveRays, isCancelled, hp5Ev, output16Bit) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
+                field, effectiveRays, isCancelled, hp5Ev, sourceRaster, output16Bit) { frac -> onProgress?.invoke((frac * 92f).toInt(), null, 0f) }
         } else 0
         lastGrainBackend = when {
             grainMat != null -> GrainBackend.TABLE
@@ -286,7 +286,7 @@ class FilmGpuEngine {
                 renderW = renderW,
                 renderH = renderH,
                 monteCarloSamples = effectiveRays,
-                field = field, grainMat = grainMat, vkGrainDirTex = vkGrainDirTex,
+                field = field, sourceRaster = sourceRaster, grainMat = grainMat, vkGrainDirTex = vkGrainDirTex,
                 isCancelled = isCancelled,
                 onProgress = onProgress,
                 hdrOutput = output16Bit,
@@ -338,6 +338,7 @@ class FilmGpuEngine {
         field: GrainField, rayCount: Int,
         isCancelled: (() -> Boolean)?,
         hp5Ev: Float,
+        sourceRaster: Rms48Geometry,
         strictHighBit: Boolean,
         onProgress: ((Float) -> Unit)?
     ): Int {
@@ -372,7 +373,7 @@ class FilmGpuEngine {
         val ids = IntArray(1)
         var complete = false
         try {
-            renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, null,
+            renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, sourceRaster, null,
                 isCancelled = isCancelled, onProgress = null, densityTarget = target.fbo, hp5Ev = hp5Ev)
             GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
             GLES30.glGenTextures(1, ids, 0)
@@ -1332,6 +1333,7 @@ class FilmGpuEngine {
         renderH: Int,
         monteCarloSamples: Int,
         field: GrainField,
+        sourceRaster: Rms48Geometry,
         grainMat: FloatArray?,
         vkGrainDirTex: Int = 0,
         isCancelled: (() -> Boolean)?,
@@ -1438,6 +1440,7 @@ class FilmGpuEngine {
         }
 
         GLES30.glUniform2f(loc(p, "uFullFilmSize"), linearWidth.toFloat(), linearHeight.toFloat())
+        GLES30.glUniform2f(loc(p, "uOpticalSourceRaster"), sourceRaster.width.toFloat(), sourceRaster.height.toFloat())
         GLES30.glUniform2f(loc(p, "uOutputSize"), renderW.toFloat(), renderH.toFloat())
         GLES30.glUniform1i(loc(p, "uMonteCarloSamples"), monteCarloSamples)
 

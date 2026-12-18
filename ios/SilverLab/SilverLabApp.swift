@@ -107,6 +107,21 @@ struct SilverLabApp: App {
                             "Bayer EXIF 6 source \(small.rms48Geometry.width)x\(small.rms48Geometry.height) preview \(small.texture.width)x\(small.texture.height) export \(large.texture.width)x\(large.texture.height)\n" +
                             "logical virtual film \(vf.x)x\(vf.y) um, original geometry shared, Metal ABI passed\n"
                         try log.write(to:folder.appendingPathComponent("sl-rms48-geometry.txt"),atomically:true,encoding:.utf8)
+                        // The conservative operator uses the same original geometry in a
+                        // reduced loupe and a full export, including this rotated Bayer source.
+                        var optics=DevelopmentSettings(stock:.cinestill800T)
+                        optics.grainScale=0; optics.halationScale=1; optics.vintageLensEnabled=false
+                        optics.conservativeOptics=true
+                        var opticalControl=optics; opticalControl.halationScale=0
+                        guard let opticsOn=engine.renderExport(capture:rotated,settings:optics)?.pngData(),
+                              let opticsLoupe=engine.develop(source:small,settings:optics,cropRect:SIMD4(0.33,0.42,0.17,0.17)),
+                              opticsLoupe.cgImage?.width==small.texture.width,
+                              let afterOpticsLoupe=engine.renderExport(capture:rotated,settings:optics)?.pngData(),
+                              opticsOn==afterOpticsLoupe,
+                              let opticsOff=engine.renderExport(capture:rotated,settings:opticalControl)?.pngData()
+                        else { throw RawCaptureData.ImportError.unsupported }
+                        try opticsOn.write(to:folder.appendingPathComponent("sl-optics-on.png"),options:.atomic)
+                        try opticsOff.write(to:folder.appendingPathComponent("sl-optics-off.png"),options:.atomic)
                         // Same production export that a tap in Darkroom uses. These use
                         // the real F-4016 material kernel, not the old grain model.
                         for (t,name) in [(Float(6),"sl-d76-6.png"),(Float(10),"sl-d76-10.png")] {
