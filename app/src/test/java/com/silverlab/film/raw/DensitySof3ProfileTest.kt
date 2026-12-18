@@ -198,7 +198,7 @@ class DensitySof3ProfileTest {
             if(depth!=0 && odd) {
                 assertNull(owner.plane);assertNull(owner.pending);assertSame(owner.compact,N)
                 assertEquals(RawCodeLevels.Unavailable(RawCodeLevels.Reason.ACTIVE_AREA),frame.rawCodeLevels)
-                assertEquals(PtcProblem.STORAGE,(frame.ptcPrimary as PtcPrimary.Denied).reason)
+                assertEquals(PtcProblem.ACTIVE_AREA,(frame.ptcPrimary as PtcPrimary.Denied).reason)
             } else if(depth!=0) {
                 val pending=frame.rawCodeLevels as RawCodeLevels.LosslessPending
                 assertSame(owner.pending,pending)

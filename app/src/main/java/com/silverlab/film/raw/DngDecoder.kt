@@ -517,11 +517,16 @@ object DngDecoder {
                 sceneCct = sceneCct,
                 savedDngPath = savedPath,
                 rms48Phases = phases,
-                ptcPrimary = if (fromFilesForSfr && savedPath == null) {
-                    if (rawIfd === ifd0 && originalBayerContainer) PtcDngReader.bind(
-                        bytes, croppedBuffer, fullW, fullH, finalW, finalH, cfa,
-                        active?.toList() ?: listOf(0, 0, fullH, fullW)
-                    ) else PtcPrimary.Denied(PtcProblem.SOURCE)
+                ptcPrimary = if (fileInput) {
+                    when {
+                        !qualified -> PtcPrimary.Denied(PtcProblem.SOURCE)
+                        rawIfd.compression == 7 -> PtcDngReader.bindSof3(
+                            bytes,croppedBuffer,fullW,fullH,finalW,finalH,cfa,declaredArea,levels
+                        )
+                        else -> PtcDngReader.bind(
+                            bytes,croppedBuffer,fullW,fullH,finalW,finalH,cfa,declaredArea
+                        )
+                    }
                 } else null,
                 densityPrimary = density,
                 rawCodeLevels = levels,

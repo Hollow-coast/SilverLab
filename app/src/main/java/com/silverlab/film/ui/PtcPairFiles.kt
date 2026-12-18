@@ -16,7 +16,6 @@ import com.silverlab.film.raw.denyPtc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.CancellationException
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 internal object PtcPairFiles {
@@ -25,61 +24,91 @@ internal object PtcPairFiles {
         data class Refused(val reason: PtcProblem): Outcome
     }
 
-    /** One transient SAF grant and one descriptor. No ImageDecoder, URL cache, stream copy or persistent grant. */
-    suspend fun evaluate(resolver: ContentResolver, uri: Uri, primary: PtcPrimary.Ready): Outcome =
-        suspendCancellableCoroutine { continuation ->
-            val signal=CancellationSignal()
-            val opened=AtomicReference<ParcelFileDescriptor?>()
-            fun close() { try { opened.getAndSet(null)?.close() } catch (_: Exception) {} }
-            fun active() { if(!continuation.isActive) throw CancellationException() }
-            continuation.invokeOnCancellation {
-                close()
-                // Cancels even a still-pending provider open without doing Binder work on the UI thread.
-                Dispatchers.IO.dispatch(continuation.context) { runCatching { signal.cancel() } }
+    internal interface ScopedPairSource : PtcReadAt, AutoCloseable {
+        fun verifyUnchanged()
+    }
+
+    /** One transient SAF grant and descriptor. No ImageDecoder, URL cache or persistent grant. */
+    suspend fun evaluate(resolver: ContentResolver, uri: Uri, primary: PtcPrimary.Ready): Outcome {
+        val signal=CancellationSignal()
+        return evaluateScoped(primary,open={ active ->
+            active()
+            if (uri.scheme!=ContentResolver.SCHEME_CONTENT) denyPtc(PtcProblem.UNREADABLE)
+            val handle=resolver.openFileDescriptor(uri,"r",signal) ?: denyPtc(PtcProblem.UNREADABLE)
+            try {
+                active()
+                OwnedSource(handle,active)
+            } catch (failure:Exception) {
+                runCatching {handle.close()}
+                throw failure
             }
-            Dispatchers.IO.dispatch(continuation.context) {
-                val result=try {
+        },cancelOpen={signal.cancel()})
+    }
+
+    /** Controlled fake-provider tests use this same worker lifetime. */
+    internal suspend fun evaluateScoped(
+        primary: PtcPrimary.Ready, open: (() -> Unit) -> ScopedPairSource, cancelOpen: () -> Unit,
+    ): Outcome = suspendCancellableCoroutine { continuation ->
+        fun active() {if (!continuation.isActive) throw CancellationException()}
+        continuation.invokeOnCancellation {
+            // A pending provider open may be cancelled. Only the worker's
+            // finally closes its descriptor; never race an in-flight pread.
+            Dispatchers.IO.dispatch(continuation.context) {runCatching {cancelOpen()}}
+        }
+        Dispatchers.IO.dispatch(continuation.context) {
+            val result = try {
+                active()
+                open(::active).use { source ->
                     active()
-                    if (uri.scheme!=ContentResolver.SCHEME_CONTENT) denyPtc(PtcProblem.UNREADABLE)
-                    val handle=resolver.openFileDescriptor(uri,"r",signal) ?: denyPtc(PtcProblem.UNREADABLE)
-                    opened.set(handle)
-                    active()
-                    val fd=handle.fileDescriptor
-                    val initial=Os.fstat(fd)
-                    val fileBytes=handle.statSize
-                    if (!OsConstants.S_ISREG(initial.st_mode) || fileBytes < 0 || fileBytes != initial.st_size)
-                        denyPtc(PtcProblem.UNREADABLE)
-                    if (fileBytes !in 16..PtcDngReader.MAX_BYTES) denyPtc(PtcProblem.STORAGE)
-                    val source=object:PtcReadAt {
-                        override val size=fileBytes
-                        override fun readFully(offset: Long,target: ByteArray,length: Int) {
-                            if (length !in 0..target.size || offset < 0 || offset > size-length)
-                                denyPtc(PtcProblem.STORAGE)
-                            var at=0
-                            while(at<length) {
-                                active()
-                                val n=Os.pread(fd,target,at,length-at,offset+at)
-                                if(n<=0) denyPtc(PtcProblem.STORAGE)
-                                at+=n
-                            }
-                        }
-                    }
                     val report=PtcPairStats.evaluate(primary,source,::active)
-                    val after=Os.fstat(fd)
-                    if (after.st_size!=initial.st_size || after.st_dev!=initial.st_dev ||
-                        after.st_ino!=initial.st_ino || after.st_mtim!=initial.st_mtim ||
-                        after.st_ctim!=initial.st_ctim) denyPtc(PtcProblem.UNREADABLE)
+                    source.verifyUnchanged()
+                    active()
                     Outcome.Ready(report)
-                } catch (e:PtcDenied) {
-                    Outcome.Refused(e.reason)
-                } catch (_:CancellationException) {
-                    null
-                } catch (_:Exception) {
-                    Outcome.Refused(PtcProblem.UNREADABLE)
-                } finally {
-                    close()
                 }
-                if (result!=null && continuation.isActive) continuation.resume(result)
+            } catch (e:PtcDenied) {
+                Outcome.Refused(e.reason)
+            } catch (_:CancellationException) {
+                // Provider abort while the UI request is still active has a
+                // terminal outcome; true UI cancellation has already resumed.
+                if (continuation.isActive) Outcome.Refused(PtcProblem.UNREADABLE) else null
+            } catch (_:Exception) {
+                Outcome.Refused(PtcProblem.UNREADABLE)
+            }
+            if (result!=null && continuation.isActive) continuation.resume(result)
+        }
+    }
+
+    private class OwnedSource(private val handle:ParcelFileDescriptor,private val active:()->Unit): ScopedPairSource {
+        private val fd=handle.fileDescriptor
+        private val initial=Os.fstat(fd)
+        override val size=handle.statSize
+
+        init {
+            if (!OsConstants.S_ISREG(initial.st_mode) || size<0 || size!=initial.st_size)
+                denyPtc(PtcProblem.UNREADABLE)
+            if (size !in 16..PtcDngReader.MAX_BYTES) denyPtc(PtcProblem.STORAGE)
+        }
+
+        override fun readFully(offset:Long,target:ByteArray,length:Int) {
+            if (length !in 0..target.size || offset<0 || offset>size-length) denyPtc(PtcProblem.STORAGE)
+            var at=0
+            while (at<length) {
+                active()
+                val n=Os.pread(fd,target,at,length-at,offset+at)
+                if (n<=0) denyPtc(PtcProblem.STORAGE)
+                at+=n
             }
         }
+
+        override fun verifyUnchanged() {
+            active()
+            val after=Os.fstat(fd)
+            // Public Android stat times may only have second resolution.
+            if (after.st_size!=initial.st_size || after.st_dev!=initial.st_dev ||
+                after.st_ino!=initial.st_ino || after.st_mtim!=initial.st_mtim ||
+                after.st_ctim!=initial.st_ctim) denyPtc(PtcProblem.UNREADABLE)
+        }
+
+        override fun close() {handle.close()}
+    }
 }

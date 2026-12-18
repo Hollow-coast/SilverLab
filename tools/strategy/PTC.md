@@ -56,3 +56,40 @@ With site range `W = white − black`, slope `S=K/W` and offset `O_norm=O/W²` e
 ## How to read the app diagnostic
 
 A supported explicit [DNG NoiseProfile](https://www.paulbourke.net/dataformats/dng/dng_spec_1_6_0_0.pdf#page=57) is normalized metadata: positive NoiseReductionApplied means **reported residual**; absent tag or exact 0/0 means **processing unknown**; documented zero means **reported**. Absent, malformed and unsupported structures are distinct. [Android Camera2](https://developer.android.com/reference/android/hardware/camera2/CaptureResult#SENSOR_NOISE_PROFILE) reports four CFA site pairs for a Bayer sensor. Per-frame coefficients from a stack's inputs do not describe the fused output. Android keeps its established rendering coefficients for ordinary supported DNG ordering/Camera2; a declared unsupported plane ordering cannot drive that RGB estimator. iOS reads original TIFF metadata, not demosaiced pixels or a [Core Image RAW noise-reduction setting](https://developer.apple.com/documentation/coreimage/cirawfilter). No renderer learns from these labels.
+
+### Android: additional native SOF3 pair preflight
+
+In Darkroom → RAW levels → Check PTC pair, use two separately selected native
+Bayer Files originals. The app preflight also accepts one self-contained,
+complete lossless JPEG SOF3 strip (12 or 16 bits) in a strictly validated
+single-image CFA DNG with an even active-area origin. An uncompressed UInt16
+original can be paired with this subset only when its native code scale and
+the checked capture declarations match. The offline C05 fit/decoder above
+has not changed. The app's established U16/U16 pair rules are unchanged.
+
+Поддерживаемые форматы этой проверки Android: два исходных несжатых Bayer
+UInt16 DNG либо одна проверенная полоса SOF3 12/16 бит в одном или обоих
+кадрах при одинаковой шкале исходных DN и параметрах съёмки. Нечётное начало
+ActiveArea, тайлы, внешние JPEG-таблицы, вычислительный RAW и неизвестное
+шумоподавление не подходят. Данные именно той камеры и рабочего режима
+предстоит подтвердить реальными съёмками.
+
+The central 128×128 stored positions represent four separate native 64×64
+CFA lattices, with no EXIF rotation. Pair means, signed drift and
+Var(A−B)/2 use the same U16 clipping/masking rules as the original preflight.
+Full ActiveArea native codes—not file/container bytes or only this central
+patch—are compared for duplicate rejection. A complete SOF3 entropy stream
+must also end at the declared EOI; correct leading/highlight/patch values
+are not enough. The secondary original is read through one short-lived
+positional descriptor, not through the renderer. No data is written and
+nothing here estimates actual gain, read noise, electrons or dynamic range.
+A real C05 fit still needs at least 18 distinct originals under the stated
+one-shutter protocol: eight flat pairs (six training, two holdout) and one
+dark pair; more shutter settings need additional appropriate dark pairs.
+
+Reproducible synthetic control, not measuring a device:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/android_ptc_sof3_fixture.py /tmp/sl-c05-sof3
+./gradlew :app:testDebugUnitTest --tests '*PtcPairReadoutTest' --tests '*PtcSof3PairTest'
+```

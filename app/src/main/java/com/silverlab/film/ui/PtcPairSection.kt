@@ -146,12 +146,13 @@ private fun PtcPairReport(report:PtcPairStats.Report) {
 }
 
 private fun pairRefusal(reason:PtcProblem):String = when(reason) {
-    PtcProblem.SOURCE -> AppStrings.tr("an original uncompressed Bayer DNG selected in Files is required.",
-        "нужен исходный несжатый Bayer DNG, открытый из «Файлов».")
+    PtcProblem.SOURCE -> AppStrings.tr("an original native Bayer DNG selected in Files is required.",
+        "нужен исходный Bayer DNG, открытый из «Файлов».")
     PtcProblem.UNREADABLE -> AppStrings.tr("Files did not supply a stable, seekable original.",
         "«Файлы» не предоставили стабильный исходник с чтением по смещению.")
-    PtcProblem.STORAGE -> AppStrings.tr("unsupported, oversized or incomplete UInt16 DNG storage.",
-        "неподдерживаемое, слишком большое или неполное хранилище UInt16 DNG.")
+    PtcProblem.STORAGE -> AppStrings.tr(
+        "unsupported or incomplete RAW storage: use uncompressed UInt16 or a verified single 12/16-bit SOF3 strip.",
+        "Неподдерживаемое или неполное хранилище RAW: нужен несжатый UInt16 или одна проверенная полоса SOF3 12/16 бит.")
     PtcProblem.CFA -> AppStrings.tr("Bayer site layout is invalid or differs.","Разметка Bayer неверна или не совпадает.")
     PtcProblem.ACTIVE_AREA -> AppStrings.tr("active area is invalid or has an unsupported odd origin.",
         "активная область неверна или начинается с нечётной координаты.")

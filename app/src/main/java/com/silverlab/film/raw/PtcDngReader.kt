@@ -27,7 +27,11 @@ internal class PtcMemory(private val bytes: ByteArray) : PtcReadAt {
 }
 
 sealed class PtcPrimary {
-    internal class Ready(val metadata: PtcDngReader.Metadata, val plane: ShortArray) : PtcPrimary()
+    internal class Ready(
+        val metadata: PtcDngReader.Metadata, val plane: ShortArray,
+        val strictPeerMode: PtcDngReader.ScanMode? = null,
+        val losslessWitness: RawCodeLevels.LosslessPending? = null,
+    ) : PtcPrimary()
     internal class Denied(val reason: PtcProblem) : PtcPrimary()
 }
 
@@ -120,23 +124,54 @@ internal object PtcDngReader {
     // existing PTC even-phase contract, duplicate/exposure rules and verdicts.
     fun readDensity(source: PtcReadAt, check: () -> Unit = {}): Layout = Parser(source, check, true).layout()
 
+    // The ordinary U16/U16 pair remains on its original metadata/matching
+    // contract. The stricter facts apply only when at least one side is SOF3.
+    fun readPairSource(source: PtcReadAt, strictPeer: Boolean = false, check: () -> Unit = {}): Layout =
+        Parser(source, check, false, pairSource=true, strictPeer=strictPeer).layout()
+
     fun bind(
         bytes: ByteArray, plane: ShortArray, fullW: Int, fullH: Int, activeW: Int, activeH: Int,
         cfa: CfaPattern, legacyArea: List<Int>,
     ): PtcPrimary = try {
-        val m = read(PtcMemory(bytes)).metadata
+        val raw = PtcMemory(bytes)
+        val m = read(raw).metadata
+        verifyOwned(m,plane,fullW,fullH,activeW,activeH,cfa,legacyArea)
+        // Only metadata is consulted here, and no input ByteArray/reader is
+        // retained. A plain PTC pair does not require this extra attestation.
+        val strictMode = try {readPairSource(raw,strictPeer=true).scanMode} catch (_: PtcDenied) {null}
+        PtcPrimary.Ready(m,plane,strictPeerMode=strictMode)
+    } catch (e: PtcDenied) {
+        PtcPrimary.Denied(e.reason)
+    }
+
+    fun bindSof3(
+        bytes: ByteArray, plane: ShortArray, fullW: Int, fullH: Int, activeW: Int, activeH: Int,
+        cfa: CfaPattern, legacyArea: List<Int>, rawLevels: RawCodeLevels,
+    ): PtcPrimary = try {
+        val input = readPairSource(PtcMemory(bytes),strictPeer=true)
+        if (input.densitySof3==null) denyPtc(PtcProblem.STORAGE)
+        val m = input.metadata
+        verifyOwned(m,plane,fullW,fullH,activeW,activeH,cfa,legacyArea)
+        val witness = rawLevels as? RawCodeLevels.LosslessPending ?: denyPtc(PtcProblem.STORAGE)
+        PtcPrimary.Ready(m,plane,strictPeerMode=checkNotNull(input.scanMode),losslessWitness=witness)
+    } catch (e: PtcDenied) {
+        PtcPrimary.Denied(e.reason)
+    }
+
+    private fun verifyOwned(m: Metadata, plane: ShortArray, fullW: Int, fullH: Int, activeW: Int, activeH: Int,
+                            cfa: CfaPattern, legacyArea: List<Int>) {
         if (m.width != fullW || m.height != fullH || m.active.width != activeW || m.active.height != activeH ||
             listOf(m.active.top,m.active.left,m.active.bottom,m.active.right) != legacyArea ||
             plane.size.toLong() != activeW.toLong() * activeH || cfa != m.cfa) denyPtc(PtcProblem.GEOMETRY)
-        PtcPrimary.Ready(m, plane)
-    } catch (e: PtcDenied) {
-        PtcPrimary.Denied(e.reason)
     }
 
     fun sameShutter(a: Fraction, b: Fraction): Boolean =
         abs(a.value - b.value) <= maxOf(1e-9, 1e-5 * maxOf(a.value, b.value))
 
-    private class Parser(private val source: PtcReadAt, private val check: () -> Unit, private val density: Boolean) {
+    private class Parser(
+        private val source: PtcReadAt, private val check: () -> Unit, private val density: Boolean,
+        private val pairSource: Boolean = false, private val strictPeer: Boolean = false,
+    ) {
         private lateinit var endian: ByteOrder
         private val occupied = ArrayList<Span>()
         private val directories = ArrayList<Span>()
@@ -251,7 +286,8 @@ internal object PtcDngReader {
                 scalar(t,262,PtcProblem.SOURCE,3) != 32803L) denyPtc(PtcProblem.SOURCE)
             val compression = scalar(t,259,PtcProblem.STORAGE,3)
             val precision = scalar(t,258,PtcProblem.STORAGE,3)
-            val sof3 = density && compression == 7L
+            val sof3 = (density || pairSource) && compression == 7L
+            val strictSettings = density || (pairSource && (sof3 || strictPeer))
             if (if (sof3) version[1] < 1L || precision !in listOf(12L,16L)
                 else compression != 1L || precision != 16L) denyPtc(PtcProblem.STORAGE)
             if (scalar(t,277,PtcProblem.STORAGE,3) != 1L ||
@@ -334,13 +370,13 @@ internal object PtcDngReader {
             val iso=both.filter {34855 in it}.map {scalar(it,34855,PtcProblem.ISO,3)}
             if(iso.isEmpty() || iso.any {it<=0L} || iso.distinct().size!=1) denyPtc(PtcProblem.ISO)
             val times=both.filter {33434 in it}.map {fractions(get(it,33434,1,PtcProblem.EXPOSURE,5),PtcProblem.EXPOSURE)[0]}
-            if(times.isEmpty() || times.any { it.n == 0L || if (density) times[0] != it else !sameShutter(times[0], it) })
+            if(times.isEmpty() || times.any { it.n == 0L || if (strictSettings) times[0] != it else !sameShutter(times[0], it) })
                 denyPtc(PtcProblem.EXPOSURE)
             val orientations=both.filter {274 in it}.map {scalar(it,274,PtcProblem.ORIENTATION,3)}
             if(orientations.any {it !in 1..8} || orientations.distinct().size>1) denyPtc(PtcProblem.ORIENTATION)
             val m=Metadata(width,height,active,cfa,black,white.toInt(),(orientations.firstOrNull()?:1).toInt(),
                 iso[0].toInt(),times[0],identity(271),model,unique)
-            val mode = if (density) {
+            val mode = if (strictSettings) {
                 if (m.uniqueModel == null && (m.make == null || m.model == null)) denyPtc(PtcProblem.IDENTITY)
                 if (orientations.isEmpty()) denyPtc(PtcProblem.ORIENTATION)
                 fun flag(tag: Int, range: LongRange): Long? {
