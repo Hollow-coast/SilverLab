@@ -96,6 +96,7 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 BayerSfrSection(frame, identity)
+                PtcPairSection(frame.ptcPrimary, identity)
                 val state = result
                 when {
                     !canRead -> ContentUnavailable(frame, (evidence as? RawCodeLevels.Unavailable)?.reason)

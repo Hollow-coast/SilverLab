@@ -479,6 +479,12 @@ object DngDecoder {
                 sceneCct = sceneCct,
                 savedDngPath = savedPath,
                 rms48Phases = phases,
+                ptcPrimary = if (fromFilesForSfr && savedPath == null) {
+                    if (rawIfd === ifd0 && originalBayerContainer) PtcDngReader.bind(
+                        bytes, croppedBuffer, fullW, fullH, finalW, finalH, cfa,
+                        active?.toList() ?: listOf(0, 0, fullH, fullW)
+                    ) else PtcPrimary.Denied(PtcProblem.SOURCE)
+                } else null,
                 rawCodeLevels = DngCodeLevels.inspect(
                     buf, ifd0Offset, fullW, fullH, finalW, finalH,
                     rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
