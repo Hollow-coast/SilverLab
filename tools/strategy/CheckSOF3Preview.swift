@@ -134,6 +134,23 @@ func checkDensityPanel(_ path:String,_ mode:String) throws {
     print(mode,"actual SwiftUI density panel readable, no camera overlay")
 }
 
+func readablePtcPanelText(_ text:String,_ mode:String)->Bool {
+    guard text.contains("raw levels"),!text.contains("access the camera"),
+          !text.contains("would like to access"),!text.contains("allow access") else {return false}
+    switch mode {
+    case "mismatch":return text.contains("pair not measured") && text.contains("iso")
+    case "duplicate":return text.contains("pair not measured") && text.contains("codes are identical")
+    case "clip":return text.contains("pair observations") && text.contains("variance unavailable")
+    case "flat","swap":
+        // Hosted Vision recognized the last I in "ROI" as L. Accept that
+        // alias only on the label with both real coordinates and the full size.
+        let roi = #"\bnative\s+stored\s+ro[il]:\s*x\s*=\s*[0-9]+\s*,\s*y\s*=\s*[0-9]+(?:\s*[·•]\s*|\s+)128\s*[×x]\s*128\b"#
+        return text.contains("pair observations") && text.range(of:roi,options:.regularExpression) != nil &&
+            text.contains("4096") && text.contains("means:")
+    default:return false
+    }
+}
+
 func checkPtcPanel(_ path:String,_ mode:String) throws {
     let img=try read(path)
     guard img.width>=600,img.height>img.width,["flat","swap","clip","mismatch","duplicate"].contains(mode)
@@ -144,17 +161,7 @@ func checkPtcPanel(_ path:String,_ mode:String) throws {
     try VNImageRequestHandler(cgImage:img).perform([request])
     let text=(request.results?.compactMap{$0.topCandidates(1).first?.string.lowercased()} ?? [])
         .joined(separator:" ")
-    let readable:Bool
-    switch mode {
-    case "mismatch": readable=text.contains("pair not measured") && text.contains("iso")
-    case "duplicate": readable=text.contains("pair not measured") && text.contains("codes are identical")
-    case "clip": readable=text.contains("pair observations") && text.contains("variance unavailable")
-    default:
-        readable=text.contains("pair observations") && text.contains("native stored roi") &&
-            text.contains("4096") && text.contains("means:")
-    }
-    guard text.contains("raw levels"),!text.contains("access the camera"),
-          !text.contains("would like to access"),!text.contains("allow access"),readable else {
+    guard readablePtcPanelText(text,mode) else {
         fputs("PTC panel text not readable: \(text)\n",stderr)
         throw Check.screenshot
     }
