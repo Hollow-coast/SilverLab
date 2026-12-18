@@ -21,6 +21,11 @@ class Probe: androidx.activity.ComponentActivity() {
         return@Thread
     }
     val gpu=FilmGpuEngine()
+    if(intent.getBooleanExtra("soak",false)) {
+        try { soak(gpu) } finally { gpu.release() }
+        runOnUiThread { finish() }
+        return@Thread
+    }
     if(intent.hasExtra("masters")) {
         try { checkMasters(gpu,intent.getBooleanExtra("masters",false)) } finally { gpu.release() }
         runOnUiThread { finish() }

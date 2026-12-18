@@ -93,3 +93,18 @@ Reproducible synthetic control, not measuring a device:
 PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/android_ptc_sof3_fixture.py /tmp/sl-c05-sof3
 ./gradlew :app:testDebugUnitTest --tests '*PtcPairReadoutTest' --tests '*PtcSof3PairTest'
 ```
+
+### Pre-register a fixed-shutter series
+
+Run before taking pictures, substituting the actual settings and an unused directory.
+
+```sh
+python3 tools/strategy/ptc_plan.py ./session --module main-wide --mode single-linear-bayer \
+  --iso 100 --gain fixed-iso100 --seconds 0.01 --roi 512 512 384 384 --repeats 8
+```
+
+Use the filenames in draft.json, starting with the covered lens and then eight
+increasing diffuse light levels. Levels 03 and 06 are withheld from fitting.
+The planner neither operates the phone nor certifies the data. After verifying
+the originals and conditions above, copy draft.json to manifest.json and add
+the top-level capture attestation described above. Keep the original draft.

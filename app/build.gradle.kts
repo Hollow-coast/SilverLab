@@ -29,7 +29,9 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.silverlab.film"
+        val deviceTest = providers.gradleProperty("silverlabDeviceTest").orNull == "true"
+        applicationId = if (deviceTest) "com.silverlab.film.test042" else "com.silverlab.film"
+        manifestPlaceholders["launcherLabel"] = if (deviceTest) "SilverLab 0.42 Test" else "@string/app_name"
         minSdk = 29
         targetSdk = 35
         versionCode = 46

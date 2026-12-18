@@ -123,3 +123,27 @@ fun Context.checkMasters(gpu: FilmGpuEngine, vk: Boolean) {
     check(read.meta==neg.meta)
     Log.i("RawExport","$tag D76 ${read.meta} DONE")
 }
+
+fun Context.soak(gpu: FilmGpuEngine) {
+    val frame = DngDecoder.decodeFromFile(File(filesDir,"full.dng"))
+    val settings = DevelopmentSettings(spectral81=true,scanner=ScannerProfiles.KODAK_ENDURA_PREMIER_LUT)
+    val hashes = mutableMapOf<String,Int>()
+    repeat(16) { i ->
+        val vk = i%2==0
+        val backend = if (vk) "VULKAN" else "GLES"
+        val start = android.os.SystemClock.elapsedRealtime()
+        val bmp = checkNotNull(gpu.develop(frame,settings,maxDimension=maxOf(frame.width,frame.height),
+            monteCarloRays=16,useVulkanUltraLab=vk)).bitmap
+        val render = android.os.SystemClock.elapsedRealtime()-start
+        check(gpu.lastGrainBackend.name==backend && bmp.width==frame.width && bmp.height==frame.height)
+        val tmp = File(cacheDir,"soak.jpg")
+        try {
+            tmp.outputStream().use { check(bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG,96,it)) }
+            val hash = tmp.readBytes().contentHashCode()
+            check(hashes.getOrPut(backend){hash}==hash)
+            Log.i("SoakQA","frame=$i backend=$backend render=$render total=${android.os.SystemClock.elapsedRealtime()-start} pss=${android.os.Debug.getPss()} hash=$hash")
+        } finally { bmp.recycle(); tmp.delete() }
+        if (i%4==3) gpu.releaseFrameCache()
+    }
+    Log.i("SoakQA","DONE")
+}

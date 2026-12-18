@@ -845,13 +845,6 @@ fun DarkroomScreen(
                             Spacer(Modifier.height(2.dp))
                             val sampledStatus = FilmProfileRepository.statusLabel(s)
                             val physical = FilmProfileRepository.profileFor(s)?.physical
-                            ReferenceMeasurements.mtfSummary(physical)?.let { summary ->
-                                Text(AppStrings.tr("Film reference · ", "Паспорт плёнки · ") + summary,
-                                    color = MicroscopeCyan, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
-                                val band=ReferenceMeasurements.mtfRange(physical)
-                                Text(AppStrings.tr("— = no crossing within $band cy/mm", "— = нет пересечения в диапазоне $band цикл/мм"),
-                                    color = Color.LightGray, fontSize = 9.sp)
-                            }
                             if (physical?.spectrum != null) {
                                 val it8 = settings.inspectD65 && com.silverlab.film.engine.ScanCalibration.available(settings)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -868,41 +861,58 @@ fun DarkroomScreen(
                                         onCheckedChange = { onSettingsChange(settings.copy(spectral81 = it)) })
                                 }
                             }
-                            val sourceName = when {
-                                sampledStatus != "SAMPLED" -> "Analytic"
-                                s.profileId == "portra160" -> "Kodak E-4051"
-                                else -> "Fotufilm"
-                            }
-                            val lutId = settings.outputLutId
-                            val lutEntry = if (!lutId.isNullOrBlank() && !lutId.startsWith("latent:")) Lut3DRepository.entryForId(lutId) else null
-                            val lutBadge = when {
-                                lutId != null && lutId.startsWith("latent:") -> "LUT: LATENT TABLE 7-EV • SOURCE: spektrafilm (CC BY-SA)"
-                                lutEntry != null -> "LUT: ${lutEntry.badgeLabel} • SOURCE: ${lutEntry.shortSource} (${lutEntry.licence})"
-                                else -> "LUT: NONE (ANALYTIC) • SOURCE: $sourceName"
-                            }
+                            var details by remember { mutableStateOf(false) }
                             Text(
-                                text = if (sampledStatus == "SAMPLED")
-                                    if (physical == null) "SLFP v1 • ${s.profileId} • LUT 512"
-                                    else "SLFP v2 • ${s.profileId} • ${physical.tables.keys.joinToString(" ")}"
-                                else
-                                    "PROFILE: ANALYTIC (no sampled profile asset for this stock)",
-                                color = if (sampledStatus == "SAMPLED") Color(0xFF9EF0A8) else Color(0xFFFFC56E),
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = (if (details) "− " else "+ ") +
+                                    AppStrings.tr("Film profile and LUT", "Паспорт плёнки и LUT"),
+                                modifier = Modifier.fillMaxWidth().clickable { details = !details }
+                                    .padding(vertical = 12.dp),
+                                color = MicroscopeCyan, fontSize = 12.sp
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = lutBadge,
-                                color = if (lutId != null) MicroscopeCyan else Color(0xFF9A9AA6),
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (details) {
+                                ReferenceMeasurements.mtfSummary(physical)?.let { summary ->
+                                    Text(AppStrings.tr("Film reference · ", "Паспорт плёнки · ") + summary,
+                                        color = MicroscopeCyan, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                    val band=ReferenceMeasurements.mtfRange(physical)
+                                    Text(AppStrings.tr("— = no crossing within $band cy/mm", "— = нет пересечения в диапазоне $band цикл/мм"),
+                                        color = Color.LightGray, fontSize = 9.sp)
+                                }
+                                val sourceName = when {
+                                    sampledStatus != "SAMPLED" -> "Analytic"
+                                    s.profileId == "portra160" -> "Kodak E-4051"
+                                    else -> "Fotufilm"
+                                }
+                                val lutId = settings.outputLutId
+                                val lutEntry = if (!lutId.isNullOrBlank() && !lutId.startsWith("latent:")) Lut3DRepository.entryForId(lutId) else null
+                                val lutBadge = when {
+                                    lutId != null && lutId.startsWith("latent:") -> "LUT: LATENT TABLE 7-EV • SOURCE: spektrafilm (CC BY-SA)"
+                                    lutEntry != null -> "LUT: ${lutEntry.badgeLabel} • SOURCE: ${lutEntry.shortSource} (${lutEntry.licence})"
+                                    else -> "LUT: NONE (ANALYTIC) • SOURCE: $sourceName"
+                                }
+                                Text(
+                                    text = if (sampledStatus == "SAMPLED")
+                                        if (physical == null) "SLFP v1 • ${s.profileId} • LUT 512"
+                                        else "SLFP v2 • ${s.profileId} • ${physical.tables.keys.joinToString(" ")}"
+                                    else
+                                        "PROFILE: ANALYTIC (no sampled profile asset for this stock)",
+                                    color = if (sampledStatus == "SAMPLED") Color(0xFF9EF0A8) else Color(0xFFFFC56E),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = lutBadge,
+                                    color = if (lutId != null) MicroscopeCyan else Color(0xFF9A9AA6),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Spacer(Modifier.height(10.dp))
