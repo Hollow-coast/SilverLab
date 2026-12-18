@@ -35,13 +35,52 @@ enum BayerCodeLevels {
         let linearResponseLimit: Double?
     }
 
+    struct PanelReport: Sendable {
+        let levels: Report
+        // nil preserves the original direct, unsampled storage path.
+        let losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>?
+    }
+
     static func analyze(_ data: Data, checkActive: () throws -> Void = {}) throws -> Report {
+        try analyzePanel(data, collectLosslessEdge: false, checkActive: checkActive).levels
+    }
+
+    static func analyzePanel(
+        _ data: Data, collectLosslessEdge: Bool = true, checkActive: () throws -> Void = {}
+    ) throws -> PanelReport {
         try withPlane(data, checkActive: checkActive) { reader, layout in
             var hist = [UInt32](repeating: 0, count: 4 * 65536)
             var totals = [Int](repeating: 0, count: 4)
-            try reader.walk(layout, checkActive: checkActive) { site, code in
+            func count(_ site: Int, _ code: UInt16) {
                 hist[site * 65536 + Int(code)] += 1
                 totals[site] += 1
+            }
+            var losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>?
+            var roiToCollect: SlantedEdgeSFR.ROI?
+            if collectLosslessEdge && layout.isLosslessSOF3 {
+                do {
+                    // The same M18 source checks, beyond eligibility for the
+                    // histogram. Reparse bounded metadata, not the JPEG raster.
+                    let eligible = try reader.layout(checkActive:checkActive, forSfr:true)
+                    roiToCollect = try edgeROI(eligible)
+                } catch is Unavailable {
+                    losslessEdge = .failure(.source)
+                } catch let reason as SlantedEdgeSFR.Refusal {
+                    losslessEdge = .failure(reason)
+                }
+            }
+            if let roiToCollect {
+                var edge=EdgeCollector(roi:roiToCollect)
+                try reader.walkLossless(layout, checkActive:checkActive) { x,y,code in
+                    count((y&1)*2+(x&1),code)
+                    edge.visit(x,y,code)
+                }
+                try checkActive()
+                // No patch is exposed until the original whole strip, including
+                // its real EOI, and the exact active sublattice have completed.
+                losslessEdge = edge.finish()
+            } else {
+                try reader.walk(layout, checkActive:checkActive) { site,code in count(site,code) }
             }
             var sites = [Statistics]()
             for i in 0..<4 {
@@ -65,8 +104,58 @@ enum BayerCodeLevels {
                 sites.append(Statistics(site: layout.cfa[i], samples: totals[i], clipped: high,
                                         atOrUnderBlack: low, percentile: p, black: b, codeStops: stops))
             }
-            return Report(activeWidth: layout.area.width, activeHeight: layout.area.height, white: layout.white,
-                          linearResponseLimit: layout.linearResponseLimit, sites: sites.sorted { $0.site.rawValue < $1.site.rawValue })
+            let report = Report(activeWidth:layout.area.width,activeHeight:layout.area.height,white:layout.white,
+                                linearResponseLimit:layout.linearResponseLimit,
+                                sites:sites.sorted { $0.site.rawValue < $1.site.rawValue })
+            return PanelReport(levels:report,losslessEdge:losslessEdge)
+        }
+    }
+
+    private static func edgeROI(_ p: Layout)throws->SlantedEdgeSFR.ROI {
+        let side=SlantedEdgeSFR.side
+        guard p.area.width>=2*side,p.area.height>=2*side else {throw SlantedEdgeSFR.Refusal.size}
+        guard let idx=p.cfa.firstIndex(of:.greenRed) else {throw SlantedEdgeSFR.Refusal.source}
+        let x=p.area.left+(((p.area.width-2*side)/2) & ~1)
+        let y=p.area.top+(((p.area.height-2*side)/2) & ~1)
+        return .init(originX:x,originY:y,sampleX:x+(idx%2),sampleY:y+(idx/2),cfaIndex:idx,
+                     width:side,height:side,white:p.white,black:p.black[idx])
+    }
+
+    private struct EdgeCollector {
+        let roi:SlantedEdgeSFR.ROI
+        var words=[UInt16]()
+        var clipped=false
+        init(roi:SlantedEdgeSFR.ROI) {
+            self.roi=roi
+            words.reserveCapacity(roi.width*roi.height)
+        }
+        mutating func visit(_ x:Int,_ y:Int,_ code:UInt16) {
+            let dx=x-roi.sampleX,dy=y-roi.sampleY
+            guard dx>=0,dy>=0,dx<2*roi.width,dy<2*roi.height,(dx|dy)&1==0
+            else {return}
+            if Double(code)<=roi.black || Int(code)>=roi.white {clipped=true}
+            if words.count<roi.width*roi.height {words.append(code)}
+        }
+        func finish()->Result<SlantedEdgeSFR.Patch,SlantedEdgeSFR.Refusal> {
+            guard words.count==roi.width*roi.height else {return .failure(.source)}
+            return clipped ? .failure(.levels) : .success(.init(roi:roi,words:words))
+        }
+    }
+
+    // Presentation hint only. It never qualifies metadata, samples, or proof.
+    static func hasLosslessHeader(_ data:Data)->Bool {
+        guard data.count>=16 else{return false}
+        return data.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
+            guard let r=try? Reader(bytes) else{return false}
+            let start=r.u32(4)
+            guard start>=8,start<=bytes.count-2 else{return false}
+            let n=r.u16(start)
+            guard (1...4096).contains(n),start+2+12*n<=bytes.count else{return false}
+            for i in 0..<n {
+                let at=start+2+12*i
+                if r.u16(at)==259 {return r.u16(at+2)==3 && r.u32(at+4)==1 && r.u16(at+8)==7}
+            }
+            return false
         }
     }
 
@@ -89,15 +178,11 @@ enum BayerCodeLevels {
     ) throws -> SlantedEdgeSFR.Patch {
         do {
             return try withPlane(data, checkActive:checkActive, forSfr:true) { reader,p in
-                guard !requireUnsigned16Storage || p.bitDepth==16 else {throw SlantedEdgeSFR.Refusal.source}
-                let side=SlantedEdgeSFR.side
-                guard p.area.width>=2*side,p.area.height>=2*side else {throw SlantedEdgeSFR.Refusal.size}
-                guard let idx=p.cfa.firstIndex(of:.greenRed) else {throw SlantedEdgeSFR.Refusal.source}
-                let x=p.area.left+(((p.area.width-2*side)/2) & ~1)
-                let y=p.area.top+(((p.area.height-2*side)/2) & ~1)
-                let sx=x+(idx%2), sy=y+(idx/2)
-                let roi=SlantedEdgeSFR.ROI(originX:x,originY:y,sampleX:sx,sampleY:sy,cfaIndex:idx,
-                    width:side,height:side,white:p.white,black:p.black[idx])
+                // Direct indexing is only for uncompressed source bytes.
+                guard !p.isLosslessSOF3,!requireUnsigned16Storage || p.bitDepth==16
+                else {throw SlantedEdgeSFR.Refusal.source}
+                let roi=try edgeROI(p)
+                let side=roi.width,sx=roi.sampleX,sy=roi.sampleY
                 var words=[UInt16]()
                 words.reserveCapacity(side*side)
                 for j in 0..<side {
@@ -271,7 +356,6 @@ enum BayerCodeLevels {
             else { throw Unavailable.storage }
             let sof3=(compression==7)
             if forSfr {
-                guard !sof3 else {throw Unavailable.storage}
                 // Tighter eligibility only for the SFR ROI, not the RAW histogram.
                 let special=[255,288,289,347,50712,50715,50716,50974,50975,51008,51009,51022,51182,52547,52548]
                 if special.contains(where:{f[$0] != nil}) {throw Unavailable.transform}
@@ -432,15 +516,8 @@ enum BayerCodeLevels {
         func walk(_ p: Layout, checkActive: () throws -> Void, visit: (Int, UInt16) throws -> Void)throws {
             let a=p.area
             if p.isLosslessSOF3 {
-                do {
-                    try StrictBayerSOF3.walk(bytes,strip:p.strips[0],width:p.mosaicWidth,height:p.mosaicHeight,
-                                             precision:p.bitDepth,checkActive:checkActive) { x,y,code in
-                        if x>=a.left && x<a.right && y>=a.top && y<a.bottom {
-                            try visit((y&1)*2+(x&1),code)
-                        }
-                    }
-                } catch is StrictBayerSOF3.Failure {
-                    throw Unavailable.storage
+                try walkLossless(p,checkActive:checkActive) { x,y,code in
+                    try visit((y&1)*2+(x&1),code)
                 }
                 return
             }
@@ -461,7 +538,29 @@ enum BayerCodeLevels {
                 }
             }
         }
+        func walkLossless(_ p:Layout, checkActive:() throws -> Void,
+                          visit:(Int,Int,UInt16) throws -> Void)throws {
+            let a=p.area
+            do {
+                try StrictBayerSOF3.walk(bytes,strip:p.strips[0],width:p.mosaicWidth,height:p.mosaicHeight,
+                                         precision:p.bitDepth,checkActive:checkActive) { x,y,code in
+                    if x>=a.left && x<a.right && y>=a.top && y<a.bottom {try visit(x,y,code)}
+                }
+            } catch is StrictBayerSOF3.Failure {
+                throw Unavailable.storage
+            }
+        }
     }
+}
+
+struct VerifiedLosslessEdge: Sendable {
+    fileprivate let captureID:UUID
+    fileprivate let patch:SlantedEdgeSFR.Patch
+}
+
+struct LoadedRawCodePanel: Sendable {
+    let levels:BayerCodeLevels.Report
+    let losslessEdge:Result<VerifiedLosslessEdge,SlantedEdgeSFR.Refusal>?
 }
 
 struct RawCodeLevelsRequest: Identifiable, Sendable {
@@ -479,12 +578,29 @@ struct RawCodeLevelsRequest: Identifiable, Sendable {
         try Task.checkCancellation()
         return report
     }
-    func analyzeSlantedEdge() async throws -> SlantedEdgeSFR.Measurement {
+    var waitingForLosslessEdge:Bool {filesDng.map(BayerCodeLevels.hasLosslessHeader) ?? false}
+
+    func analyzePanel() async throws -> LoadedRawCodePanel {
         try Task.checkCancellation()
-        guard let data=filesDng else {throw SlantedEdgeSFR.Refusal.source}
+        guard let data=filesDng else {throw BayerCodeLevels.Unavailable.source}
+        let worker=Task.detached(priority:.userInitiated) {
+            try BayerCodeLevels.analyzePanel(data,checkActive:{try Task.checkCancellation()})
+        }
+        let value=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+        try Task.checkCancellation()
+        return LoadedRawCodePanel(levels:value.levels,losslessEdge:value.losslessEdge.map {
+            $0.map { VerifiedLosslessEdge(captureID:id,patch:$0) }
+        })
+    }
+
+    func analyzeSlantedEdge(proof:VerifiedLosslessEdge?=nil) async throws -> SlantedEdgeSFR.Measurement {
+        try Task.checkCancellation()
+        guard let data=filesDng,proof.map({$0.captureID==id}) ?? true else {throw SlantedEdgeSFR.Refusal.source}
         let worker=Task.detached(priority:.userInitiated) {
             let cancel={try Task.checkCancellation()}
-            let patch=try BayerCodeLevels.sfrPatch(data,checkActive:cancel)
+            let patch:SlantedEdgeSFR.Patch
+            if let proof {patch=proof.patch}
+            else {patch=try BayerCodeLevels.sfrPatch(data,checkActive:cancel)}
             return try SlantedEdgeSFR.measure(patch,checkActive:cancel)
         }
         let outcome=try await withTaskCancellationHandler(operation:{try await worker.value},

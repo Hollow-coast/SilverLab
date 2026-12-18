@@ -2,6 +2,23 @@ import SwiftUI
 
 struct BayerSlantedEdgeSection: View {
     let input: RawCodeLevelsRequest
+    var availability:Availability = .direct
+    enum Availability {
+        case direct,waiting,verified(VerifiedLosslessEdge),refused(SlantedEdgeSFR.Refusal),proofFailed
+
+        var canMeasure:Bool {
+            switch self {case .direct,.verified:return true; default:return false}
+        }
+        var key:Int {
+            switch self {
+            case .direct:return 0
+            case .waiting:return 1
+            case .verified:return 2
+            case .refused:return 3
+            case .proofFailed:return 4
+            }
+        }
+    }
     #if DEBUG && targetEnvironment(simulator)
     var smokeRound=0
     var smokeDismiss:(()->Void)?
@@ -24,12 +41,29 @@ struct BayerSlantedEdgeSection: View {
                     .font(.system(.subheadline,design:.monospaced)).foregroundStyle(amber)
             }
             .accessibilityIdentifier("raw-sfr-measure")
-            .disabled(isRunning)
+            .disabled(isRunning || !availability.canMeasure)
             switch outcome {
             case .idle:
-                Text(strings.tr("Center one slightly tilted edge in an original RAW.",
-                                "Помести один слегка наклонённый край в центр исходного RAW."))
-                    .font(.caption).foregroundStyle(.secondary)
+                switch availability {
+                case .waiting:
+                    Text(strings.tr("Waiting for verification of the original lossless Bayer codes…",
+                                    "Ждём проверки исходных сжатых отсчётов Bayer…"))
+                        .font(.caption).foregroundStyle(.secondary)
+                case .proofFailed:
+                    refusalView(.source,proofFailed:true)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .task {await recordVisible(.refused(.source))}
+                        #endif
+                case .refused(let reason):
+                    refusalView(reason)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .task {await recordVisible(.refused(reason))}
+                        #endif
+                case .direct,.verified:
+                    Text(strings.tr("Center one slightly tilted edge in an original RAW.",
+                                    "Помести один слегка наклонённый край в центр исходного RAW."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             case .running:
                 HStack {
                     ProgressView().tint(amber)
@@ -41,17 +75,18 @@ struct BayerSlantedEdgeSection: View {
                     .task {await recordVisible(.ready(ready))}
                 #endif
             case .refused(let reason):
-                Text(strings.tr("Edge not measured: ","Край не измерен: ")+refusal(reason))
-                    .font(.caption).accessibilityIdentifier("raw-sfr-refusal")
+                refusalView(reason)
                 #if DEBUG && targetEnvironment(simulator)
                     .task {await recordVisible(.refused(reason))}
                 #endif
             }
         }
-        .task(id:pass) {
-            guard pass>0 else {return}
+        .task(id:input.id.uuidString+"-"+String(pass)) {
+            guard pass>0,availability.canMeasure else {return}
+            let proof:VerifiedLosslessEdge?
+            if case .verified(let verified)=availability {proof=verified} else {proof=nil}
             do {
-                let value=try await input.analyzeSlantedEdge()
+                let value=try await input.analyzeSlantedEdge(proof:proof)
                 try Task.checkCancellation()
                 outcome = .ready(value)
             } catch is CancellationError {
@@ -65,6 +100,14 @@ struct BayerSlantedEdgeSection: View {
             }
         }
         #if DEBUG && targetEnvironment(simulator)
+        .task(id:availability.key) {
+            guard (1...2).contains(smokeRound),
+                  ProcessInfo.processInfo.arguments.contains("--silverlab-sof3-sfr-smoke"),
+                  case .verified=availability,pass==0,!Task.isCancelled else {return}
+            // Wait for the actual completed shared proof, then call the same
+            // action as the button. No timer supplies readiness.
+            start()
+        }
         .task(id:smokeRound) {
             guard (1...2).contains(smokeRound),
                   ProcessInfo.processInfo.arguments.contains("--silverlab-sfr-smoke") else {return}
@@ -78,9 +121,18 @@ struct BayerSlantedEdgeSection: View {
     }
 
     private var isRunning:Bool {if case .running=outcome {return true};return false}
-    private func start() {guard !isRunning else {return};outcome = .running;pass += 1}
+    private func start() {guard !isRunning,availability.canMeasure else {return};outcome = .running;pass += 1}
 
-    private func values(_ m:SlantedEdgeSFR.Measurement)->some View {
+    func refusalView(_ reason:SlantedEdgeSFR.Refusal,proofFailed:Bool=false)->some View {
+        let description=proofFailed
+            ? strings.tr("original lossless Bayer codes could not be verified.",
+                         "исходные сжатые отсчёты Bayer не подтверждены.")
+            : refusal(reason)
+        return Text(strings.tr("Edge not measured: ","Край не измерен: ")+description)
+            .font(.caption).accessibilityIdentifier("raw-sfr-refusal")
+    }
+
+    func values(_ m:SlantedEdgeSFR.Measurement)->some View {
         let r=m.roi,e=m.response
         let axis=e.axis == .nearVertical ? strings.tr("vertical","вертикали") :
             strings.tr("horizontal","горизонтали")
@@ -110,8 +162,8 @@ struct BayerSlantedEdgeSection: View {
     private func refusal(_ r:SlantedEdgeSFR.Refusal)->String {
         switch r {
         case .source:return strings.tr(
-            "requires a verified Bayer DNG from Files with uncompressed 16-bit storage that declares no prior noise reduction.",
-            "нужен проверенный Bayer DNG из «Файлов»: несжатые 16-битные отсчёты в файле и явная отметка об отсутствии шумоподавления.")
+            "requires verified original Bayer codes in a Files DNG that declares no prior noise reduction.",
+            "нужен DNG из «Файлов» с подтверждёнными исходными отсчётами Bayer и отметкой об отсутствии шумоподавления.")
         case .size:return strings.tr("active area is too small for a 256×256 sensor crop.",
                                      "активная область меньше 256×256 пикселей сенсора.")
         case .levels:return strings.tr("the central crop contains black-floor or clipped codes.",
@@ -132,13 +184,14 @@ struct BayerSlantedEdgeSection: View {
     #if DEBUG && targetEnvironment(simulator)
     @MainActor
     private func recordVisible(_ visible:Outcome) async {
-        guard (1...2).contains(smokeRound),
-              ProcessInfo.processInfo.arguments.contains("--silverlab-sfr-smoke") else {return}
+        let args=ProcessInfo.processInfo.arguments
+        let lossless=args.contains("--silverlab-sof3-sfr-smoke")
+        guard (1...2).contains(smokeRound),lossless || args.contains("--silverlab-sfr-smoke") else {return}
         // The visible result/refusal view owns the marker and allows its first
         // compositing pass before host captures a checked screenshot.
         do {try await Task.sleep(nanoseconds:350_000_000)} catch {return}
         guard !Task.isCancelled else {return}
-        let values:[String:Any]
+        var values:[String:Any]
         switch visible {
         case .idle,.running:return
         case .refused(let reason):
@@ -153,9 +206,19 @@ struct BayerSlantedEdgeSection: View {
                            "width":r.width,"height":r.height,"white":r.white,"black":r.black]]
         }
         let f=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        let prefix=lossless ? "sl-m24" : "sl-m18"
+        if lossless {
+            values["captureID"]=input.id.uuidString
+            switch availability {
+            case .proofFailed:values["proof"]="storage"
+            case .refused:values["proof"]="not_eligible"
+            case .verified:values["proof"]="verified"
+            case .waiting,.direct:return
+            }
+        }
         guard let json=try? JSONSerialization.data(withJSONObject:values,options:.sortedKeys) else {return}
-        try? json.write(to:f.appendingPathComponent("sl-m18-r\(smokeRound)-visible.json"),options:.atomic)
-        let close=f.appendingPathComponent("sl-m18-r\(smokeRound)-close.mock")
+        try? json.write(to:f.appendingPathComponent("\(prefix)-r\(smokeRound)-visible.json"),options:.atomic)
+        let close=f.appendingPathComponent("\(prefix)-r\(smokeRound)-close.mock")
         // Each visible smoke round owns its own bounded host-close wait.
         for _ in 0..<600 { // At most about 120 seconds; cancellation still ends the wait.
             if FileManager.default.fileExists(atPath:close.path) {

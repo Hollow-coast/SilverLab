@@ -133,6 +133,14 @@ struct SilverLabApp: App {
                     }
                     return
                 }
+                if let i=arguments.firstIndex(of:"--silverlab-sof3-sfr-smoke") {
+                    let n=i+1
+                    guard arguments.contains("--silverlab-smoke"),n<arguments.count,
+                          ["vertical12","sharp16","no-eoi12","nr00-16","clip12"].contains(arguments[n])
+                    else {return}
+                    losslessSfrSmoke(folder:folder,mode:arguments[n])
+                    return
+                }
                 if let index=arguments.firstIndex(of:"--silverlab-sfr-smoke") {
                     let n=index+1
                     guard n<arguments.count,["vertical","sharp","black","flat"].contains(arguments[n])
@@ -461,6 +469,38 @@ struct SilverLabApp: App {
             try "S_RGB16_FILES_RENDERED".write(to:result,atomically:true,encoding:.utf8)
         } catch {
             try? "S_RGB16_FILES_FAILED: \(error)".write(to:result,atomically:true,encoding:.utf8)
+        }
+    }
+
+    @MainActor private func losslessSfrSmoke(folder:URL,mode:String) {
+        let url=folder.appendingPathComponent("m24-"+mode+"-wire.dng")
+        do {
+            let bytes=try Data(contentsOf:url)
+            let sha=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+            let imported:RawCaptureData
+            do {imported=try RawCaptureData.importedFile(url)}
+            catch RawCaptureData.ImportError.unsupported where mode=="no-eoi12" {
+                // A stricter Apple runtime can refuse at the original Files
+                // entry. No simulated diagnostic or accepted raster.
+                let denial=["state":"ingress_refused","sha256":sha,"mode":mode]
+                try JSONSerialization.data(withJSONObject:denial,options:.sortedKeys).write(
+                    to:folder.appendingPathComponent("sl-m24-ingress.json"),options:.atomic)
+                return
+            }
+            let input=imported.rawCodeRequest
+            guard let raw=input.filesDng,raw==bytes else {throw RawCaptureData.ImportError.unsupported}
+            var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+            model.grainScale=0;model.halationScale=0
+            guard let full=MetalFilmEngine.shared.renderExport(capture:imported,settings:model)?.pngData()
+            else {throw RawCaptureData.ImportError.unsupported}
+            try full.write(to:folder.appendingPathComponent("sl-m24-full.png"),options:.atomic)
+            let receipt=["state":"imported","mode":mode,"captureID":input.id.uuidString,"sha256":sha]
+            try JSONSerialization.data(withJSONObject:receipt,options:.sortedKeys).write(
+                to:folder.appendingPathComponent("sl-m24-owned.json"),options:.atomic)
+            settings=model;currentCapture=imported;showSplash=false
+        } catch {
+            try? "M24 Files input or Metal render failed".write(
+                to:folder.appendingPathComponent("sl-m24-error.txt"),atomically:true,encoding:.utf8)
         }
     }
 

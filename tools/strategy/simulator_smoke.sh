@@ -245,6 +245,68 @@ case "$status" in
       cmp "$docs/sl-m22-A-$mode.dng" "$out/sl-m22-A-$mode.dng"
       cmp "$docs/sl-m22-B-$mode.dng" "$out/sl-m22-B-$mode.dng"
     done
+    # M24: the production Files importer and verified compact source must
+    # complete before the explicit debug action; all earlier smoke stays intact.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_lossless_sfr_fixture.py fixtures "$docs"
+    swiftc -swift-version 5 -D DEBUG -O -parse-as-library ios/SilverLab/Engine/{BayerCodeLevels,StrictBayerSOF3,SlantedEdgeSFR,PtcDngReader}.swift       tools/strategy/CheckLosslessSfr.swift -o "$d/m24-native-check"
+    "$d/m24-native-check" "$docs" | tee "$out/sl-m24-host-proof.txt"
+    cp "$docs/m24-oracle.json" "$out/"
+    for mode in vertical12 sharp16 no-eoi12 nr00-16 clip12; do
+      prefix="sl-m24-$mode"
+      cp "$docs/m24-$mode-wire.dng" "$out/"
+      rm -f "$docs"/sl-m24-r{1,2}-{visible.json,close.mock,closed.txt} "$docs"/sl-m24-{full.png,owned.json,ingress.json,error.txt}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-sof3-sfr-smoke "$mode"
+      for ((i=0;i<70;i++)); do
+        if [[ -s "$docs/sl-m24-error.txt" ]]; then cat "$docs/sl-m24-error.txt" >&2; exit 1; fi
+        if [[ -s "$docs/sl-m24-ingress.json" || -s "$docs/sl-m24-owned.json" ]]; then break; fi
+        sleep 1
+      done
+      if [[ -s "$docs/sl-m24-ingress.json" ]]; then
+        test "$mode" = no-eoi12
+        test ! -e "$docs/sl-m24-owned.json"
+        test ! -e "$docs/sl-m24-full.png"
+        test ! -e "$docs/sl-m24-r1-visible.json"
+        cp "$docs/sl-m24-ingress.json" "$out/$prefix-ingress.json"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_lossless_sfr_fixture.py verify "$out/m24-oracle.json" "$mode" "$out/$prefix-ingress.json" | tee "$out/$prefix-proof.txt"
+        cmp "$docs/m24-$mode-wire.dng" "$out/m24-$mode-wire.dng"
+        continue
+      fi
+      test -s "$docs/sl-m24-owned.json"
+      cp "$docs/sl-m24-owned.json" "$out/$prefix-owned.json"
+      identity="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["captureID"])' "$out/$prefix-owned.json")"
+      rounds=(1)
+      if [[ "$mode" == vertical12 ]]; then rounds=(1 2); fi
+      for round in "${rounds[@]}"; do
+        r="sl-m24-r$round"
+        for ((i=0;i<70;i++)); do
+          if [[ -s "$docs/sl-m24-error.txt" ]]; then cat "$docs/sl-m24-error.txt" >&2; exit 1; fi
+          [[ -s "$docs/$r-visible.json" ]] && break
+          sleep 1
+        done
+        if [[ ! -s "$docs/$r-visible.json" ]]; then
+          echo "Missing visible SOF3 SFR report for $mode round $round" >&2; exit 1
+        fi
+        # Reject a report from an older capture before taking its screenshot.
+        observed_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["captureID"])' "$docs/$r-visible.json")"
+        test "$observed_id" = "$identity"
+        if [[ "$round" == 1 ]]; then xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"; fi
+        touch "$docs/$r-close.mock"
+        cp "$docs/$r-visible.json" "$out/$prefix-r$round-visible.json"
+        pane="$(PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_lossless_sfr_fixture.py verify           "$out/m24-oracle.json" "$mode" "$out/$prefix-owned.json" "$out/$prefix-r$round-visible.json")"
+        printf '%s\n' "$pane" | tee "$out/$prefix-r$round-proof.txt"
+        if [[ "$round" == 1 ]]; then
+          "$d/so-framework-check" sfr-panel "$out/$prefix-panel.png" "$pane" | tee "$out/$prefix-screen-proof.txt"
+        fi
+        wait_for_panel_close "$docs/$r-closed.txt" "$out/$prefix-r$round-closed.txt" "SFR_CLOSED_UNCHANGED $identity"
+      done
+      if [[ "$mode" == vertical12 ]]; then cmp "$out/$prefix-r1-visible.json" "$out/$prefix-r2-visible.json"; fi
+      cp "$docs/sl-m24-full.png" "$out/$prefix-full.png"
+      expected=371x333
+      case "$mode" in sharp16|nr00-16) expected=333x371;; esac
+      "$d/so-framework-check" sfr-raster "$out/$prefix-full.png" "$expected" | tee "$out/$prefix-render-proof.txt"
+      cmp "$docs/m24-$mode-wire.dng" "$out/m24-$mode-wire.dng"
+    done
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"

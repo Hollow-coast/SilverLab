@@ -14,7 +14,7 @@ struct RawCodeLevelsSheet: View {
 
     private enum Outcome {
         case loading
-        case ready(BayerCodeLevels.Report)
+        case ready(LoadedRawCodePanel)
         case refused(BayerCodeLevels.Unavailable)
     }
     var body: some View {
@@ -22,10 +22,12 @@ struct RawCodeLevelsSheet: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:12) {
                     #if DEBUG && targetEnvironment(simulator)
-                    BayerSlantedEdgeSection(input:input,smokeRound:sfrSmokeRound,smokeDismiss:{dismiss()})
+                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability,smokeRound:sfrSmokeRound,smokeDismiss:{dismiss()})
+                        .id(input.id)
                     PtcPairSection(input:input,smokeRound:ptcSmokeRound,smokeDismiss:{dismiss()})
                     #else
-                    BayerSlantedEdgeSection(input:input)
+                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability)
+                        .id(input.id)
                     PtcPairSection(input:input)
                     #endif
                     switch outcome {
@@ -35,7 +37,7 @@ struct RawCodeLevelsSheet: View {
                             Text(strings.tr("Reading active Bayer sites…","Считаем отсчёты активных сайтов Bayer…"))
                         }.foregroundStyle(.secondary)
                     case .ready(let r):
-                        result(r)
+                        result(r.levels)
                         #if DEBUG && targetEnvironment(simulator)
                         .task {await writeVisibleProbe(.ready(r))}
                         #endif
@@ -63,7 +65,7 @@ struct RawCodeLevelsSheet: View {
         .task(id:input.id) {
             outcome = .loading
             do {
-                let report=try await input.analyze()
+                let report=try await input.analyzePanel()
                 guard !Task.isCancelled else{return}
                 outcome = .ready(report)
             } catch is CancellationError {
@@ -74,6 +76,19 @@ struct RawCodeLevelsSheet: View {
             } catch {
                 guard !Task.isCancelled else{return}
                 outcome = .refused(.storage)
+            }
+        }
+    }
+
+    private var edgeAvailability:BayerSlantedEdgeSection.Availability {
+        switch outcome {
+        case .loading:return input.waitingForLosslessEdge ? .waiting : .direct
+        case .refused:return input.waitingForLosslessEdge ? .proofFailed : .direct
+        case .ready(let ready):
+            guard let edge=ready.losslessEdge else {return .direct}
+            switch edge {
+            case .success(let proof):return .verified(proof)
+            case .failure(let reason):return .refused(reason)
             }
         }
     }
@@ -166,7 +181,8 @@ struct RawCodeLevelsSheet: View {
         case .loading:return
         case .refused(let reason):
             values=["panel":"visible","state":"refused","reason":String(describing:reason)]
-        case .ready(let r):
+        case .ready(let panel):
+            let r=panel.levels
             let names=["R","G_R","G_B","B"]
             let sites:[[String:Any]]=r.sites.map {
                 ["site":names[$0.site.rawValue],"samples":$0.samples,"clipped":$0.clipped,"atOrUnderBlack":$0.atOrUnderBlack,
