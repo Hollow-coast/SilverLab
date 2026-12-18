@@ -134,6 +134,33 @@ func checkDensityPanel(_ path:String,_ mode:String) throws {
     print(mode,"actual SwiftUI density panel readable, no camera overlay")
 }
 
+func checkPtcPanel(_ path:String,_ mode:String) throws {
+    let img=try read(path)
+    guard img.width>=600,img.height>img.width,["flat","swap","clip","mismatch","duplicate"].contains(mode)
+    else {throw Check.screenshot}
+    let request=VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages=["en-US"]
+    try VNImageRequestHandler(cgImage:img).perform([request])
+    let text=(request.results?.compactMap{$0.topCandidates(1).first?.string.lowercased()} ?? [])
+        .joined(separator:" ")
+    let readable:Bool
+    switch mode {
+    case "mismatch": readable=text.contains("pair not measured") && text.contains("iso")
+    case "duplicate": readable=text.contains("pair not measured") && text.contains("codes are identical")
+    case "clip": readable=text.contains("pair observations") && text.contains("variance unavailable")
+    default:
+        readable=text.contains("pair observations") && text.contains("native stored roi") &&
+            text.contains("4096") && text.contains("means:")
+    }
+    guard text.contains("raw levels"),!text.contains("access the camera"),
+          !text.contains("would like to access"),!text.contains("allow access"),readable else {
+        fputs("PTC panel text not readable: \(text)\n",stderr)
+        throw Check.screenshot
+    }
+    print(mode,"actual SwiftUI Bayer pair panel readable, no camera overlay")
+}
+
 do {
     let args=CommandLine.arguments
     guard args.count==4 else {throw Check.input}
@@ -143,6 +170,7 @@ do {
     case "sfr-raster":try checkSfrRaster(args[2],args[3])
     case "sfr-panel":try checkSfrPanel(args[2],args[3])
     case "density-panel":try checkDensityPanel(args[2],args[3])
+    case "ptc-panel":try checkPtcPanel(args[2],args[3])
     default:throw Check.input
     }
 } catch {

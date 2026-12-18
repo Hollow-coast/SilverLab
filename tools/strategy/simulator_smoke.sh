@@ -207,6 +207,44 @@ case "$status" in
       cmp "$docs/$prefix.slneg" "$out/$prefix.slneg"
     done
     PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py verify-files "$out" | tee "$out/sl-m20-gray16-proof.txt"
+    # Same app presentation and read-only action, using synthetic B from this
+    # disposable container instead of a manual system picker interaction.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_ptc_pair_fixture.py fixtures "$docs"
+    cp "$docs/sl-m22-oracle.json" "$out/"
+    for mode in flat swap mismatch duplicate clip; do
+      prefix="sl-m22-$mode"
+      cp "$docs/sl-m22-A-$mode.dng" "$docs/sl-m22-B-$mode.dng" "$out/"
+      rm -f "$docs"/sl-m22-r{1,2}-{visible.json,close.mock,closed.txt} "$docs"/sl-m22-{full.png,owned-A.txt,error.txt}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-ptc-pair-smoke "$mode"
+      rounds=(1)
+      if [[ "$mode" == flat ]]; then rounds=(1 2); fi
+      for round in "${rounds[@]}"; do
+        r="sl-m22-r$round"
+        for ((i=0;i<70;i++)); do
+          if [[ -s "$docs/sl-m22-error.txt" ]]; then cat "$docs/sl-m22-error.txt" >&2; exit 1; fi
+          [[ -s "$docs/$r-visible.json" ]] && break
+          sleep 1
+        done
+        if [[ ! -s "$docs/$r-visible.json" ]]; then
+          echo "Missing visible PTC report for $mode round $round" >&2; exit 1
+        fi
+        if [[ "$round" == 1 ]]; then xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"; fi
+        touch "$docs/$r-close.mock"
+        cp "$docs/$r-visible.json" "$out/$prefix-r$round-visible.json"
+        cp "$docs/sl-m22-owned-A.txt" "$out/$prefix-owned-A.txt"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_ptc_pair_fixture.py verify "$out/sl-m22-oracle.json" "$mode" "$out/$prefix-r$round-visible.json" "$out/$prefix-owned-A.txt" | tee "$out/$prefix-r$round-proof.txt"
+        if [[ "$round" == 1 ]]; then
+          "$d/so-framework-check" ptc-panel "$out/$prefix-panel.png" "$mode" | tee "$out/$prefix-screen-proof.txt"
+        fi
+        wait_for_panel_close "$docs/$r-closed.txt" "$out/$prefix-r$round-closed.txt" PTC_PAIR_CLOSED_UNCHANGED
+      done
+      if [[ "$mode" == flat ]]; then cmp "$out/$prefix-r1-visible.json" "$out/$prefix-r2-visible.json"; fi
+      cp "$docs/sl-m22-full.png" "$out/$prefix-full.png"
+      "$d/so-framework-check" sfr-raster "$out/$prefix-full.png" 371x333 | tee "$out/$prefix-render-proof.txt"
+      cmp "$docs/sl-m22-A-$mode.dng" "$out/sl-m22-A-$mode.dng"
+      cmp "$docs/sl-m22-B-$mode.dng" "$out/sl-m22-B-$mode.dng"
+    done
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"

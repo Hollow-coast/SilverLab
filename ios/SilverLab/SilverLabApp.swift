@@ -79,6 +79,29 @@ struct SilverLabApp: App {
                     orientationSmoke(folder:folder)
                     return
                 }
+                if let i=arguments.firstIndex(of:"--silverlab-ptc-pair-smoke") {
+                    let n=i+1
+                    guard n<arguments.count,["flat","swap","mismatch","duplicate","clip"].contains(arguments[n])
+                    else {return}
+                    do {
+                        let mode=arguments[n]
+                        let path=folder.appendingPathComponent("sl-m22-A-"+mode+".dng")
+                        let imported=try RawCaptureData.importedFile(path)
+                        guard let bytes=imported.rawCodeRequest.filesDng else {throw RawCaptureData.ImportError.unsupported}
+                        var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
+                        model.grainScale=0;model.halationScale=0
+                        guard let full=MetalFilmEngine.shared.renderExport(capture:imported,settings:model)?.pngData()
+                        else {throw RawCaptureData.ImportError.unsupported}
+                        try full.write(to:folder.appendingPathComponent("sl-m22-full.png"),options:.atomic)
+                        let digest=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+                        try digest.write(to:folder.appendingPathComponent("sl-m22-owned-A.txt"),atomically:true,encoding:.utf8)
+                        settings=model;currentCapture=imported;showSplash=false
+                    } catch {
+                        try? "PTC A Files import or render failed".write(
+                            to:folder.appendingPathComponent("sl-m22-error.txt"),atomically:true,encoding:.utf8)
+                    }
+                    return
+                }
                 if let index=arguments.firstIndex(of:"--silverlab-raw-levels-smoke") {
                     let n=index+1
                     guard n<arguments.count else {return}

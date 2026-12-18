@@ -16,8 +16,12 @@
 		A10000190000000000000001 /* EnduraPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000190000000000000001 /* EnduraPaper.swift */; };
 		A100001B0000000000000001 /* NegativeViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001B0000000000000001 /* NegativeViewer.swift */; };
 		A10000290000000000000001 /* NegativeDensityPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000290000000000000001 /* NegativeDensityPanel.swift */; };
+		A100002E0000000000000001 /* PtcPairSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100002E0000000000000001 /* PtcPairSection.swift */; };
 		A100001A0000000000000001 /* NegativeArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001A0000000000000001 /* NegativeArchive.swift */; };
 		A10000280000000000000001 /* NegativeDensityStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000280000000000000001 /* NegativeDensityStats.swift */; };
+		A100002D0000000000000001 /* PtcPairFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100002D0000000000000001 /* PtcPairFiles.swift */; };
+		A100002C0000000000000001 /* PtcPairStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100002C0000000000000001 /* PtcPairStats.swift */; };
+		A100002B0000000000000001 /* PtcDngReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100002B0000000000000001 /* PtcDngReader.swift */; };
 		A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000210000000000000001 /* LinearTransmissionPNG.swift */; };
 		A10000220000000000000001 /* ColorPrintMaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000220000000000000001 /* ColorPrintMaster.swift */; };
 		A10000240000000000000001 /* RawCodeLevelsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000240000000000000001 /* RawCodeLevelsSheet.swift */; };
@@ -47,8 +51,12 @@
 		F10000190000000000000001 /* EnduraPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/EnduraPaper.swift; sourceTree = "<group>"; };
 		F100001B0000000000000001 /* NegativeViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/NegativeViewer.swift; sourceTree = "<group>"; };
 		F10000290000000000000001 /* NegativeDensityPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/NegativeDensityPanel.swift; sourceTree = "<group>"; };
+		F100002E0000000000000001 /* PtcPairSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/PtcPairSection.swift; sourceTree = "<group>"; };
 		F100001A0000000000000001 /* NegativeArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/NegativeArchive.swift; sourceTree = "<group>"; };
 		F10000280000000000000001 /* NegativeDensityStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/NegativeDensityStats.swift; sourceTree = "<group>"; };
+		F100002D0000000000000001 /* PtcPairFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/PtcPairFiles.swift; sourceTree = "<group>"; };
+		F100002C0000000000000001 /* PtcPairStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/PtcPairStats.swift; sourceTree = "<group>"; };
+		F100002B0000000000000001 /* PtcDngReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/PtcDngReader.swift; sourceTree = "<group>"; };
 		F10000210000000000000001 /* LinearTransmissionPNG.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/LinearTransmissionPNG.swift; sourceTree = "<group>"; };
 		F10000220000000000000001 /* ColorPrintMaster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/ColorPrintMaster.swift; sourceTree = "<group>"; };
 		F10000240000000000000001 /* RawCodeLevelsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/RawCodeLevelsSheet.swift; sourceTree = "<group>"; };
@@ -91,8 +99,12 @@
 				F10000190000000000000001 /* EnduraPaper.swift */,
 				F100001B0000000000000001 /* NegativeViewer.swift */,
 				F10000290000000000000001 /* NegativeDensityPanel.swift */,
+				F100002E0000000000000001 /* PtcPairSection.swift */,
 				F100001A0000000000000001 /* NegativeArchive.swift */,
 				F10000280000000000000001 /* NegativeDensityStats.swift */,
+				F100002D0000000000000001 /* PtcPairFiles.swift */,
+				F100002C0000000000000001 /* PtcPairStats.swift */,
+				F100002B0000000000000001 /* PtcDngReader.swift */,
 				F10000210000000000000001 /* LinearTransmissionPNG.swift */,
 				F10000220000000000000001 /* ColorPrintMaster.swift */,
 				F10000240000000000000001 /* RawCodeLevelsSheet.swift */,
@@ -196,8 +208,12 @@
 				A10000190000000000000001 /* EnduraPaper.swift in Sources */,
 				A100001B0000000000000001 /* NegativeViewer.swift in Sources */,
 				A10000290000000000000001 /* NegativeDensityPanel.swift in Sources */,
+				A100002E0000000000000001 /* PtcPairSection.swift in Sources */,
 				A100001A0000000000000001 /* NegativeArchive.swift in Sources */,
 				A10000280000000000000001 /* NegativeDensityStats.swift in Sources */,
+				A100002D0000000000000001 /* PtcPairFiles.swift in Sources */,
+				A100002C0000000000000001 /* PtcPairStats.swift in Sources */,
+				A100002B0000000000000001 /* PtcDngReader.swift in Sources */,
 				A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */,
 				A10000220000000000000001 /* ColorPrintMaster.swift in Sources */,
 				A10000240000000000000001 /* RawCodeLevelsSheet.swift in Sources */,

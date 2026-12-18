@@ -48,6 +48,7 @@ struct DarkroomView: View {
     #if DEBUG && targetEnvironment(simulator)
     @State private var rawCodeSmokeOpened=false
     @State private var sfrSmokeRound=0
+    @State private var ptcSmokeRound=0
     @State private var rawCodeSmokeSettings:DevelopmentSettings?
     @State private var rawCodeSmokeZoom:Int?
     @State private var rawCodeSmokePreview:Data?
@@ -363,7 +364,10 @@ struct DarkroomView: View {
         .onChange(of:capture.rawCodesIdentity) { _, _ in rawCodeSheet=nil }
         .sheet(item:$rawCodeSheet,onDismiss:rawCodeDismissed) { input in
             #if DEBUG && targetEnvironment(simulator)
-            if sfrSmokeRound>0 {
+            if ptcSmokeRound>0 {
+                RawCodeLevelsSheet(input:input,ptcSmokeRound:ptcSmokeRound)
+                    .id(input.id.uuidString+"-ptc-"+String(ptcSmokeRound))
+            } else if sfrSmokeRound>0 {
                 RawCodeLevelsSheet(input:input,sfrSmokeRound:sfrSmokeRound)
                     .id(input.id.uuidString+"-sfr-"+String(sfrSmokeRound))
             } else {
@@ -517,10 +521,12 @@ struct DarkroomView: View {
                 #if DEBUG && targetEnvironment(simulator)
                 let smokeArgs=ProcessInfo.processInfo.arguments
                 let isSfrSmoke=smokeArgs.contains("--silverlab-sfr-smoke")
+                let isPtcSmoke=smokeArgs.contains("--silverlab-ptc-pair-smoke")
                 if img != nil,!rawCodeSmokeOpened,
-                   smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke {
+                   smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke || isPtcSmoke {
                     rawCodeSmokeOpened=true
                     sfrSmokeRound=isSfrSmoke ? 1 : 0
+                    ptcSmokeRound=isPtcSmoke ? 1 : 0
                     rawCodeSmokeSettings=settings;rawCodeSmokeZoom=grainZoom
                     rawCodeSmokePreview=img?.pngData()
                     rawCodeSheet=capture.rawCodeRequest
@@ -555,10 +561,28 @@ struct DarkroomView: View {
         #if DEBUG && targetEnvironment(simulator)
         let args=ProcessInfo.processInfo.arguments
         let sfr=args.contains("--silverlab-sfr-smoke")
-        guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr else{return}
+        let ptc=args.contains("--silverlab-ptc-pair-smoke")
+        guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr || ptc else{return}
         let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
         let unchanged=rawCodeSmokeSettings==settings && rawCodeSmokeZoom==grainZoom &&
             rawCodeSmokePreview != nil && rawCodeSmokePreview==developedImage?.pngData()
+        if ptc {
+            let round=ptcSmokeRound
+            try? (unchanged ? "PTC_PAIR_CLOSED_UNCHANGED" : "PTC_PAIR_CLOSE_FAILED")
+                .write(to:folder.appendingPathComponent("sl-m22-r\(round)-closed.txt"),atomically:true,encoding:.utf8)
+            let repeatFlat=args.firstIndex(of:"--silverlab-ptc-pair-smoke").map {
+                $0+1<args.count && args[$0+1]=="flat"
+            } ?? false
+            if unchanged,round==1,repeatFlat {
+                Task { @MainActor in
+                    do {try await Task.sleep(nanoseconds:300_000_000)} catch {return}
+                    guard ptcSmokeRound==1,rawCodeSheet==nil else {return}
+                    ptcSmokeRound=2
+                    rawCodeSheet=capture.rawCodeRequest
+                }
+            }
+            return
+        }
         if sfr {
             let round=sfrSmokeRound
             try? (unchanged ? "SFR_CLOSED_UNCHANGED" : "SFR_CLOSE_FAILED")
