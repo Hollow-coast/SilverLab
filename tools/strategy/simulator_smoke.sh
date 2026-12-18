@@ -172,6 +172,41 @@ case "$status" in
       case "$mode" in sharp|black) expected=333x371;; esac
       "$d/so-framework-check" sfr-raster "$out/$prefix-full.png" "$expected" | tee "$out/$prefix-render-proof.txt"
     done
+    # Run before any legacy launch can show the system camera permission prompt.
+    # Open the same negative viewer via the production Files importer. The
+    # Debug launch calls the same report action as the app button.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py fixtures "$docs"
+    for mode in odd mixed too-small corrupt; do
+      prefix="sl-m20-$mode"
+      rm -f "$docs"/sl-m20-{visible.json,close.mock,closed.txt,gray16.png,rejected.txt,error.txt}
+      cp "$docs/$prefix.slneg" "$out/$prefix.slneg"
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-negative-density-smoke "$mode"
+      expected="$docs/sl-m20-visible.json"
+      if [[ "$mode" == corrupt ]]; then expected="$docs/sl-m20-rejected.txt"; fi
+      for ((i=0;i<60;i++)); do
+        if [[ -s "$docs/sl-m20-error.txt" ]]; then cat "$docs/sl-m20-error.txt" >&2; exit 1; fi
+        [[ -s "$expected" ]] && break
+        sleep 1
+      done
+      if [[ ! -s "$expected" ]]; then echo "Missing Files density result: $mode" >&2; exit 1; fi
+      if [[ "$mode" == corrupt ]]; then
+        cp "$expected" "$out/$prefix-rejected.txt"
+        test ! -e "$docs/sl-m20-visible.json"
+        test ! -e "$docs/sl-m20-closed.txt"
+        test ! -e "$docs/sl-m20-gray16.png"
+      else
+        xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+        touch "$docs/sl-m20-close.mock"
+        cp "$expected" "$out/$prefix-visible.json"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py verify "$mode" "$out/$prefix.slneg" "$out/$prefix-visible.json" | tee "$out/$prefix-proof.txt"
+        "$d/so-framework-check" density-panel "$out/$prefix-panel.png" "$mode" | tee "$out/$prefix-screen-proof.txt"
+        wait_for_panel_close "$docs/sl-m20-closed.txt" "$out/$prefix-closed.txt" DENSITY_CLOSED_UNCHANGED
+        cp "$docs/sl-m20-gray16.png" "$out/$prefix-gray16.png"
+      fi
+      cmp "$docs/$prefix.slneg" "$out/$prefix.slneg"
+    done
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py verify-files "$out" | tee "$out/sl-m20-gray16-proof.txt"
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
@@ -363,40 +398,6 @@ PY_ORIENTATION
     cp "$docs/sl-m11-ui.txt" "$docs"/sl-m11-*-full.png "$docs"/sl-m11-*-full.jpg "$docs"/sl-m11-*-preview.png "$docs"/sl-m11-*-offset-crop.png "$out"
     swift tools/strategy/OrientationCheck.swift verify "$out" | tee "$out/m11-orientation.txt"
     xcrun simctl io "$udid" screenshot "$out/m11-portrait-darkroom.png"
-    # Open the same negative viewer via the production Files importer. The
-    # Debug launch calls the same report action as the app button.
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py fixtures "$docs"
-    for mode in odd mixed too-small corrupt; do
-      prefix="sl-m20-$mode"
-      rm -f "$docs"/sl-m20-{visible.json,close.mock,closed.txt,gray16.png,rejected.txt,error.txt}
-      cp "$docs/$prefix.slneg" "$out/$prefix.slneg"
-      xcrun simctl terminate "$udid" "$bid"
-      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-negative-density-smoke "$mode"
-      expected="$docs/sl-m20-visible.json"
-      if [[ "$mode" == corrupt ]]; then expected="$docs/sl-m20-rejected.txt"; fi
-      for ((i=0;i<60;i++)); do
-        if [[ -s "$docs/sl-m20-error.txt" ]]; then cat "$docs/sl-m20-error.txt" >&2; exit 1; fi
-        [[ -s "$expected" ]] && break
-        sleep 1
-      done
-      if [[ ! -s "$expected" ]]; then echo "Missing Files density result: $mode" >&2; exit 1; fi
-      if [[ "$mode" == corrupt ]]; then
-        cp "$expected" "$out/$prefix-rejected.txt"
-        test ! -e "$docs/sl-m20-visible.json"
-        test ! -e "$docs/sl-m20-closed.txt"
-        test ! -e "$docs/sl-m20-gray16.png"
-      else
-        xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
-        touch "$docs/sl-m20-close.mock"
-        cp "$expected" "$out/$prefix-visible.json"
-        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py verify "$mode" "$out/$prefix.slneg" "$out/$prefix-visible.json" | tee "$out/$prefix-proof.txt"
-        "$d/so-framework-check" density-panel "$out/$prefix-panel.png" "$mode" | tee "$out/$prefix-screen-proof.txt"
-        wait_for_panel_close "$docs/sl-m20-closed.txt" "$out/$prefix-closed.txt" DENSITY_CLOSED_UNCHANGED
-        cp "$docs/sl-m20-gray16.png" "$out/$prefix-gray16.png"
-      fi
-      cmp "$docs/$prefix.slneg" "$out/$prefix.slneg"
-    done
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_roi_fixture.py verify-files "$out" | tee "$out/sl-m20-gray16-proof.txt"
     ;;
 
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
