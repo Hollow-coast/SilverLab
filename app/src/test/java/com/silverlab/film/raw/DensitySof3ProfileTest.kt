@@ -181,6 +181,10 @@ class DensitySof3ProfileTest {
             val o=Input(Role.OPEN,if(depth==12)16 else 12,odd,big=true,boundary=true)
             val b=Input(Role.DARK,0,odd)
             val frame=frame(n)
+            val (top,left)=if (odd) 5 to 7 else 4 to 6
+            val width=259-left; val height=269-top
+            assertEquals(width to height, frame.width to frame.height)
+            assertArrayEquals(ShortArray(width*height) { q(n,left+it%width,top+it/width).toShort() }, frame.bayerData)
             val owner=frame.densityPrimary as DensityPrimary.Ready
             val open=trace(o);val dark=trace(b)
             val (N,O,B)=DngDensityProfile.readCodes(owner,open,dark)
@@ -271,12 +275,12 @@ class DensitySof3ProfileTest {
         assertNull(accepted.plane);assertNull(accepted.pending)
         assertEquals(4096,accepted.compact!!.values.size)
         assertNotEquals(accepted.captureId,(frame(case).densityPrimary as DensityPrimary.Ready).captureId)
-        val exactLimit=DngDensityProfile.prepareSof3(tiff(case.copy(fault="max odd")),253*265,5000,2400,
-            253,265,CfaPattern.BGGR,listOf(5,7,269,259)){}
+        val exactLimit=DngDensityProfile.prepareSof3(tiff(case.copy(fault="max odd")),252*264,5000,2400,
+            252,264,CfaPattern.BGGR,listOf(5,7,269,259)){}
         assertEquals(12_000_000,exactLimit.metadata.width*exactLimit.metadata.height)
         val tooLarge=assertThrows(PtcDenied::class.java){
-            DngDensityProfile.prepareSof3(tiff(case.copy(fault="over odd")),253*265,5000,2401,
-                253,265,CfaPattern.BGGR,listOf(5,7,269,259)){}
+            DngDensityProfile.prepareSof3(tiff(case.copy(fault="over odd")),252*264,5000,2401,
+                252,264,CfaPattern.BGGR,listOf(5,7,269,259)){}
         }
         assertEquals(PtcProblem.STORAGE,tooLarge.reason)
         val oversized = object : PtcReadAt {

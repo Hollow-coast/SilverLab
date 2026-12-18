@@ -157,6 +157,8 @@ object DngDecoder {
         var noiseProfile: FloatArray? = null,
         var noiseProfilePresent: Boolean = false,
         var cfaPlaneOrder: ByteArray? = null,
+        var cfaLayout: Int? = null,
+        var blackLevelRepeat: IntArray? = null,
         var nrProcessing: NoiseAssessment.Processing? = null,
         var asShotNeutral: FloatArray? = null,
         var colorMatrix1: FloatArray? = null,
@@ -360,7 +362,9 @@ object DngDecoder {
             }
         }
 
-        // Apply optional DNG ActiveArea crop (Tag 50829: [top, left, bottom, right])
+        val cfaBytes = rawIfd.cfaPattern ?: ifd0.cfaPattern
+        val planeOrder = rawIfd.cfaPlaneOrder ?: ifd0.cfaPlaneOrder
+        // Apply optional DNG ActiveArea crop (Tag 50829: [top, left, bottom, right]).
         val active = rawIfd.activeArea ?: ifd0.activeArea
         val finalW: Int
         val finalH: Int
@@ -369,13 +373,25 @@ object DngDecoder {
             active[0] >= 0 && active[1] >= 0 && active[2] <= fullH && active[3] <= fullW &&
             (active[0] > 0 || active[1] > 0 || active[2] < fullH || active[3] < fullW)
         ) {
-            // Keep Bayer 2x2 phase alignment intact by aligning top/left to even indices
-            val top = if (isBayer) (active[0] and 1.inv()) else active[0]
-            val left = if (isBayer) (active[1] and 1.inv()) else active[1]
             val bottom = active[2]
             val right = active[3]
-            finalW = (right - left).coerceAtLeast(2)
-            finalH = (bottom - top).coerceAtLeast(2)
+            // DNG 1.7.1: CFAPattern and BlackLevel start at ActiveArea, not stored (0,0).
+            // Apply this to the rectangular 2x2 Bayer layout we actually render. Leave
+            // non-Bayer, alternate layouts and their legacy handling alone.
+            val blackRepeat = rawIfd.blackLevelRepeat ?: ifd0.blackLevelRepeat
+            val exactBayer = isBayer && rawIfd.samplesPerPixel == 1 && (rawIfd.dngVersion || ifd0.dngVersion) &&
+                active.size == 4 && bottom > active[0] && right > active[1] &&
+                (rawIfd.cfaDimensions ?: ifd0.cfaDimensions)?.contentEquals(intArrayOf(2, 2)) == true &&
+                (rawIfd.cfaLayout ?: ifd0.cfaLayout ?: 1) == 1 && NoiseAssessment.supportedPlaneOrder(planeOrder) &&
+                (if (rawIfd.cfaPattern != null) rawIfd else ifd0).cfaPatternIsBayerSized &&
+                cfaBytes?.takeIf { it.size == 4 }?.let { standardBayerPattern(it, 0) } != null &&
+                (blackRepeat == null || blackRepeat.contentEquals(intArrayOf(1, 1)) ||
+                    blackRepeat.contentEquals(intArrayOf(2, 2)))
+            val top = if (isBayer && !exactBayer) (active[0] and -2) else active[0]
+            val left = if (isBayer && !exactBayer) (active[1] and -2) else active[1]
+            val minExtent = if (exactBayer) 1 else 2
+            finalW = (right - left).coerceAtLeast(minExtent)
+            finalH = (bottom - top).coerceAtLeast(minExtent)
             croppedBuffer = ShortArray(finalW * finalH * outChannels)
             for (y in 0 until finalH) {
                 val srcPos = ((top + y) * fullW + left) * outChannels
@@ -388,7 +404,7 @@ object DngDecoder {
             croppedBuffer = fullBuffer
         }
 
-        val cfaBytes = rawIfd.cfaPattern ?: ifd0.cfaPattern
+        // A stored (possibly odd) crop origin is already encoded in both declared phases.
         val cfa = decodeCfaPattern(cfaBytes)
         val black = rawIfd.blackLevel ?: ifd0.blackLevel ?: floatArrayOf(0f, 0f, 0f, 0f)
         val black4 = when {
@@ -448,7 +464,6 @@ object DngDecoder {
         }
 
         val noiseIfd = if (rawIfd.noiseProfilePresent) rawIfd else ifd0
-        val planeOrder = rawIfd.cfaPlaneOrder ?: ifd0.cfaPlaneOrder
         val assessment = NoiseAssessment.fromDng(
             noiseIfd.noiseProfile, noiseIfd.noiseProfilePresent, planeOrder,
             rawIfd.nrProcessing ?: ifd0.nrProcessing ?: NoiseAssessment.Processing.UNKNOWN,
@@ -721,20 +736,17 @@ object DngDecoder {
         // Handle both 4-byte raw CFAPattern (33422) and 8-byte EXIF CFAPattern with 2x2 header
         val start = if (cfa.size >= 8 && cfa[1].toInt() == 2 && cfa[3].toInt() == 2) 4 else 0
         if (start + 4 > cfa.size) return CfaPattern.RGGB
-        val p = listOf(
-            cfa[start].toInt() and 0xFF,
-            cfa[start + 1].toInt() and 0xFF,
-            cfa[start + 2].toInt() and 0xFF,
-            cfa[start + 3].toInt() and 0xFF
-        )
-        return when (p) {
+        return standardBayerPattern(cfa, start) ?: CfaPattern.RGGB
+    }
+
+    private fun standardBayerPattern(cfa: ByteArray, start: Int): CfaPattern? =
+        when (List(4) { cfa[start + it].toInt() and 0xFF }) {
             listOf(0, 1, 1, 2) -> CfaPattern.RGGB
             listOf(1, 0, 2, 1) -> CfaPattern.GRBG
             listOf(1, 2, 0, 1) -> CfaPattern.GBRG
             listOf(2, 1, 1, 0) -> CfaPattern.BGGR
-            else -> CfaPattern.RGGB
+            else -> null
         }
-    }
 
     private fun readIfd(buf: ByteBuffer, offset: Int): IfdInfo? {
         if (offset < 0 || offset.toLong() + 2L > buf.capacity()) return null
@@ -794,7 +806,11 @@ object DngDecoder {
                 34665 -> info.exifIfdOffset = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 34855 -> info.iso = readIntList(buf, type, num, valOrOffPos).firstOrNull()
                 37386 -> info.focalLengthMm = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
+                50711 -> info.cfaLayout = if (type == 3 && num == 1)
+                    readIntList(buf, type, num, valOrOffPos).firstOrNull() ?: 0 else 0
                 50712 -> info.linearizationTable = readIntList(buf, type, num, valOrOffPos)
+                50713 -> info.blackLevelRepeat = if (type == 3 && num == 2)
+                    readIntList(buf, type, num, valOrOffPos) else intArrayOf()
                 50714 -> info.blackLevel = readFloatList(buf, type, num, valOrOffPos)
                 50717 -> info.whiteLevel = readFloatList(buf, type, num, valOrOffPos).firstOrNull()
                 50721 -> info.colorMatrix1 = readFloatList(buf, type, num, valOrOffPos)

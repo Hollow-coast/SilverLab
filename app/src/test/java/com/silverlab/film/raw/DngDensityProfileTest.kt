@@ -158,8 +158,9 @@ class DngDensityProfileTest {
         val frame = DngDecoder.parseHighBitDepthDng(file(0,order),0,null,fromFilesForSfr=true)!!
         val owned = frame.densityPrimary as DensityPrimary.Ready
         assertSame(frame.bayerData, owned.plane)
-        assertEquals(6, owned.storageX)
-        assertEquals(4, owned.storageY)
+        assertEquals(7, owned.storageX)
+        assertEquals(5, owned.storageY)
+        assertEquals(148, owned.stride)
         assertTrue(frame.ptcPrimary is PtcPrimary.Denied)
         assertEquals(PtcProblem.ACTIVE_AREA, (frame.ptcPrimary as PtcPrimary.Denied).reason)
         val o = Watch(file(1,ByteOrder.BIG_ENDIAN),rawAt)

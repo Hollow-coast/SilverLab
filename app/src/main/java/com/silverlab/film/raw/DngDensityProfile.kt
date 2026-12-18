@@ -82,7 +82,7 @@ internal object DngDensityProfile {
         val a = m.active
         if (m.width != storedWidth || m.height != storedHeight || pattern != m.cfa ||
             declaredArea != listOf(a.top, a.left, a.bottom, a.right) ||
-            bufferWidth != a.right - (a.left and -2) || bufferHeight != a.bottom - (a.top and -2) ||
+            bufferWidth != a.width || bufferHeight != a.height ||
             bufferWidth.toLong() * bufferHeight != planeSize.toLong()) denyPtc(PtcProblem.GEOMETRY)
         region(m)  // Fail too-small before any original entropy processing.
         if (isOdd(m) && m.width.toLong() * m.height > ODD_INGRESS_PIXELS) denyPtc(PtcProblem.STORAGE)
@@ -113,11 +113,9 @@ internal object DngDensityProfile {
     }
 
     /**
-     * Bind to the already-owned, unchanged native U16 crop, not a render.
-     * The legacy crop stores row/column immediately before an odd ActiveArea
-     * origin. Map actual sensor offsets back to that storage (never move the
-     * measurement origin or change the legacy crop). The strict reader proves
-     * contiguous exact-depth untransformed strips before trusting this plane.
+     * Bind the owned native U16 ActiveArea plane, not a render. The stored
+     * origin remains available to map the same absolute sensor coordinates
+     * into that crop. Strict source checks and the measurement region don't move.
      */
     fun bind(
         bytes: ByteArray, plane: ShortArray, storedWidth: Int, storedHeight: Int,
@@ -127,13 +125,11 @@ internal object DngDensityProfile {
         if (layout.densitySof3 != null) denyPtc(PtcProblem.STORAGE)
         val m = layout.metadata
         val a = m.active
-        val storageX = a.left and -2
-        val storageY = a.top and -2
         if (m.width != storedWidth || m.height != storedHeight || pattern != m.cfa ||
             declaredArea != listOf(a.top, a.left, a.bottom, a.right) ||
-            bufferWidth != a.right - storageX || bufferHeight != a.bottom - storageY ||
+            bufferWidth != a.width || bufferHeight != a.height ||
             bufferWidth.toLong() * bufferHeight != plane.size.toLong()) denyPtc(PtcProblem.GEOMETRY)
-        DensityPrimary.Ready(UUID.randomUUID(), m, checkNotNull(layout.scanMode), storageX, storageY, bufferWidth, plane)
+        DensityPrimary.Ready(UUID.randomUUID(), m, checkNotNull(layout.scanMode), a.left, a.top, bufferWidth, plane)
     } catch (e: PtcDenied) {
         DensityPrimary.Denied(e.reason)
     }
