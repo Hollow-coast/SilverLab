@@ -16,6 +16,7 @@
 		A10000190000000000000001 /* EnduraPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000190000000000000001 /* EnduraPaper.swift */; };
 		A100001B0000000000000001 /* NegativeViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001B0000000000000001 /* NegativeViewer.swift */; };
 		A100001A0000000000000001 /* NegativeArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100001A0000000000000001 /* NegativeArchive.swift */; };
+		A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000210000000000000001 /* LinearTransmissionPNG.swift */; };
 		A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000001 /* Hp5Reciprocity.swift */; };
 		A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000140000000000000001 /* DngNoiseAssessment.swift */; };
 		A10000040000000000000001 /* MetalFilmEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* MetalFilmEngine.swift */; };
@@ -38,6 +39,7 @@
 		F10000190000000000000001 /* EnduraPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/EnduraPaper.swift; sourceTree = "<group>"; };
 		F100001B0000000000000001 /* NegativeViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/UI/NegativeViewer.swift; sourceTree = "<group>"; };
 		F100001A0000000000000001 /* NegativeArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/NegativeArchive.swift; sourceTree = "<group>"; };
+		F10000210000000000000001 /* LinearTransmissionPNG.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/LinearTransmissionPNG.swift; sourceTree = "<group>"; };
 		F10000130000000000000001 /* Hp5Reciprocity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/Hp5Reciprocity.swift; sourceTree = "<group>"; };
 		F10000140000000000000001 /* DngNoiseAssessment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/DngNoiseAssessment.swift; sourceTree = "<group>"; };
 		F10000040000000000000001 /* MetalFilmEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilverLab/Engine/MetalFilmEngine.swift; sourceTree = "<group>"; };
@@ -73,6 +75,7 @@
 				F10000190000000000000001 /* EnduraPaper.swift */,
 				F100001B0000000000000001 /* NegativeViewer.swift */,
 				F100001A0000000000000001 /* NegativeArchive.swift */,
+				F10000210000000000000001 /* LinearTransmissionPNG.swift */,
 				F10000130000000000000001 /* Hp5Reciprocity.swift */,
 				F10000140000000000000001 /* DngNoiseAssessment.swift */,
 				F10000040000000000000001 /* MetalFilmEngine.swift */,
@@ -169,6 +172,7 @@
 				A10000190000000000000001 /* EnduraPaper.swift in Sources */,
 				A100001B0000000000000001 /* NegativeViewer.swift in Sources */,
 				A100001A0000000000000001 /* NegativeArchive.swift in Sources */,
+				A10000210000000000000001 /* LinearTransmissionPNG.swift in Sources */,
 				A10000130000000000000001 /* Hp5Reciprocity.swift in Sources */,
 				A10000140000000000000001 /* DngNoiseAssessment.swift in Sources */,
 				A10000040000000000000001 /* MetalFilmEngine.swift in Sources */,

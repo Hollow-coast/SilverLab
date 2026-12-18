@@ -281,6 +281,17 @@ struct SilverLabApp: App {
             try old.write(to:folder.appendingPathComponent("sl-negative-old-transmission.png"),options:.atomic)
             try png.write(to:folder.appendingPathComponent("sl-negative-archive-transmission.png"),options:.atomic)
             try independent.write(to:folder.appendingPathComponent("sl-negative-independent-transmission.png"),options:.atomic)
+            let exhaustive=try RawCaptureData.importedFile(folder.appendingPathComponent("sl-negative-all-codes.slneg"))
+            guard exhaustive.dngData == nil,let every=exhaustive.archivedNegative else {throw NegativeArchive.FormatError.unsupported}
+            for (item,name) in [(view,"native"),(other,"independent"),(every,"all-codes")] {
+                let staged=try StagedLinearTransmission(item.archive)
+                let file=LinearTransmissionFile(staged)
+                let target=folder.appendingPathComponent("sl-linear-"+name+".png")
+                try file.stagedWrapper().write(to:target,options:.atomic,originalContentsURL:nil)
+                withExtendedLifetime(file) {}
+            }
+            try "Production staged PNG and FileWrapper; programmatic synthetic copies, not interactive FileExporter taps"
+                .write(to:folder.appendingPathComponent("sl-linear-stage.txt"),atomically:true,encoding:.utf8)
             currentCapture=opened;showSplash=false
             try "DENSITY_FILES_ROUNDTRIP".write(to:result,atomically:true,encoding:.utf8)
         } catch {

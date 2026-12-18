@@ -7,15 +7,18 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-internal data class NegativePreview(val meta: NegativeArchive.Metadata, val image: Bitmap)
+internal data class NegativePreview(val archive: NegativeArchive, val image: Bitmap) {
+    val meta get() = archive.meta
+}
 
 internal object NegativeFiles {
-    /** Only the validated metadata and bounded rendered transmission are retained after opening. */
+    /** Own the validated archive and its bounded visual preview, never a mutable external source. */
     fun openIfNegative(context: Context, uri: Uri): NegativePreview? {
         val resolver = context.contentResolver
         val byType = resolver.getType(uri) == NegativeArchive.MIME
@@ -54,16 +57,31 @@ internal object NegativeFiles {
             }
             bmp.setPixels(row,0,width,0,y,width,1)
         }
-        return NegativePreview(m,bmp)
+        return NegativePreview(archive,bmp)
     }
 
     /** User-requested local document save. Other apps cannot observe an incomplete archive. */
     fun saveToDownloads(context: Context, archive: NegativeArchive): String {
-        val file="SilverLab-D76-${SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(Date())}.${NegativeArchive.EXT}"
+        val file="SilverLab-D76-${fileTimestamp()}.${NegativeArchive.EXT}"
+        return savePending(context,file,NegativeArchive.MIME,{},archive::write)
+    }
+
+    fun saveLinearTransmission(context: Context, archive: NegativeArchive, checkActive: () -> Unit): String {
+        val file="SilverLab-D76-Linear-${fileTimestamp()}.png"
+        return savePending(context,file,"image/png",checkActive) { out ->
+            LinearTransmissionPng.write(archive,out,checkActive)
+        }
+    }
+
+    private fun fileTimestamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(Date())
+
+    private fun savePending(context: Context, file: String, mime: String,
+                            checkActive: () -> Unit, write: (OutputStream) -> Unit): String {
+        checkActive()
         val resolver=context.contentResolver
         val values=ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,file)
-            put(MediaStore.MediaColumns.MIME_TYPE,NegativeArchive.MIME)
+            put(MediaStore.MediaColumns.MIME_TYPE,mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH,"${Environment.DIRECTORY_DOWNLOADS}/SilverLab")
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }
@@ -72,7 +90,8 @@ internal object NegativeFiles {
         var published=false
         try {
             val stream=resolver.openOutputStream(uri,"w") ?: error("Cannot open the Downloads document")
-            stream.buffered().use(archive::write)
+            stream.buffered().use(write)
+            checkActive()
             val done=ContentValues().apply {put(MediaStore.MediaColumns.IS_PENDING,0)}
             check(resolver.update(uri,done,null,null)==1) { "Could not publish the Downloads document" }
             published=true

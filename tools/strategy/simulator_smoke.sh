@@ -114,6 +114,7 @@ PY_CHECK
     cp "$docs/sl-phase-a.png" "$docs/sl-phase-b.png" "$docs/sl-phase-off.png" "$docs/sl-phase-status.txt" "$out"
     swift tools/strategy/CheckImages.swift "$out/sl-phase-a.png" "$out/sl-phase-b.png" "Distinct native Bayer container RMS48 phases" 384 256 | tee "$out/phase-pixels.txt"
     python3 tools/strategy/negative_wire.py fixture "$docs/sl-negative-independent.slneg"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/linear_transmission.py fixture "$docs/sl-negative-all-codes.slneg"
     xcrun simctl terminate "$udid" "$bid"
     xcrun simctl launch "$udid" "$bid" --silverlab-negative-smoke
     for ((i=0;i<60;i++)); do test -s "$docs/sl-negative-result.txt" && break; sleep 1; done
@@ -131,6 +132,10 @@ a=json.load(open(sys.argv[1]))
 assert (a["width"],a["height"],a["centimin"],a["milli_ev"])==(256,384,875,-333)
 assert .15<a["min_D"]<.4 and a["max_D"]>1. and a["max_D"]-a["min_D"]>.3
 PY_NEGATIVE
+    cp "$docs/sl-negative-all-codes.slneg" "$docs/sl-linear-native.png" "$docs/sl-linear-independent.png" "$docs/sl-linear-all-codes.png" "$docs/sl-linear-stage.txt" "$out"
+    for variant in native independent all-codes; do
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/linear_transmission.py verify "$out/sl-negative-$variant.slneg" "$out/sl-linear-$variant.png" | tee "$out/linear-$variant.json"
+    done
     ;;
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;
   *) echo "iOS import/render did not pass: $status" >&2; exit 1;;

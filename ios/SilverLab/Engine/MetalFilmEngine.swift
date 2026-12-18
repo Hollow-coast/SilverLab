@@ -57,20 +57,33 @@ struct RawCaptureData {
     static func importedFile(_ url:URL) throws -> RawCaptureData {
         let scoped=url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard url.isFileURL,
-              let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-              size>0, size<=maxImportBytes else { throw ImportError.tooLarge }
+        guard url.isFileURL else {throw ImportError.tooLarge}
         let stream=try FileHandle(forReadingFrom:url)
-        let prefix:Data
-        do { prefix=try stream.read(upToCount:4) ?? Data() }
-        catch { try? stream.close(); throw error }
-        try stream.close()
+        defer {try? stream.close()}
+        let prefix=try stream.read(upToCount:4) ?? Data()
         if NegativeArchive.matchesMagic(prefix) || url.pathExtension.lowercased()==NegativeArchive.ext {
-            guard size<=NegativeArchive.maxBytes else {throw ImportError.tooLarge}
-            let archive=try NegativeArchive.read(Data(contentsOf:url,options:.mappedIfSafe))
-            let display=try NegativeDisplay(archive)
+            // Size the open descriptor, not a URL resource-values cache. A
+            // later explicit reopen can refer to a different file at this URL.
+            let byteCount=try stream.seekToEnd()
+            guard byteCount>=UInt64(NegativeArchive.headerBytes),
+                  byteCount<=UInt64(NegativeArchive.maxBytes) else {throw ImportError.tooLarge}
+            try stream.seek(toOffset:UInt64(prefix.count))
+            let size=Int(byteCount)
+            // Copy the exact contents while the scope is held. Never mmap a
+            // provider's bytes or retain its URL after opening.
+            var snapshot=Data(capacity:size)
+            snapshot.append(prefix)
+            while snapshot.count<size {
+                guard let block=try stream.read(upToCount:min(size-snapshot.count,1_048_576)),!block.isEmpty
+                else {throw NegativeArchive.FormatError.length}
+                snapshot.append(block)
+            }
+            guard (try stream.read(upToCount:1))?.isEmpty != false else {throw NegativeArchive.FormatError.length}
+            let display=try NegativeDisplay(NegativeArchive.read(snapshot))
             return RawCaptureData(dngData:nil,fallbackImage:nil,label:"D-76 density negative",archivedNegative:display)
         }
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size>0,size<=maxImportBytes else {throw ImportError.tooLarge}
         return try imported(Data(contentsOf:url),originalRawContainer:true)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// SLD1 v1, one modeled absolute diffuse visual density plane, not a RAW container.
-struct NegativeArchive {
+struct NegativeArchive:Sendable {
     static let mime="application/vnd.silverlab.negative"
     static let ext="slneg"
     static let typeID="com.silverlab.negative"
@@ -17,7 +17,7 @@ struct NegativeArchive {
 
     enum FormatError:Error {case dimensions,unsupported,length,checksum,density,rows}
 
-    struct Metadata:Equatable {
+    struct Metadata:Equatable,Sendable {
         let width,height,minutesCenti,evMilli:Int
         var minutes:Float {Float(minutesCenti)/100}
         var ev:Float {Float(evMilli)/1000}
@@ -117,6 +117,21 @@ struct NegativeArchive {
         return payload.withUnsafeBytes{(bytes:UnsafeRawBufferPointer) in UInt16(littleEndian:bytes.loadUnaligned(fromByteOffset:2*(y*meta.width+x),as:UInt16.self))}
     }
     func densityAt(_ x:Int,_ y:Int)->Double {4*Double(codeAt(x,y))/65535}
+
+    /// Convert the checked top-down payload in place to one filter-0 Gray16 row.
+    func fillLinearPNGRow(_ y:Int,table:[UInt16],into row:inout [UInt8]) {
+        let width=meta.width
+        precondition((0..<meta.height).contains(y) && row.count==1+2*width && table.count==65536)
+        payload.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
+            row[0]=0
+            for x in 0..<width {
+                let q=UInt16(littleEndian:b.loadUnaligned(fromByteOffset:2*(y*width+x),as:UInt16.self))
+                let r=table[Int(q)]
+                row[2*x+1]=UInt8(truncatingIfNeeded:r>>8)
+                row[2*x+2]=UInt8(truncatingIfNeeded:r)
+            }
+        }
+    }
 
     private static let crcTable:[UInt32]=(0..<256).map{ i in
         var c=UInt32(i)
