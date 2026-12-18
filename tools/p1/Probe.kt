@@ -4,14 +4,28 @@ import com.silverlab.film.raw.RawFrame
 import kotlin.math.*
 import android.util.Log
 import android.graphics.Color
-class Probe: android.app.Activity() {
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import com.silverlab.film.storage.*
+import java.io.File
+
+class Probe: androidx.activity.ComponentActivity() {
  override fun onCreate(state:android.os.Bundle?) {
   super.onCreate(state)
   Thread {
    try {
     FilmProfileRepository.init(applicationContext)
     PaperLutRepository.init(applicationContext)
+    if (intent.getBooleanExtra("lab",false)) {
+        verifyLab()
+        return@Thread
+    }
     val gpu=FilmGpuEngine()
+    if(intent.hasExtra("masters")) {
+        try { checkMasters(gpu,intent.getBooleanExtra("masters",false)) } finally { gpu.release() }
+        runOnUiThread { finish() }
+        return@Thread
+    }
     if(intent.hasExtra("raw")) {
         try { rawExport(gpu,intent.getBooleanExtra("raw",false),intent.getBooleanExtra("spectrum",false)) } finally { gpu.release() }
         runOnUiThread { finish() }
@@ -195,4 +209,34 @@ class Probe: android.app.Activity() {
     }
     Log.i("P2Probe","DONE")
  }
+}
+
+private fun Probe.verifyLab() {
+    val cfg = DevelopmentSettings(stock=FilmStocks.KODAK_TMAX_100, d76Minutes=7.5f)
+    val store = CustomRecipeStore(File(cacheDir,"recipes"),RecipeCodec(emptySet()))
+    val recipe = store.create("T-Max QA","#F3A011",cfg)
+    val encoded = store.codec.encode(recipe)
+    store.delete(recipe.id)
+    check(store.import(encoded.byteInputStream()).settings==cfg)
+    store.delete(recipe.id)
+    val thumb = File(filesDir,"GLES-tmax100.png")
+    check(thumb.exists())
+    val exposure = RollExposure("a",1,0L,"",thumb.path,cfg.stock.id,cfg.scanner.id,100,null,"1024x768")
+    val sheet = ContactSheetExporter.render(this,FilmRoll("qa","QA",cfg.stock.id,createdAtMs=0,
+        exposures=listOf(exposure,exposure.copy(id="b",frameNumber=2,thumbPath=File(filesDir,"GLES-velvia50.png").path))))
+    File(filesDir,"contact.png").outputStream().use { check(sheet.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)) }
+    sheet.recycle()
+    val neg = File(filesDir,"GLES.slneg").inputStream().use { NegativeArchive.read(it) }
+    checkNotNull(NegativeDensityStats.measure(neg))
+    File(filesDir,"transmission.png").outputStream().use { LinearTransmissionPng.write(neg,it) }
+    val frame=com.silverlab.film.raw.DngDecoder.decodeFromFile(File(filesDir,"full.dng"))
+    runOnUiThread {
+        setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize(),
+                contentAlignment = androidx.compose.ui.Alignment.Center) {
+                com.silverlab.film.ui.RawCodeLevelsAction(frame)
+            }
+        }
+    }
+    Log.i("LabQA","recipe, contact, density, transmission OK")
 }

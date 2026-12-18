@@ -44,7 +44,7 @@ class GalleryExporterTest {
             sourceDngName = "SL_BURST_6X_test.dng"
         )
         val comment = meta.toExifUserComment(GalleryExporter.SOFTWARE_TAG)
-        assertTrue(comment.contains("SilverLab 0.41.0"))
+        assertTrue(comment.contains("SilverLab 0.42.0"))
         assertTrue(comment.contains("stock=kodak_portra_400(SAMPLED)"))
         assertTrue(comment.contains("scanner=frontier_sp3000"))
         assertTrue(comment.contains("lut=olut_P06_sl"))

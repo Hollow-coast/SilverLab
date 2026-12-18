@@ -10,7 +10,7 @@
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#совместимость-с-устройствами)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#версия-для-ios-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#алгоритм-обработки)
-[![Tests](https://img.shields.io/badge/unit%20tests-130%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
+[![Tests](https://img.shields.io/badge/unit%20tests-258%20passing-26F7C7?style=for-the-badge)](#сборка-из-исходников)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
@@ -48,6 +48,10 @@
 
 > [!NOTE]
 > [Android v0.41.0 beta](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0) · [iOS v0.40.1](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+
+### Android v0.42 · в разработке
+
+В Darkroom нажмите **Лаборатория**. На вкладке **Уровни RAW** показаны исходные значения сенсора. Вкладка **Измерения** объединяет проверку резкости, шума по паре кадров и пропускания негатива. Устранена ошибка повторного экспорта PNG16 и TIFF16 на Adreno. Превью строится из тех же данных, которые поступают в кодировщик.
 
 ### Physical Foundation · Android
 
@@ -279,26 +283,7 @@ Release-сборки выходят неподписанными (`app-release-u
 
 **iOS:** откройте `ios/SilverLab.xcodeproj` в Xcode 16+, укажите команду подписи и запустите — либо соберите неподписанный `.ipa` для сайдлоада.
 
-**JVM-тесты — 16 классов, 130 тестов:**
-
-| Класс тестов | Тестов | Что проверяет |
-|---|---:|---|
-| `SampledProfileTest` | 24 | Ассеты `.slfp` / `.sllut` / `.sl3d`, C1-сплайны Эрмита, атрибуция и версии |
-| `SensitometryTest` | 22 | H&D-кривая, константы push/pull, тень E-6, плотность → печать, спектральный микс |
-| `ColorScienceTest` | 17 | Матрицы камеры, двухосветительная интерполяция, адаптация Брэдфорда, CCT |
-| `DngDecoderTest` | 14 | Разбор DNG, упакованные биты, Predictor=2, ForwardMatrix1, round-trip |
-| `OpenSourcesLutTest` | 11 | Декодирование LUT1/SL_LUT3D, B-fastest индексация `SLL1`, тетраэдральная интерполяция, проверки burst/DNG |
-| `FilmStockTest` | 9 | Метаданные плёнок, балансовая CCT, ББ сканера, форматы кадра, валидность рецептов |
-| `LosslessJpegDecoderTest` | 5 | Декодирование Lossless JPEG SOF3 (tiled/stripped) |
-| `ExposureMatcherTest` | 3 | Вспомогательные функции медианной яркости линейного RAW |
-| `FilmIsoPriorityMeterTest` | 3 | Монотонность экспонометра по ISO плёнки для ISO 100 / 400 / 800 |
-| `GalleryExporterTest` | 3 | EXIF-телеметрия, нормализация LensShadingMap, склейка Ultra HDR Gainmap |
-| `CfaPatternTest` | 3 | Вспомогательные функции шаблонов Bayer CFA |
-| `BurstRawMergerTest` | 2 | Пирамидальное выравнивание и Tukey-мердж серии |
-| `PhysicalFoundationTest` | 7 | SLFP v2, D65, CMOS, RA-4 |
-| `GrainFieldTest` | 5 | Grain / Зерно |
-| `ExportDimensionTest` | 1 | RAW export / Экспорт RAW |
-| `MetalProfileTest` | 1 | JVM • binary profiles / бинарные профили |
+**Android JVM — 258 тестов в 41 классе.** Проверяются профили, RAW, проявка, пользовательские рецепты, экспорт и превью. [Повторная проверка PNG16 и TIFF16 на телефоне](tools/p2/README.md#android-042-repeated-master-export-regression).
 
 Golden-фикстуры: `app/src/test/resources/golden/fotufilm_curves.csv`, `fotufilm_white.csv`.
 

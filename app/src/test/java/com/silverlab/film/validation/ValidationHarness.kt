@@ -754,7 +754,7 @@ object ValidationHarness {
         val report = linkedMapOf<String, Any?>(
             "version" to REPORT_VERSION,
             "suite" to "SilverLab scientific validation harness (roadmap strategy §11)",
-            "pipeline_version" to "0.41.0",
+            "pipeline_version" to "0.42.0",
             "golden_file" to "app/src/test/resources/validation/golden_v1.json",
             "physical_validation" to linkedMapOf(
                 "colorchecker_capture" to "not_available",
@@ -775,7 +775,7 @@ object ValidationHarness {
         val md = StringBuilder()
         md.appendLine("# SilverLab validation report (§11)")
         md.appendLine()
-        md.appendLine("- Pipeline version: 0.41.0 (v0.41.0-beta)")
+        md.appendLine("- Pipeline version: 0.42.0 (v0.42.0-beta)")
         md.appendLine("- Metrics: ${metrics.size}, checks: ${checks.size - failed.size}/${checks.size} passed")
         md.appendLine("- Synthetic control scenes only: real ColorChecker/IT8 captures are not available in CI; cross-backend GPU parity not run (requires device).")
         md.appendLine()

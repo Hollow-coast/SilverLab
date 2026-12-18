@@ -98,7 +98,7 @@ data class ExportMetadata(
 }
 
 object GalleryExporter {
-    const val SOFTWARE_TAG = "SilverLab 0.41.0"
+    const val SOFTWARE_TAG = "SilverLab 0.42.0"
 
     /**
      * Writes a JPEG (or ISO 21496-1 Ultra HDR Gain Map JPEG on Android 14+ when [ultraHdr] is true)

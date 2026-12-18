@@ -6,7 +6,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.silverlab.film.engine.*
 import com.silverlab.film.raw.DngDecoder
-import com.silverlab.film.storage.GalleryExporter
+import com.silverlab.film.storage.*
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -82,4 +82,44 @@ fun Context.rawExport(gpu: FilmGpuEngine, vk:Boolean, spectrum:Boolean = false) 
     }
     bitmap.recycle()
     Log.i("RawExport","$tag DONE")
+}
+
+// Isolated QA only. No MediaStore writes, all files stay in the probe sandbox.
+fun Context.checkMasters(gpu: FilmGpuEngine, vk: Boolean) {
+    val tag = if (vk) "VULKAN" else "GLES"
+    val frame = DngDecoder.decodeFromFile(File(filesDir,"full.dng"))
+    val limit = maxOf(frame.width, frame.height)
+    val print = DevelopmentSettings(spectral81=true, scanner=ScannerProfiles.KODAK_ENDURA_PREMIER_LUT)
+    for (format in listOf(ExportFormat.PNG16, ExportFormat.TIFF16)) {
+        val sink = HiBitExportSink(format, File.createTempFile("master", ".tmp", cacheDir)) { w,h ->
+            ExifInfo(java.util.Date(0), "SilverLab QA", tag, frame.iso, frame.exposureTimeNs,
+                frame.apertureFNumber, frame.focalLengthMm, w, h)
+        }
+        try {
+            gpu.develop(frame, print, maxDimension=limit, monteCarloRays=16, useVulkanUltraLab=vk,
+                output16Bit=true, on16BitStrip=sink)
+            check(sink.complete && sink.width==frame.width && sink.height==frame.height)
+            check(gpu.lastGrainBackend.name==tag)
+            File(filesDir,"$tag.${format.ext}").outputStream().use { sink.finishTo(it) }
+            Log.i("RawExport","$tag $format ${sink.width}x${sink.height}")
+        } finally { sink.abort() }
+    }
+    for (stock in listOf(FilmStocks.KODAK_TMAX_100, FilmStocks.FUJI_VELVIA_50)) {
+        val cfg = DevelopmentSettings(stock=stock, grainMode=GrainMode.RMS_48, conservativeOptics=true)
+        check(cfg.rms48Available)
+        val b = checkNotNull(gpu.develop(frame,cfg,maxDimension=1024,monteCarloRays=16,useVulkanUltraLab=vk)).bitmap
+        check(gpu.lastGrainBackend.name==tag)
+        File(filesDir,"$tag-${stock.profileId}.png").outputStream().use {
+            check(b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))
+        }
+        Log.i("RawExport","$tag RMS48 ${stock.id} ${b.width}x${b.height}")
+        b.recycle()
+    }
+    gpu.releaseFrameCache()
+    val neg = gpu.renderD76Archive(frame,DevelopmentSettings(stock=FilmStocks.KODAK_TMAX_100,d76Minutes=7.5f),limit){false}
+    val file = File(filesDir,"$tag.slneg")
+    file.outputStream().use { neg.write(it) }
+    val read = file.inputStream().use { NegativeArchive.read(it) }
+    check(read.meta==neg.meta)
+    Log.i("RawExport","$tag D76 ${read.meta} DONE")
 }

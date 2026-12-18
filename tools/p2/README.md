@@ -51,3 +51,19 @@ To reproduce the scan measurements, use the 4K ProRes clips from https://freefil
 The first frame supplies the axis-symmetric kernel fit, the second is a same-clip check. The Power Spectral Density (PSD) comparison uses 128-pixel Hann windows and 11 annuli from 0.04 to 0.48 cycles/pixel. Subtract mean dB to test shape without assuming scanner gamma or absolute exposure. The 3.05 µm pitch assumes 12.5 mm across 4096 pixels. Measured amplitude, colour and density dependence are unavailable. The 48 µm amplitude targets are estimates. Stock spectra CSV contains only simulations at 6 µm sampling. The Swift harness translates the shared GLSL analytically to Metal for offline tests.
 
 VulkanCheck.cpp links against EGL/GLES3, the production vulkan_engine.cpp and the generated Android SPIR-V headers from the arm64 debug CMake build. On macOS, provide a temporary android/log.h shim for __android_log_print, substitute the absolute MoltenVK dylib path for libvulkan.so in a temporary engine copy, and link ANGLE libEGL and libGLESv2. Build with assertions enabled and run from project root. Compare the signed RGBA16F residuals before display encoding. The 512-wide reference calls use reserved[0] for the absolute X offset, production strips use reserved[1] for Y. The split timing includes repeated allocations and is not an old-build benchmark. Use the same input and SPIR-V with the previous and current native dispatch implementations to isolate scheduling.
+
+## Android 0.42 repeated master export regression
+
+Use the same isolated probe and public full.dng as above. Run each backend separately, waiting for the matching D76 DONE line in RawExport before starting the next one. Treat a P1Probe FAIL, a missing DONE or an unexpected backend as failure. Use a fresh output directory to avoid stale results.
+
+    adb shell am start -S -n "$pkg/com.silverlab.film.Probe" --ez masters true
+    adb shell am start -S -n "$pkg/com.silverlab.film.Probe" --ez masters false
+    for tag in VULKAN GLES; do
+      for ext in .png .tif .slneg -tmax100.png -velvia50.png; do
+        adb exec-out run-as "$pkg" cat "files/$tag$ext" > "$out/$tag$ext"
+      done
+    done
+    python3 tools/p2/check_masters.py "$out"
+    adb shell am start -S -n "$pkg/com.silverlab.film.Probe" --ez lab true
+
+The master checks use numpy, tifffile, pypng and Pillow. Each run exports PNG16 then TIFF16 on the same engine, renders two RMS48 + conservative optics previews and round-trips the D-76 archive. D-76 uses its own GLES path in both runs. The lab check uses the GLES outputs, exercises recipe storage, contact sheet and transmission, then displays the production Research Lab control. It does not open a camera or use a personal roll.

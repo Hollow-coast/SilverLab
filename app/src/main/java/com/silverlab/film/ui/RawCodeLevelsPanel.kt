@@ -3,6 +3,8 @@ package com.silverlab.film.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -45,7 +47,7 @@ internal fun RawCodeLevelsAction(frame: RawFrame, modifier: Modifier = Modifier)
     val identity: Any = frame.bayerData ?: frame.linearRgb16Data ?: frame.linearBitmap ?: frame
     var open by remember(identity, frame.rawCodeLevels) { mutableStateOf(false) }
     Text(
-        AppStrings.tr("RAW levels", "Уровни RAW"),
+        AppStrings.tr("Research Lab", "Лаборатория"),
         color = rawAmber,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
@@ -61,6 +63,7 @@ internal fun RawCodeLevelsAction(frame: RawFrame, modifier: Modifier = Modifier)
 
 @Composable
 private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () -> Unit) {
+    var measurement by remember(identity) { mutableStateOf(false) }
     val evidence = frame.rawCodeLevels
     val raw = frame.bayerData
     var result by remember(identity, evidence) { mutableStateOf<RawCodeDiagnostic.Result?>(null) }
@@ -83,7 +86,26 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
         titleContentColor = rawAmber,
         textContentColor = rawText,
         modifier = Modifier.testTag("raw-code-levels-dialog"),
-        title = { Text(AppStrings.tr("RAW levels", "Уровни RAW")) },
+        title = {
+            Column {
+                Text(AppStrings.tr("Research Lab", "Лаборатория"))
+                Row {
+                    for (tab in listOf(false, true)) {
+                        TextButton(
+                            onClick = { measurement = tab },
+                            modifier = Modifier.testTag(if (tab) "lab-measure" else "lab-levels"),
+                            enabled = measurement != tab,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = rawText, disabledContentColor = rawAmber)
+                        ) {
+                            Text(if (tab) AppStrings.tr("Measurements", "Измерения")
+                                 else AppStrings.tr("RAW levels", "Уровни RAW"),
+                                fontWeight = if (measurement == tab) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        },
         confirmButton = {
             TextButton(
                 onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = rawAmber),
@@ -92,12 +114,18 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
         },
         text = {
             Column(
-                Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = 430.dp).verticalScroll(key(measurement) { rememberScrollState() }),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BayerSfrSection(frame, identity, result)
-                PtcPairSection(frame.ptcPrimary, identity)
-                DensityProfileSection(frame.densityPrimary, identity)
+                if (measurement) {
+                    Text(AppStrings.tr("Sharpness · slanted edge", "Резкость · наклонный край"), color = rawAmber)
+                    BayerSfrSection(frame, identity, result)
+                    Text(AppStrings.tr("Sensor noise · two RAW files", "Шум сенсора · два RAW"), color = rawAmber)
+                    PtcPairSection(frame.ptcPrimary, identity)
+                    Text(AppStrings.tr("Negative transmission · three RAW files", "Пропускание негатива · три RAW"), color = rawAmber)
+                    DensityProfileSection(frame.densityPrimary, identity)
+                    return@Column
+                }
                 val state = result
                 when {
                     !canRead -> ContentUnavailable(frame, (evidence as? RawCodeLevels.Unavailable)?.reason)

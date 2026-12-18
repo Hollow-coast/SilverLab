@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val tier = com.silverlab.film.engine.DeviceTier.detect(applicationContext)
         com.silverlab.film.engine.VulkanComputeBridge.probe()
-        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.41.0 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
+        com.silverlab.film.debug.DebugLogExporter.log("App", "Start SilverLab 0.42.0 — ${com.silverlab.film.engine.DeviceTier.summary()} | ${com.silverlab.film.engine.VulkanComputeBridge.summary}")
         FilmProfileRepository.init(applicationContext)
         PaperLutRepository.init(applicationContext)
         Lut3DRepository.init(applicationContext)
@@ -931,7 +931,7 @@ private fun SilverLabApp(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SILVERLAB 0.41.0",
+                    text = "SILVERLAB 0.42.0",
                     color = Color(0xFFE88D4F),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 22.sp,

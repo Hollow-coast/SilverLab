@@ -1206,7 +1206,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.41.0 — Diagnostics & Tools", "SilverLab 0.41.0 — Диагностика и тесты"),
+                    AppStrings.tr("SilverLab 0.42.0 — Diagnostics & Tools", "SilverLab 0.42.0 — Диагностика и тесты"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp
                 )
@@ -1391,7 +1391,7 @@ fun CameraScreen(
             textContentColor = Color.White,
             title = {
                 Text(
-                    AppStrings.tr("SilverLab 0.41.0 — About & Credits", "SilverLab 0.41.0 — О приложении и лицензии"),
+                    AppStrings.tr("SilverLab 0.42.0 — About & Credits", "SilverLab 0.42.0 — О приложении и лицензии"),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp
                 )

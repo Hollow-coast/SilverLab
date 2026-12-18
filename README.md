@@ -10,7 +10,7 @@
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--35)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#device-compatibility)
 [![iOS](https://img.shields.io/badge/iOS-17%2B%20(Swift%20%2B%20Metal)-000000?style=for-the-badge&logo=apple&logoColor=white)](#ios-port-swift--metal)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%201.1%20%2F%20GLES%203.0%20%2F%20Metal-5586A4?style=for-the-badge&logo=vulkan&logoColor=white)](#processing-pipeline)
-[![Tests](https://img.shields.io/badge/unit%20tests-130%20passing-26F7C7?style=for-the-badge)](#building-from-source)
+[![Tests](https://img.shields.io/badge/unit%20tests-258%20passing-26F7C7?style=for-the-badge)](#building-from-source)
 [![License](https://img.shields.io/badge/code-MIT-blue?style=for-the-badge)](LICENSE)
 
 <p>
@@ -48,6 +48,10 @@ Shoot through a minimalist live film viewfinder with an optical zoom switcher an
 
 > [!NOTE]
 > [Android v0.41.0 beta](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.41.0) · [iOS v0.40.1](https://github.com/Hollow-coast/SilverLab/releases/tag/v0.40.1)
+
+### Android v0.42 · in development
+
+Open **Research Lab** in Darkroom. **RAW levels** shows sensor codes. **Measurements** groups edge sharpness, paired-frame noise and negative transmission. Repeated PNG16 and TIFF16 exports on Adreno now build the preview from the same data sent to the encoder.
 
 ### Physical Foundation · Android
 
@@ -279,26 +283,7 @@ Release builds are unsigned (`app-release-unsigned.apk`); align with `zipalign -
 
 **iOS:** open `ios/SilverLab.xcodeproj` in Xcode 16+, set your signing team and run — or archive an unsigned `.ipa` for sideloading.
 
-**JVM test suite — 16 classes, 130 tests:**
-
-| Test class | Tests | Focus |
-|---|---:|---|
-| `SampledProfileTest` | 24 | `.slfp` / `.sllut` / `.sl3d` assets, C1 Hermite curves, attribution & version strings |
-| `SensitometryTest` | 22 | H&D curve, push/pull constants, E-6 shadow floor, density → print, spectral mix |
-| `ColorScienceTest` | 17 | Camera matrices, dual-illuminant interpolation, Bradford adaptation, CCT |
-| `DngDecoderTest` | 14 | DNG parsing, packed bits, Predictor=2, ForwardMatrix1, round-trips |
-| `OpenSourcesLutTest` | 11 | LUT1/SL_LUT3D decoding, B-fastest `SLL1` indexing, tetrahedral interpolation, burst/DNG checks |
-| `FilmStockTest` | 9 | Stock metadata, balance CCT, scanner WB, film formats, recipe validity |
-| `LosslessJpegDecoderTest` | 5 | Lossless JPEG SOF3 tiled/stripped decoding |
-| `ExposureMatcherTest` | 3 | Linear RAW median luma helpers |
-| `FilmIsoPriorityMeterTest` | 3 | Film-ISO metering monotonicity across ISO 100 / 400 / 800 |
-| `GalleryExporterTest` | 3 | EXIF telemetry, LensShadingMap normalization, Ultra HDR Gainmap splicing |
-| `CfaPatternTest` | 3 | Bayer CFA pattern helpers |
-| `BurstRawMergerTest` | 2 | Pyramid alignment & Tukey burst merging |
-| `PhysicalFoundationTest` | 7 | SLFP v2, D65, CMOS, RA-4 |
-| `GrainFieldTest` | 5 | Grain / Зерно |
-| `ExportDimensionTest` | 1 | RAW export / Экспорт RAW |
-| `MetalProfileTest` | 1 | JVM • binary profiles / бинарные профили |
+**Android JVM — 258 tests in 41 classes.** Coverage includes profiles, RAW, development, custom recipes, export and previews. [Repeated PNG16 and TIFF16 device tests](tools/p2/README.md#android-042-repeated-master-export-regression).
 
 Golden fixtures: `app/src/test/resources/golden/fotufilm_curves.csv`, `fotufilm_white.csv`.
 

@@ -125,7 +125,7 @@ class HiBitFormatsTest {
     private fun sampleExifInfo(width: Int, height: Int) = ExifInfo(
         date = Date(1_784_570_000_000L),
         description = "Kodak Portra 400 | Fuji Frontier SP-3000 | C-41",
-        userComment = "SilverLab 0.41.0 | stock=kodak_portra_400 | ev=+0.25 | bit=PNG16",
+        userComment = "SilverLab 0.42.0 | stock=kodak_portra_400 | ev=+0.25 | bit=PNG16",
         iso = 400,
         exposureTimeNs = 1_000_000_000L / 125L,
         fNumber = 2.8f,
@@ -425,7 +425,7 @@ class HiBitFormatsTest {
         assertEquals(h, u32le(tiffEntry(tiff, exifByTag[0xA003]!!), 0))
         assertEquals("SilverLab", tiffAscii(tiff, byTag[0x010F]!!))
         assertTrue(tiffAscii(tiff, byTag[0x010E]!!).contains("Portra 400"))
-        assertEquals("SilverLab 0.41.0", tiffAscii(tiff, byTag[0x0131]!!))
+        assertEquals("SilverLab 0.42.0", tiffAscii(tiff, byTag[0x0131]!!))
         // Date/time format yyyy:MM:dd HH:mm:ss
         val dt = tiffAscii(tiff, byTag[0x0132]!!)
         assertTrue(Regex("\\d{4}:\\d{2}:\\d{2} \\d{2}:\\d{2}:\\d{2}").matches(dt))
