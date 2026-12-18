@@ -14,7 +14,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
-import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -197,10 +198,8 @@ object GalleryExporter {
                     focalLengthMm = focalLengthMm
                 )
             } else {
-                // ExifInterface rewrites the primary image and drops trailing MPF gainmap images after EOI.
-                // Instead, generate a valid APP1 Exif segment on a 1x1 seed JPEG and splice it right after
-                // SOI (0xFF 0xD8): MPF offsets are relative to the APP2 MPF header itself, so both Ultra HDR
-                // Gainmap AND full diagnostic EXIF remain 100% intact.
+                // ExifInterface may drop the trailing gain map. Keep both JPEG streams and
+                // update the MPF lengths/offsets affected by the APP1 metadata edit instead.
                 injectExifIntoUltraHdrFile(
                     uhdrFile = tmpFile,
                     seedFile = exifSeedFile,
@@ -558,8 +557,8 @@ object GalleryExporter {
 
     /**
      * Generates a standards-compliant APP1 (Exif\0\0) segment via ExifInterface on a tiny 1x1 JPEG
-     * and splices it right after SOI in [uhdrFile], preserving APP1 XMP, APP2 MPF and trailing
-     * ISO 21496-1 Gainmap bytes untouched.
+     * and splices it into [uhdrFile]. Preserve XMP and both image streams while maintaining the
+     * two-image MPF index. An unfamiliar index leaves the original Ultra HDR file unchanged.
      */
     private fun injectExifIntoUltraHdrFile(
         uhdrFile: File,
@@ -623,47 +622,130 @@ object GalleryExporter {
     }
 
     /**
-     * Inserts [app1ExifSegment] right after SOI (`FF D8`) of [jpeg], replacing any pre-existing
-     * `Exif\0\0` APP1 segment while keeping XMP APP1, MPF APP2, image scan, and trailing Gainmap JPEG
-     * byte-for-byte intact.
+     * Adds/replaces Exif without touching either JPEG scan or the gain-map bytes. For the Android
+     * two-image MPF, the primary size changes by the Exif segment delta; the secondary offset is
+     * relative to the TIFF header and changes only if Exif lies after that header.
      */
     internal fun spliceApp1ExifIntoJpeg(jpeg: ByteArray, app1ExifSegment: ByteArray): ByteArray? {
-        if (jpeg.size < 4 || (jpeg[0].toInt() and 0xFF) != 0xFF || (jpeg[1].toInt() and 0xFF) != 0xD8) return null
-        var existingStart = -1
-        var existingEnd = -1
+        fun ByteArray.u8(at: Int) = this[at].toInt() and 0xff
+        fun ByteArray.u16be(at: Int) = (u8(at) shl 8) or u8(at + 1)
+        val exifId = byteArrayOf(69, 120, 105, 102, 0, 0)
+        val mpfId = byteArrayOf(77, 80, 70, 0)
+        fun ByteArray.hasId(at: Int, end: Int, id: ByteArray) =
+            end - at >= id.size && id.indices.all { this[at + it] == id[it] }
+
+        if (jpeg.size < 4 || jpeg.u16be(0) != 0xffd8 ||
+            app1ExifSegment.size < 10 || app1ExifSegment.u16be(0) != 0xffe1 ||
+            app1ExifSegment.u16be(2) != app1ExifSegment.size - 2 ||
+            !app1ExifSegment.hasId(4, app1ExifSegment.size, exifId)
+        ) return null
+
+        var exifStart = 2
+        var exifEnd = 2
+        var mpfStart = -1
+        var mpfEnd = -1
         var pos = 2
-        while (pos + 4 <= jpeg.size) {
-            if ((jpeg[pos].toInt() and 0xFF) != 0xFF) break
-            val marker = jpeg[pos + 1].toInt() and 0xFF
-            if (marker == 0xDA || marker == 0xD9) break
-            val segLen = ((jpeg[pos + 2].toInt() and 0xFF) shl 8) or (jpeg[pos + 3].toInt() and 0xFF)
-            if (segLen < 2 || pos + 2 + segLen > jpeg.size) break
-            if (marker == 0xE1 && segLen >= 8 &&
-                jpeg[pos + 4] == 'E'.code.toByte() &&
-                jpeg[pos + 5] == 'x'.code.toByte() &&
-                jpeg[pos + 6] == 'i'.code.toByte() &&
-                jpeg[pos + 7] == 'f'.code.toByte() &&
-                jpeg[pos + 8] == 0.toByte() &&
-                jpeg[pos + 9] == 0.toByte()
-            ) {
-                existingStart = pos
-                existingEnd = pos + 2 + segLen
-                break
+        while (pos < jpeg.size) {
+            if (jpeg.u8(pos++) != 0xff) return null
+            while (pos < jpeg.size && jpeg.u8(pos) == 0xff) pos++
+            if (pos == jpeg.size) return null
+            val markerStart = pos - 1
+            val marker = jpeg.u8(pos++)
+            if (marker == 0xda || marker == 0xd9) break
+            if (marker == 0 || marker in 0xd0..0xd8 || jpeg.size - pos < 2) return null
+            val length = jpeg.u16be(pos)
+            if (length < 2 || length > jpeg.size - pos) return null
+            val end = pos + length
+            if (marker == 0xe1 && jpeg.hasId(pos + 2, end, exifId)) {
+                if (exifEnd != exifStart) return null
+                exifStart = markerStart
+                exifEnd = end
             }
-            pos += 2 + segLen
+            if (marker == 0xe2 && jpeg.hasId(pos + 2, end, mpfId)) {
+                if (mpfStart >= 0) return null
+                mpfStart = pos + 2 + mpfId.size
+                mpfEnd = end
+            }
+            pos = end
         }
 
-        val out = ByteArrayOutputStream(jpeg.size + app1ExifSegment.size)
-        if (existingStart >= 2 && existingEnd > existingStart) {
-            out.write(jpeg, 0, existingStart)
-            out.write(app1ExifSegment)
-            out.write(jpeg, existingEnd, jpeg.size - existingEnd)
-        } else {
-            out.write(jpeg, 0, 2) // SOI
-            out.write(app1ExifSegment)
-            out.write(jpeg, 2, jpeg.size - 2)
+        val delta = app1ExifSegment.size - (exifEnd - exifStart)
+        if (jpeg.size.toLong() + delta > Int.MAX_VALUE) return null
+        val index = if (mpfStart >= 0) {
+            twoImageMpf(jpeg, mpfStart, mpfEnd, pos) ?: return null
+        } else null
+
+        val out = ByteArray(jpeg.size + delta)
+        jpeg.copyInto(out, 0, 0, exifStart)
+        app1ExifSegment.copyInto(out, exifStart)
+        jpeg.copyInto(out, exifStart + app1ExifSegment.size, exifEnd)
+        if (index != null) {
+            val shiftedHeader = exifEnd <= mpfStart
+            val field = index.primarySizeField + if (shiftedHeader) delta else 0
+            val dest = ByteBuffer.wrap(out).order(index.order)
+            dest.putInt(field, index.primarySize + delta)
+            if (!shiftedHeader) dest.putInt(field + 20, index.secondaryOffset + delta)
         }
-        return out.toByteArray()
+        return out
+    }
+
+    private data class TwoImageMpf(
+        val order: ByteOrder, val primarySizeField: Int, val primarySize: Int, val secondaryOffset: Int
+    )
+
+    /** Accept the two contiguous JPEGs emitted by Android, not a general MPO container. */
+    private fun twoImageMpf(jpeg: ByteArray, tiff: Int, end: Int, headerEnd: Int): TwoImageMpf? {
+        val extent = end - tiff
+        if (extent < 8) return null
+        val fields = ByteBuffer.wrap(jpeg)
+        val order = when (fields.getShort(tiff).toInt()) {
+            0x4949 -> ByteOrder.LITTLE_ENDIAN
+            0x4d4d -> ByteOrder.BIG_ENDIAN
+            else -> return null
+        }
+        fields.order(order)
+        if (fields.getShort(tiff + 2).toInt() != 42) return null
+        val ifd = fields.getInt(tiff + 4)
+        if (ifd !in 8..extent - 6) return null
+        val n = fields.getShort(tiff + ifd).toInt() and 0xffff
+        if (n > (extent - ifd - 6) / 12) return null
+        val ifdEnd = ifd + 6 + n * 12
+        // Android's gain-map MP Index has no chained Attribute IFD. Do not edit other MPO layouts.
+        if (fields.getInt(tiff + ifdEnd - 4) != 0) return null
+        var sawTwo = false
+        var entry = -1
+        for (i in 0 until n) {
+            val tag = tiff + ifd + 2 + i * 12
+            when (fields.getShort(tag).toInt() and 0xffff) {
+                0xb001 -> {
+                    if (sawTwo || fields.getShort(tag + 2).toInt() != 4 ||
+                        fields.getInt(tag + 4) != 1 || fields.getInt(tag + 8) != 2
+                    ) return null
+                    sawTwo = true
+                }
+                0xb002 -> {
+                    if (entry >= 0 || fields.getShort(tag + 2).toInt() != 7 ||
+                        fields.getInt(tag + 4) != 32
+                    ) return null
+                    entry = fields.getInt(tag + 8)
+                    if (entry !in ifdEnd..extent - 32) return null
+                }
+            }
+        }
+        if (!sawTwo || entry < 0) return null
+        val first = tiff + entry
+        val primary = fields.getInt(first + 4)
+        val secondarySize = fields.getInt(first + 20)
+        val secondaryOff = fields.getInt(first + 24)
+        if (fields.getInt(first + 8) != 0 ||
+            primary !in headerEnd..jpeg.size - 4 || secondarySize != jpeg.size - primary ||
+            secondaryOff != primary - tiff
+        ) return null
+        if (jpeg[primary - 2] != 0xff.toByte() || jpeg[primary - 1] != 0xd9.toByte() ||
+            jpeg[primary] != 0xff.toByte() || jpeg[primary + 1] != 0xd8.toByte() ||
+            jpeg[jpeg.lastIndex - 1] != 0xff.toByte() || jpeg.last() != 0xd9.toByte()
+        ) return null
+        return TwoImageMpf(order, first + 4, primary, secondaryOff)
     }
 
     /** EXIF is best-effort metadata: an embedding failure must not lose the exported photo. */

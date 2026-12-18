@@ -1,7 +1,10 @@
 package com.silverlab.film.storage
 
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertNotNull
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,31 +84,106 @@ class GalleryExporterTest {
         }
     }
 
+    private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+    private fun segment(marker: Int, data: ByteArray) =
+        bytes(255, marker, (data.size + 2) shr 8, (data.size + 2) and 255) + data
+
+    private val soi = bytes(255, 216)
+    private val eoi = bytes(255, 217)
+    private val scan = bytes(255, 218, 0, 2, 0x11, 255, 0, 0x22)
+    private val xmp = segment(225, "http://ns.adobe.com/xap/1.0/\u0000example".encodeToByteArray())
+    private val secondary = soi + scan + eoi
+    private fun exif(extra: Int) = segment(225, bytes(69, 120, 105, 102, 0, 0) + ByteArray(extra) { 0x49 })
+
+    private data class Fixture(val bytes: ByteArray, val tiff: Int, val eoiEnd: Int, val order: ByteOrder)
+
+    private fun fixture(order: ByteOrder, prior: ByteArray, afterMpf: Boolean): Fixture {
+        val tiff = soi.size + xmp.size + (if (afterMpf) 0 else prior.size) + 8
+        val primary = soi.size + xmp.size + 8 + 70 + prior.size + scan.size + eoi.size
+        val buf = ByteBuffer.allocate(70).order(order)
+        buf.putShort(if (order == ByteOrder.BIG_ENDIAN) 0x4d4d else 0x4949).putShort(42).putInt(8)
+        buf.putShort(2)
+        buf.putShort(0xb001.toShort()).putShort(4).putInt(1).putInt(2)
+        buf.putShort(0xb002.toShort()).putShort(7).putInt(32).putInt(38)
+        buf.putInt(0)
+        buf.putInt(0x030000).putInt(primary).putInt(0).putInt(0)
+        buf.putInt(0).putInt(secondary.size).putInt(primary - tiff).putInt(0)
+        val mpf = segment(226, bytes(77, 80, 70, 0) + buf.array())
+        val header = if (afterMpf) soi + xmp + mpf + prior else soi + xmp + prior + mpf
+        return Fixture(header + scan + eoi + secondary, tiff, primary, order)
+    }
+
     @Test
-    fun spliceApp1ExifPreservesTrailingUltraHdrGainmapBytes() {
-        // Minimal primary JPEG: SOI + APP2(MPF) + SOS + EOI + trailing secondary Gainmap JPEG
-        val mpfPayload = byteArrayOf(0xFF.toByte(), 0xE2.toByte(), 0x00, 0x06, 'M'.code.toByte(), 'P'.code.toByte(), 'F'.code.toByte(), 0x00)
-        val sosAndTail = byteArrayOf(
-            0xFF.toByte(), 0xDA.toByte(), 0x00, 0x02, 0x11, 0x22,
-            0xFF.toByte(), 0xD9.toByte(), // Primary EOI
-            0xFF.toByte(), 0xD8.toByte(), 0xAA.toByte(), 0xBB.toByte(), 0xFF.toByte(), 0xD9.toByte() // Secondary Gainmap JPEG
-        )
-        val uhdr = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + mpfPayload + sosAndTail
+    fun insertsExifAndUpdatesOnlyMpfPrimarySizeInBothByteOrders() {
+        for (order in listOf(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
+            val f = fixture(order, byteArrayOf(), afterMpf = false)
+            assertSplice(f, exif(37), byteArrayOf(), afterMpf = false)
+        }
+    }
 
-        val exifPayload = byteArrayOf(
-            0xFF.toByte(), 0xE1.toByte(), 0x00, 0x0A,
-            'E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0x00, 0x00,
-            0x49, 0x49
-        )
+    @Test
+    fun replacesLongerAndShorterExifOnEitherSideOfMpf() {
+        for (order in listOf(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
+            for (afterMpf in listOf(false, true)) {
+                for (n in listOf(4, 17, 61)) {
+                    val prior = exif(17)
+                    assertSplice(fixture(order, prior, afterMpf), exif(n), prior, afterMpf)
+                }
+            }
+        }
+    }
 
-        val spliced = GalleryExporter.spliceApp1ExifIntoJpeg(uhdr, exifPayload)
-        assertNotNull(spliced)
-        val extracted = GalleryExporter.extractApp1ExifSegment(spliced!!)
-        assertArrayEquals(exifPayload, extracted)
+    private fun assertSplice(f: Fixture, newExif: ByteArray, prior: ByteArray, afterMpf: Boolean) {
+        val old = f.bytes.clone()
+        val out = requireNotNull(GalleryExporter.spliceApp1ExifIntoJpeg(f.bytes, newExif))
+        val delta = newExif.size - prior.size
+        val primaryEnd = f.eoiEnd + delta
+        val newTiff = f.tiff + if (afterMpf) 0 else delta
+        val mp = ByteBuffer.wrap(out).order(f.order)
+        assertArrayEquals(old, f.bytes)
+        assertArrayEquals(newExif, GalleryExporter.extractApp1ExifSegment(out))
+        assertEquals(primaryEnd, mp.getInt(newTiff + 42))
+        assertEquals(0, mp.getInt(newTiff + 46))
+        assertEquals(secondary.size, mp.getInt(newTiff + 58))
+        assertEquals(primaryEnd, newTiff + mp.getInt(newTiff + 62))
+        assertArrayEquals(scan + eoi + secondary, out.copyOfRange(primaryEnd - scan.size - 2, out.size))
 
-        // Trailing MPF + SOS + secondary Gainmap JPEG must remain byte-for-byte identical
-        val tailStart = 2 + exifPayload.size
-        val actualTail = spliced.copyOfRange(tailStart, spliced.size)
-        assertArrayEquals(mpfPayload + sosAndTail, actualTail)
+        // Restore only the two allowed words, then compare every byte of the resulting envelope.
+        val expectedBytes = if (prior.isEmpty()) {
+            old.copyOfRange(0, 2) + newExif + old.copyOfRange(2, old.size)
+        } else {
+            val at = soi.size + xmp.size + if (afterMpf) 78 else 0
+            old.copyOfRange(0, at) + newExif + old.copyOfRange(at + prior.size, old.size)
+        }
+        mp.putInt(newTiff + 42, f.eoiEnd).putInt(newTiff + 62, f.eoiEnd - f.tiff)
+        assertArrayEquals(expectedBytes, out)
+    }
+
+    @Test
+    fun unknownMpfOrWrongSizesRefuseMetadataEditWithoutMutatingJpeg() {
+        for (order in listOf(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
+            val f = fixture(order, byteArrayOf(), afterMpf = false)
+            val bad = listOf(4 to -1, 18 to 3, 30 to 48, 26 to Int.MAX_VALUE, 34 to Int.MAX_VALUE,
+                42 to f.eoiEnd - 1, 46 to 1, 58 to secondary.size - 1, 62 to f.eoiEnd - f.tiff + 1)
+            for ((at, value) in bad) {
+                val input = f.bytes.clone()
+                ByteBuffer.wrap(input).order(order).putInt(f.tiff + at, value)
+                val before = input.clone()
+                assertNull("invalid field $at", GalleryExporter.spliceApp1ExifIntoJpeg(input, exif(10)))
+                assertArrayEquals(before, input)
+            }
+        }
+        val mpf = segment(226, bytes(77, 80, 70, 0))
+        assertNull(GalleryExporter.spliceApp1ExifIntoJpeg(soi + mpf + scan + eoi + secondary, exif(10)))
+    }
+
+    @Test
+    fun plainJpegKeepsExistingExifSpliceBehavior() {
+        val prior = exif(20)
+        val newer = exif(4)
+        val jpeg = soi + xmp + prior + scan + eoi
+        assertArrayEquals(soi + xmp + newer + scan + eoi, GalleryExporter.spliceApp1ExifIntoJpeg(jpeg, newer))
+        assertArrayEquals(soi + newer + xmp + scan + eoi, GalleryExporter.spliceApp1ExifIntoJpeg(soi + xmp + scan + eoi, newer))
+        assertNull(GalleryExporter.spliceApp1ExifIntoJpeg(jpeg, newer.copyOf(newer.size - 1)))
     }
 }
