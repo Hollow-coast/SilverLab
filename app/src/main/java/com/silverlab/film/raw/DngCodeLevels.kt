@@ -206,25 +206,29 @@ internal object DngCodeLevels {
         // Extra e-SFR gates are deliberately not gates for the existing
         // per-site RAW histogram. Neither a raw label nor NoiseProfile certifies
         // whether a saved RAW underwent resampling, companding or denoising.
-        if (strips == null && checked is RawCodeLevels.Verified && sfrFilesPlane != null &&
-            limit?.let { it < 1.0 } != true && white >= 256 &&
-            sfrStorage(b, tags, occupied, ranges)
-        ) {
+        if (checked !is RawCodeLevels.Verified) return checked
+        val sfr = sfrFilesPlane?.takeIf {
+            (strips == null || it === losslessPlane) &&
+                limit?.let { it < 1.0 } != true && white >= 256 &&
+                sfrStorage(b, tags, occupied, ranges)
+        }
+        fun verified(): RawCodeLevels.Verified {
+            if (sfr == null) return checked
             return RawCodeLevels.Verified(checked.origin, checked.cfa, checked.region,
                 checked.white, checked.black, checked.responseLimit,
-                BayerSfrInput(sfrFilesPlane, area, cfa, white, black))
+                BayerSfrInput(sfr, area, cfa, white, black))
         }
-        if (strips == null || checked !is RawCodeLevels.Verified) return checked
+        if (strips == null) return verified()
         val plane = losslessPlane ?: reject(source)
 
         // Same owned original bytes already read by the DNG importer. Neither
-        // copy nor re-open the path. An unsupported or declined capture stores
-        // no compressed payload; only an eligible active capture owns this view.
+        // copy nor re-open the path. The completed verdict retains only the
+        // existing Bayer plane, and never enables e-SFR on a partial proof.
         val snapshot = b.asReadOnlyBuffer()
         return RawCodeLevels.LosslessPending(plane) { active ->
             try {
                 proveStrips(snapshot, w, depth, strips, area, outW, outH, plane, active)
-                checked
+                verified()
             } catch (_: StrictLosslessStrip.Rejected) {
                 RawCodeLevels.Unavailable(storage)
             }

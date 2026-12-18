@@ -491,7 +491,8 @@ object DngDecoder {
                         !ifd0.computational && exifIfd?.computational != true,
                     losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa },
                     sfrFilesPlane = croppedBuffer.takeIf {
-                        fromFilesForSfr && savedPath == null && rawIfd.compression == 1 && rawLooksSingleCfa
+                        fromFilesForSfr && savedPath == null && rawLooksSingleCfa &&
+                            (rawIfd.compression == 1 || rawIfd.compression == 7)
                     }
                 )
             )

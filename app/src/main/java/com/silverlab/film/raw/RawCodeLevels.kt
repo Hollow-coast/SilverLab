@@ -1,5 +1,7 @@
 package com.silverlab.film.raw
 
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.log2
 
 /** Independent of the renderer's best-effort black/white defaults and noise metadata. */
@@ -24,18 +26,28 @@ sealed interface RawCodeLevels {
     ) : RawCodeLevels {
         private data class State(val witness: ((() -> Unit) -> RawCodeLevels)?, val result: RawCodeLevels?)
         @Volatile private var state = State(witness, null)
+        private val verificationGate = ReentrantLock()
 
         internal fun verify(plane: ShortArray, checkActive: () -> Unit): RawCodeLevels {
             checkActive()
             if (plane !== originalPlane) return Unavailable(Reason.STORAGE)
-            val snapshot = state
-            snapshot.result?.let { return it }
-            val outcome = checkNotNull(snapshot.witness)(checkActive)
-            checkActive()
-            // Do not cache a cancelled/partial proof. After a completed attempt,
-            // retain only the verdict, dropping the original compressed bytes.
-            return synchronized(this) {
-                state.result ?: outcome.also { state = State(null, it) }
+            state.result?.let { return it }
+
+            // Closing and reopening the same capture can overlap coroutine teardown.
+            // Wait off-main with cancellation checks rather than decoding a second proof.
+            while (!verificationGate.tryLock(25, TimeUnit.MILLISECONDS)) checkActive()
+            try {
+                checkActive()
+                val snapshot = state
+                snapshot.result?.let { return it }
+                val outcome = checkNotNull(snapshot.witness)(checkActive)
+                checkActive()
+                // A cancelled partial proof is not cached. A terminal verdict
+                // drops the closure and its original compressed snapshot.
+                state = State(null, outcome)
+                return outcome
+            } finally {
+                verificationGate.unlock()
             }
         }
     }

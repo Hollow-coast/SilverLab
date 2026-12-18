@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.silverlab.film.raw.BayerSfrInput
+import com.silverlab.film.raw.RawCodeDiagnostic
 import com.silverlab.film.raw.RawCodeLevels
 import com.silverlab.film.raw.RawFrame
 import com.silverlab.film.raw.SlantedEdgeSfr
@@ -36,9 +37,16 @@ private sealed interface SfrState {
 }
 
 @Composable
-internal fun BayerSfrSection(frame: RawFrame, identity: Any) {
-    val options=(frame.rawCodeLevels as? RawCodeLevels.Verified)?.sfrInput
+internal fun BayerSfrSection(frame: RawFrame, identity: Any, rawResult: RawCodeDiagnostic.Result?) {
+    val evidence=frame.rawCodeLevels
+    val pending=evidence is RawCodeLevels.LosslessPending
     val plane=frame.bayerData
+    // Only the RAW levels worker may complete the shared strip proof; this
+    // section reads an already-verified input and never decompresses anything.
+    val options=if(pending) (rawResult as? RawCodeDiagnostic.Result.Measured)?.levels?.sfrInput
+        else (evidence as? RawCodeLevels.Verified)?.sfrInput
+    val waiting=pending && plane!=null && rawResult==null
+    val unavailable=pending && (plane==null || options==null || frame.burstFrameCount!=1)
     var run by remember(identity,options) { mutableIntStateOf(0) }
     var state by remember(identity,options) { mutableStateOf<SfrState>(SfrState.Idle) }
 
@@ -61,16 +69,30 @@ internal fun BayerSfrSection(frame: RawFrame, identity: Any) {
 
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
         TextButton(
-            enabled=state !is SfrState.Running,
+            enabled=!unavailable && state !is SfrState.Running,
             onClick={state=SfrState.Running;run++},
             colors=ButtonDefaults.textButtonColors(contentColor=Color(0xFFE88D4F)),
             modifier=Modifier.testTag("raw-sfr-measure")
         ) { Text(AppStrings.tr("Analyze slanted edge","Проверить наклонный край")) }
         when(val value=state) {
-            SfrState.Idle -> Text(AppStrings.tr(
-                "Center one slightly tilted edge in an original RAW.",
-                "Помести один слегка наклонённый край в центр исходного RAW."
-            ),fontSize=11.sp)
+            SfrState.Idle -> when {
+                waiting -> Text(AppStrings.tr(
+                    "Available after verifying the original lossless Bayer codes.",
+                    "Доступно после проверки исходных сжатых кодов Bayer."
+                ),fontSize=11.sp,modifier=Modifier.testTag("raw-sfr-await-proof"))
+                unavailable -> Text(
+                    AppStrings.tr("Edge not measured: ","Край не измерен: ")+
+                        if (rawResult is RawCodeDiagnostic.Result.Declined) AppStrings.tr(
+                            "the original lossless Bayer codes could not be verified.",
+                            "не удалось подтвердить исходные сжатые коды Bayer."
+                        ) else refusal(SlantedEdgeSfr.Refusal.SOURCE),
+                    fontSize=11.sp,modifier=Modifier.testTag("raw-sfr-refusal")
+                )
+                else -> Text(AppStrings.tr(
+                    "Center one slightly tilted edge in an original RAW.",
+                    "Помести один слегка наклонённый край в центр исходного RAW."
+                ),fontSize=11.sp)
+            }
             SfrState.Running -> Text(AppStrings.tr(
                 "Analyzing one green Bayer site…","Анализируем один зелёный сайт Bayer…"
             ),fontSize=11.sp)
@@ -114,8 +136,8 @@ private fun SfrResult(result: BayerSfrInput.Measurement) {
 @Composable
 private fun refusal(reason: SlantedEdgeSfr.Refusal): String = when(reason) {
     SlantedEdgeSfr.Refusal.SOURCE -> AppStrings.tr(
-        "requires a verified uncompressed Bayer DNG from Files that declares no prior noise reduction.",
-        "нужен проверенный несжатый Bayer DNG из «Файлов» с отметкой DNG об отсутствии шумоподавления."
+        "requires verified original Bayer codes in a Files DNG that declares no prior noise reduction.",
+        "нужен DNG из «Файлов» с подтверждёнными исходными кодами Bayer и отметкой об отсутствии шумоподавления."
     )
     SlantedEdgeSfr.Refusal.SIZE -> AppStrings.tr(
         "active area is too small for a 256×256 sensor crop.",

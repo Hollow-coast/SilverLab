@@ -74,7 +74,7 @@ class StrictLosslessStripTest {
 
     private fun writeTiff(
         samples: IntArray, precision: Int, prediction: Int, compressed: Boolean, order: ByteOrder,
-        change: String? = null
+        change: String? = null, nr: Pair<Int, Int>? = null
     ): ByteArray {
         fun tag(id: Int, int: Boolean, vararg v: Int): Tag {
             val b = ByteBuffer.allocate(v.size * (if (int) 4 else 2)).order(order)
@@ -118,6 +118,11 @@ class StrictLosslessStripTest {
             tag(50713, false, 2, 2), tag(50714, false, 61, 73, 87, 91),
             tag(50717, true, (1 shl precision) - 73), tag(50829, true, 2, 2, h, w)
         )
+        if (nr != null) {
+            val encoded = ByteBuffer.allocate(8).order(order).putInt(nr.first).putInt(nr.second).array()
+            tags.add(Tag(50935, 5, 1, encoded))
+        }
+        if (change == "sequence") tags.add(byte(52548, 1))
         if (change == "external tables") tags.add(byte(347, 0xFF, 0xD8, 0xFF, 0xD9))
         if (change == "interleaved rows") tags.add(tag(50975, true, 2))
         if (change == "opcodes") tags.add(byte(51008, 0, 0, 0, 0))
@@ -175,6 +180,36 @@ class StrictLosslessStripTest {
             assertEquals(b.levels.black, a.levels.black)
             assertEquals(b.sites, a.sites)
         }
+    }
+
+    @Test fun sfrRequiresTheSameCompletedFilesProofAndDoesNotChangeHistogramEligibility() {
+        val pattern = codes(12)
+        fun frame(nr: Pair<Int, Int>?, change: String? = null, files: Boolean = true) =
+            checkNotNull(DngDecoder.parseHighBitDepthDng(
+                writeTiff(pattern, 12, 4, true, ByteOrder.BIG_ENDIAN, change, nr), 0, null,
+                fromFilesForSfr = files
+            ))
+
+        val good = frame(0 to 1)
+        assertTrue(good.rawCodeLevels is RawCodeLevels.LosslessPending)
+        val accepted = measure(good) as RawCodeDiagnostic.Result.Measured
+        val input = checkNotNull(accepted.levels.sfrInput)
+        assertEquals(SlantedEdgeSfr.Refusal.SIZE, assertThrows(SlantedEdgeSfr.Refused::class.java) {
+            input.patch(good.bayerData!!)
+        }.reason)
+        assertEquals(SlantedEdgeSfr.Refusal.SOURCE, assertThrows(SlantedEdgeSfr.Refused::class.java) {
+            input.patch(good.bayerData!!.copyOf())
+        }.reason)
+        assertSame(input, (measure(good) as RawCodeDiagnostic.Result.Measured).levels.sfrInput)
+
+        for (legacy in listOf(frame(null), frame(0 to 0), frame(1 to 2), frame(0 to 1, "sequence"),
+                              frame(0 to 1, files = false))) {
+            val levels = measure(legacy) as RawCodeDiagnostic.Result.Measured
+            assertEquals(accepted.sites, levels.sites)
+            assertNull(levels.levels.sfrInput)
+        }
+        val truncated = frame(0 to 1, "no EOI")
+        assertEquals(RawCodeDiagnostic.Result.Declined(RawCodeLevels.Reason.STORAGE), measure(truncated))
     }
 
     @Test fun longHuffmanCodesByteStuffingAndSignedCategory16ReadExactlyAllSamples() {

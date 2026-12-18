@@ -95,7 +95,7 @@ private fun RawCodeLevelsDialog(frame: RawFrame, identity: Any, onDismiss: () ->
                 Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BayerSfrSection(frame, identity)
+                BayerSfrSection(frame, identity, result)
                 PtcPairSection(frame.ptcPrimary, identity)
                 val state = result
                 when {
