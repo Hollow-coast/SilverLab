@@ -1,0 +1,312 @@
+diff --git a/app/src/main/cpp/vulkan_engine.cpp b/app/src/main/cpp/vulkan_engine.cpp
+index f970c05..4b3625a 100644
+--- a/app/src/main/cpp/vulkan_engine.cpp
++++ b/app/src/main/cpp/vulkan_engine.cpp
+@@ -3,0 +4,2 @@
++#include <jni.h>
++#include <chrono>
+@@ -24,0 +27,17 @@ namespace {
++struct B1Trace {
++    bool on=false;
++    uint64_t alloc=0, input=0, setup=0, submit=0, wait=0, output=0, cleanup=0, query=0;
++    uint64_t allocatedBytes=0, allocatedCount=0, copiesEachWay=0, strips=0, lastRows=0, maxRows=0;
++    double deviceNs=0;
++    uint32_t queryOK=0;
++};
++thread_local B1Trace b1;
++uint32_t b1ValidBits=0;
++float b1Period=0;
++uint64_t b1Now() {
++    return b1.on ? static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count()) : 0;
++}
++void b1Acc(uint64_t& counter, uint64_t t) {
++    if(t) counter+=b1Now()-t;
++}
+@@ -145,0 +165,2 @@ bool VulkanEngine::initLocked() {
++                b1ValidBits=qProps[i].timestampValidBits;
++                b1Period=props.limits.timestampPeriod;
+@@ -430,0 +452 @@ bool VulkanEngine::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
++    if(b1.on) {b1.allocatedBytes+=req.size; ++b1.allocatedCount;}
+@@ -481 +503,4 @@ bool VulkanEngine::submitAndWait(VkCommandBuffer cmd) const {
+-    if (vkQueueSubmit_(computeQueue_, 1, &si, fence_) != VK_SUCCESS) return false;
++    const auto b1Submit=b1Now();
++    const auto submit=vkQueueSubmit_(computeQueue_, 1, &si, fence_);
++    b1Acc(b1.submit,b1Submit);
++    if (submit != VK_SUCCESS) return false;
+@@ -483 +508,4 @@ bool VulkanEngine::submitAndWait(VkCommandBuffer cmd) const {
+-    return vkWaitForFences_(device_, 1, &fence_, VK_TRUE, 10ULL * 1000000000ULL) == VK_SUCCESS;
++    const auto b1Wait=b1Now();
++    const auto wait=vkWaitForFences_(device_, 1, &fence_, VK_TRUE, 10ULL * 1000000000ULL);
++    b1Acc(b1.wait,b1Wait);
++    return wait == VK_SUCCESS;
+@@ -949,0 +978,27 @@ bool VulkanEngine::runUltraGrainDirField(
++    if(b1.on) {
++        ++b1.strips;
++        b1.lastRows=static_cast<uint64_t>(height);
++        b1.maxRows=std::max(b1.maxRows,b1.lastRows);
++        b1.copiesEachWay+=halfBytes;
++    }
++    VkQueryPool query=VK_NULL_HANDLE;
++    PFN_vkDestroyQueryPool destroyQuery=nullptr;
++    auto readQuery=PFN_vkGetQueryPoolResults{};
++    auto resetQuery=PFN_vkCmdResetQueryPool{};
++    auto writeTime=PFN_vkCmdWriteTimestamp{};
++    auto b1Setup=b1Now();
++    if(b1.on && b1ValidBits>0 && b1ValidBits<=64 && std::isfinite(b1Period) && b1Period>0) {
++        auto createQuery=reinterpret_cast<PFN_vkCreateQueryPool>(vkGetDeviceProcAddr_(device_,"vkCreateQueryPool"));
++        destroyQuery=reinterpret_cast<PFN_vkDestroyQueryPool>(vkGetDeviceProcAddr_(device_,"vkDestroyQueryPool"));
++        readQuery=reinterpret_cast<PFN_vkGetQueryPoolResults>(vkGetDeviceProcAddr_(device_,"vkGetQueryPoolResults"));
++        resetQuery=reinterpret_cast<PFN_vkCmdResetQueryPool>(vkGetDeviceProcAddr_(device_,"vkCmdResetQueryPool"));
++        writeTime=reinterpret_cast<PFN_vkCmdWriteTimestamp>(vkGetDeviceProcAddr_(device_,"vkCmdWriteTimestamp"));
++        if(createQuery && destroyQuery && readQuery && resetQuery && writeTime) {
++            VkQueryPoolCreateInfo ci{};
++            ci.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
++            ci.queryType=VK_QUERY_TYPE_TIMESTAMP;
++            ci.queryCount=2;
++            if(createQuery(device_,&ci,nullptr,&query)!=VK_SUCCESS) query=VK_NULL_HANDLE;
++        }
++    }
++    b1Acc(b1.query,b1Setup);
+@@ -951,0 +1007,2 @@ bool VulkanEngine::runUltraGrainDirField(
++        auto t=b1Now();
++        if(query!=VK_NULL_HANDLE) destroyQuery(device_,query,nullptr);
+@@ -961,0 +1019 @@ bool VulkanEngine::runUltraGrainDirField(
++        b1Acc(b1.cleanup,t);
+@@ -963,0 +1022 @@ bool VulkanEngine::runUltraGrainDirField(
++    auto b1Alloc=b1Now();
+@@ -971,0 +1031 @@ bool VulkanEngine::runUltraGrainDirField(
++    b1Acc(b1.alloc,b1Alloc);
+@@ -972,0 +1033 @@ bool VulkanEngine::runUltraGrainDirField(
++        const auto t=b1Now();
+@@ -979,0 +1041 @@ bool VulkanEngine::runUltraGrainDirField(
++        b1Acc(b1.input,t);
+@@ -981,0 +1044 @@ bool VulkanEngine::runUltraGrainDirField(
++    auto b1Record=b1Now();
+@@ -1026,0 +1090,4 @@ bool VulkanEngine::runUltraGrainDirField(
++    if(query!=VK_NULL_HANDLE) {
++        resetQuery(cmd,query,0,2);
++        writeTime(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,query,0);
++    }
+@@ -1027,0 +1095 @@ bool VulkanEngine::runUltraGrainDirField(
++    if(query!=VK_NULL_HANDLE) writeTime(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,query,1);
+@@ -1032 +1100,7 @@ bool VulkanEngine::runUltraGrainDirField(
+-    if (vkEndCommandBuffer_(cmd) != VK_SUCCESS || !submitAndWait(cmd)) {
++    const auto ended=vkEndCommandBuffer_(cmd);
++    b1Acc(b1.setup,b1Record);
++    const auto submitWindow=b1Now();
++    if (ended != VK_SUCCESS || !submitAndWait(cmd)) {
++        // The unchanged helper may report a timeout after queue acceptance.
++        // Leave the debug query alone rather than add a possibly premature destroy.
++        if(ended==VK_SUCCESS) query=VK_NULL_HANDLE;
+@@ -1035,0 +1110,14 @@ bool VulkanEngine::runUltraGrainDirField(
++    // Only read available query slots AFTER the existing completion fence. No extra wait.
++    if(query!=VK_NULL_HANDLE) {
++        auto t=b1Now();
++        uint64_t ticks[2]{};
++        const auto periodNs=std::ldexp(static_cast<double>(b1Period),static_cast<int>(b1ValidBits));
++        if((t-submitWindow)<periodNs &&
++           readQuery(device_,query,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
++            const uint64_t mask=b1ValidBits==64 ? UINT64_MAX : ((uint64_t(1)<<b1ValidBits)-1);
++            const uint64_t dt=(ticks[1]-ticks[0]) & mask;
++            const double ns=static_cast<double>(dt)*b1Period;
++            if(std::isfinite(ns) && ns>0) { b1.deviceNs+=ns; ++b1.queryOK; }
++        }
++        b1Acc(b1.query,t);
++    }
+@@ -1038,0 +1127 @@ bool VulkanEngine::runUltraGrainDirField(
++        const auto t=b1Now();
+@@ -1045,0 +1135 @@ bool VulkanEngine::runUltraGrainDirField(
++        b1Acc(b1.output,t);
+@@ -1084,0 +1175,18 @@ void VulkanEngine::shutdown() {
++extern "C" JNIEXPORT void JNICALL Java_com_silverlab_film_Probe_b1Begin(JNIEnv*,jobject) {
++    b1=B1Trace{};
++    b1.on=true;
++}
++extern "C" JNIEXPORT void JNICALL Java_com_silverlab_film_Probe_b1Finish(JNIEnv* env,jobject,jstring tag) {
++    b1.on=false;
++    const char* name=env->GetStringUTFChars(tag,nullptr);
++    if(!name) return;
++    auto u=[](uint64_t n){return static_cast<unsigned long long>(n);};
++    __android_log_print(ANDROID_LOG_INFO,"B1Native",
++        "tag=%s strips=%llu maxRows=%llu tailRows=%llu allocCount=%llu allocBytes=%llu copiesEachWay=%llu "
++        "vkAllocNs=%llu vkCopyInNs=%llu vkRecordNs=%llu vkSubmitNs=%llu vkFenceNs=%llu vkCopyOutNs=%llu "
++        "vkCleanupNs=%llu vkQueryCpuNs=%llu validBits=%u timestampPeriodNs=%g deviceQueries=%u deviceNs=%.0f",
++        name,u(b1.strips),u(b1.maxRows),u(b1.lastRows),u(b1.allocatedCount),u(b1.allocatedBytes),u(b1.copiesEachWay),
++        u(b1.alloc),u(b1.input),u(b1.setup),u(b1.submit),u(b1.wait),u(b1.output),u(b1.cleanup),u(b1.query),
++        b1ValidBits,b1Period,b1.queryOK,b1.deviceNs);
++    env->ReleaseStringUTFChars(tag,name);
++}
+diff --git a/app/src/main/java/com/silverlab/film/engine/B1Profile.kt b/app/src/main/java/com/silverlab/film/engine/B1Profile.kt
+new file mode 100644
+index 0000000..e7d430b
+--- /dev/null
++++ b/app/src/main/java/com/silverlab/film/engine/B1Profile.kt
+@@ -0,0 +1,30 @@
++package com.silverlab.film.engine
++
++import android.util.Log
++
++/** Isolated APK only. No added GLES fence, readback or uniform. */
++internal object B1Profile {
++    private val time=linkedMapOf<String,Long>()
++    private val counts=linkedMapOf<String,Long>()
++    private var active=false
++    fun begin() { time.clear();counts.clear();active=true }
++    fun beginTime()=if(active) System.nanoTime() else 0L
++    fun end(key:String,t:Long) {
++        if(t!=0L) time[key]=(time[key]?:0)+(System.nanoTime()-t)
++    }
++    fun add(key:String,n:Long=1) {
++        if(active) counts[key]=(counts[key]?:0)+n
++    }
++    fun max(key:String,n:Long) {
++        if(active) counts[key]=maxOf(counts[key]?:0,n)
++    }
++    inline fun <T> stage(key:String,f:()->T):T {
++        val t=beginTime()
++        try { return f() } finally { end(key,t) }
++    }
++    fun finish(tag:String) {
++        active=false
++        Log.i("B1Kotlin","tag=$tag "+time.entries.joinToString(" "){"t_"+it.key+"="+it.value}+" "+
++              counts.entries.joinToString(" "){"n_"+it.key+"="+it.value})
++    }
++}
+diff --git a/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt b/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt
+index 2e488bd..c227c57 100644
+--- a/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt
++++ b/app/src/main/java/com/silverlab/film/engine/FilmGpuEngine.kt
+@@ -308 +308 @@ class FilmGpuEngine {
+-        ensureEglAndShaders()
++        B1Profile.stage("egl_setup") { ensureEglAndShaders() }
+@@ -327,0 +328 @@ class FilmGpuEngine {
++        B1Profile.add(if (needReupload) "frame_upload" else "frame_reuse")
+@@ -330 +331 @@ class FilmGpuEngine {
+-            uploadAndLinearizeFrame(frame, safeMaxDim)
++            B1Profile.stage("linear_prep_wall") { uploadAndLinearizeFrame(frame, safeMaxDim) }
+@@ -355 +356 @@ class FilmGpuEngine {
+-            runChromaDenoise(effectiveDenoise, frame)
++            B1Profile.stage("chroma_enqueue") { runChromaDenoise(effectiveDenoise, frame) }
+@@ -363 +364 @@ class FilmGpuEngine {
+-        if (!referenceD76 && !effSettings.conservativeOptics) renderHalation(effSettings, hp5Ev = hp5Ev)
++        if (!referenceD76 && !effSettings.conservativeOptics) B1Profile.stage("halation_gl_enqueue") { renderHalation(effSettings, hp5Ev = hp5Ev) }
+@@ -367 +368,2 @@ class FilmGpuEngine {
+-        ensureFinalFbo(renderW, renderH, output16Bit)
++        if (output16Bit) B1Profile.add(if (finalFbo == 0) "final_no_fbo" else "final_existing_fbo")
++        B1Profile.stage("final_target") { ensureFinalFbo(renderW, renderH, output16Bit) }
+@@ -458,0 +461,2 @@ class FilmGpuEngine {
++        B1Profile.add("vk_strip_input_and_output_direct_requested", 2L*halfBytes)
++        val directStart=B1Profile.beginTime()
+@@ -467,0 +472,2 @@ class FilmGpuEngine {
++        B1Profile.end("vk_direct_alloc",directStart)
++
+@@ -470 +476 @@ class FilmGpuEngine {
+-            createFboChecked(w, h, hdrInternalFormat, hdrFormat, hdrType)
++            B1Profile.stage("vk_density_fbo_alloc") { createFboChecked(w, h, hdrInternalFormat, hdrFormat, hdrType) }
+@@ -484,2 +490,4 @@ class FilmGpuEngine {
+-            renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, sourceRaster, null,
+-                isCancelled = isCancelled, onProgress = null, densityTarget = target.fbo, hp5Ev = hp5Ev)
++            B1Profile.stage("vk_density_gl_enqueue") {
++                renderEmulsionToBitmap(settings, sceneCct, crop, w, h, rayCount, field, sourceRaster, null,
++                    isCancelled = isCancelled, onProgress = null, densityTarget = target.fbo, hp5Ev = hp5Ev)
++            }
+@@ -494 +502,2 @@ class FilmGpuEngine {
+-            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA16F, w, h)
++            B1Profile.add("vk_density_residual_targets_logical_bytes", 16L*w*h)
++            B1Profile.stage("vk_residual_texture_alloc") { GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA16F, w, h) }
+@@ -501 +510,7 @@ class FilmGpuEngine {
+-                GLES30.glReadPixels(0, y, w, count, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, inHalfBuf)
++                B1Profile.max("vk_strip_rows_max",count.toLong())
++                if (y+count==h) B1Profile.add("vk_strip_tail_rows",count.toLong())
++                B1Profile.add("vk_strips")
++                B1Profile.add("vk_gl_to_host_bytes",8L*w*count)
++                B1Profile.stage("vk_density_gl_read_wait") {
++                    GLES30.glReadPixels(0, y, w, count, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, inHalfBuf)
++                }
+@@ -503,3 +518,4 @@ class FilmGpuEngine {
+-                val ok = VulkanComputeBridge.runUltraGrainDirField(
+-                    inHalfBuf, outHalfBuf, w, count, field, rayCount, y
+-                ) { progress -> onProgress?.invoke((y + progress * count) / h) }
++                val ok = B1Profile.stage("vk_bridge_wall") {
++                    VulkanComputeBridge.runUltraGrainDirField(inHalfBuf, outHalfBuf, w, count, field, rayCount, y)
++                        { progress -> onProgress?.invoke((y + progress * count) / h) }
++                }
+@@ -508,2 +524,3 @@ class FilmGpuEngine {
+-                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, y, w, count,
+-                    GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, outHalfBuf)
++                B1Profile.add("vk_host_to_gl_bytes",8L*w*count)
++                B1Profile.stage("vk_gl_residual_upload_wall") { GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, y, w, count,
++                    GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, outHalfBuf) }
+@@ -1165,10 +1182,15 @@ class FilmGpuEngine {
+-            val sb: ShortBuffer = ByteBuffer.allocateDirect(frame.bayerData.size * 2)
+-                .order(ByteOrder.nativeOrder()).asShortBuffer()
+-            sb.put(frame.bayerData)
+-            sb.position(0)
+-
+-            GLES30.glTexImage2D(
+-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16UI,
+-                frame.width, frame.height, 0,
+-                GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
+-            )
++            B1Profile.add("bayer_direct_bytes",frame.bayerData.size*2L)
++            val sb = B1Profile.stage("bayer_pack_direct") {
++                val buf: ShortBuffer = ByteBuffer.allocateDirect(frame.bayerData.size * 2)
++                    .order(ByteOrder.nativeOrder()).asShortBuffer()
++                buf.put(frame.bayerData)
++                buf.position(0)
++                buf
++            }
++            B1Profile.stage("bayer_gl_upload_wall") {
++                GLES30.glTexImage2D(
++                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16UI,
++                    frame.width, frame.height, 0,
++                    GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, sb
++                )
++            }
+@@ -1239 +1261 @@ class FilmGpuEngine {
+-            drawQuad()
++            B1Profile.stage("demosaic_gl_enqueue") { drawQuad() }
+@@ -1643,0 +1666 @@ class FilmGpuEngine {
++        val finishStage=B1Profile.beginTime()
+@@ -1691,0 +1715,2 @@ class FilmGpuEngine {
++        B1Profile.end(if(vkGrainDirTex!=0) "gl_final_with_vk_wall" else "gl_final_inline_grain_wall",finishStage)
++
+@@ -1762,0 +1788,5 @@ class FilmGpuEngine {
++        B1Profile.add("final_rgba_direct_bytes",stripRows.toLong()*bytesPerRow)
++        B1Profile.add("final_rgb_strip_array_bytes",stripRows.toLong()*srcW*6)
++        B1Profile.add("final_argb_strip_array_bytes",stripRows.toLong()*srcW*4)
++        B1Profile.add("final_preview_logical_bytes",srcW.toLong()*srcH*4)
++        val alloc=B1Profile.beginTime()
+@@ -1766,0 +1797,2 @@ class FilmGpuEngine {
++        B1Profile.end("final_read_buffers_alloc",alloc)
++        B1Profile.add("final_read_bpp",mode.bytesPerPixel.toLong())
+@@ -1777,2 +1809,6 @@ class FilmGpuEngine {
+-            HiBitExportPrecision.readStrip(firstRow, { GLES30.glGetError() }) {
+-                GLES30.glReadPixels(0, firstRow, srcW, rows, GLES30.GL_RGBA, readType, buf)
++            B1Profile.add("final_strips")
++            B1Profile.add("final_host_read_bytes",rows.toLong()*bytesPerRow)
++            B1Profile.stage("final_gl_read_wait") {
++                HiBitExportPrecision.readStrip(firstRow, { GLES30.glGetError() }) {
++                    GLES30.glReadPixels(0, firstRow, srcW, rows, GLES30.GL_RGBA, readType, buf)
++                }
+@@ -1780,0 +1817 @@ class FilmGpuEngine {
++            val pack=B1Profile.beginTime()
+@@ -1784,0 +1822,2 @@ class FilmGpuEngine {
++            B1Profile.end("rgb16_pack_cpu",pack)
++            val forPreview=B1Profile.beginTime()
+@@ -1787 +1826,2 @@ class FilmGpuEngine {
+-            sink.onStrip(out, srcW, srcH, rows)
++            B1Profile.end("argb_preview_cpu",forPreview)
++            B1Profile.stage("png_sink_rows_wall") { sink.onStrip(out, srcW, srcH, rows) }
+diff --git a/app/src/main/java/com/silverlab/film/storage/HiBitFormats.kt b/app/src/main/java/com/silverlab/film/storage/HiBitFormats.kt
+index 7fc89d1..11fd5b6 100644
+--- a/app/src/main/java/com/silverlab/film/storage/HiBitFormats.kt
++++ b/app/src/main/java/com/silverlab/film/storage/HiBitFormats.kt
+@@ -489 +489 @@ internal class Png16Encoder(
+-            flushDeflater()
++            com.silverlab.film.engine.B1Profile.stage("png_deflate_flush_wall") { flushDeflater() }
+@@ -522,0 +523 @@ internal class Png16Encoder(
++            val idatStart=com.silverlab.film.engine.B1Profile.beginTime()
+@@ -535,0 +537 @@ internal class Png16Encoder(
++            com.silverlab.film.engine.B1Profile.end("png_idat_copy_wall",idatStart)
