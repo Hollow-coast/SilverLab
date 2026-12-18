@@ -598,9 +598,11 @@ internal class Tiff16Encoder(
 ) : Row16Encoder {
     private val rowsPerStrip = minOf(32, height).coerceAtLeast(1)
     private val stripBuf = ByteArray(rowsPerStrip * width * 6)
+    private val drain = ByteArray(64 * 1024)
     private var stripRows = 0
     private var stripFill = 0 // bytes filled in stripBuf
     private val tempOut = FileOutputStream(tempFile)
+    private var deflater: Deflater? = null
     private val byteCounts = ArrayList<Long>()
     private var totalDataBytes = 0L
     private var rowsWritten = 0
@@ -636,23 +638,30 @@ internal class Tiff16Encoder(
 
     private fun flushStrip() {
         if (stripRows == 0) return
-        val def = Deflater(Deflater.DEFAULT_COMPRESSION)
-        def.setInput(stripBuf, 0, stripFill)
-        def.finish()
-        var written = 0L
-        val buf = ByteArray(64 * 1024)
-        while (!def.finished()) {
-            val n = def.deflate(buf)
-            if (n > 0) {
-                tempOut.write(buf, 0, n)
-                written += n
+        var complete = false
+        try {
+            val def = deflater ?: Deflater(Deflater.DEFAULT_COMPRESSION).also { deflater = it }
+            // Each TIFF strip is a complete, independently decodable zlib stream.
+            if (byteCounts.isNotEmpty()) def.reset()
+            def.setInput(stripBuf, 0, stripFill)
+            def.finish()
+            var written = 0L
+            while (!def.finished()) {
+                val n = def.deflate(drain)
+                if (n > 0) {
+                    tempOut.write(drain, 0, n)
+                    written += n
+                }
             }
+            byteCounts.add(written)
+            totalDataBytes += written
+            stripRows = 0
+            stripFill = 0
+            complete = true
+        } finally {
+            // A partial strip has already changed the temp file and cannot be retried in place.
+            if (!complete) abort()
         }
-        def.end()
-        byteCounts.add(written)
-        totalDataBytes += written
-        stripRows = 0
-        stripFill = 0
     }
 
     override fun finishTo(out: OutputStream) {
@@ -667,6 +676,7 @@ internal class Tiff16Encoder(
         }
         try {
             flushStrip()
+            releaseDeflater()
             tempOut.flush()
             tempOut.close()
             closed = true
@@ -690,13 +700,12 @@ internal class Tiff16Encoder(
             // Header: II, 42, IFD at offset 8
             out.write(byteArrayOf('I'.code.toByte(), 'I'.code.toByte(), 42, 0, 8, 0, 0, 0))
             out.write(block)
-            val buf = ByteArray(64 * 1024)
             FileInputStream(tempFile).use { input ->
                 var copied = 0L
                 while (copied < totalDataBytes) {
-                    val n = input.read(buf, 0, minOf(buf.size.toLong(), totalDataBytes - copied).toInt())
+                    val n = input.read(drain, 0, minOf(drain.size.toLong(), totalDataBytes - copied).toInt())
                     if (n <= 0) break
-                    out.write(buf, 0, n)
+                    out.write(drain, 0, n)
                     copied += n
                 }
             }
@@ -706,12 +715,19 @@ internal class Tiff16Encoder(
         }
     }
 
+    private fun releaseDeflater() {
+        val def = deflater ?: return
+        deflater = null
+        try { def.end() } catch (_: Exception) {}
+    }
+
     override fun abort() {
+        releaseDeflater()
         if (!closed) {
             closed = true
             try { tempOut.close() } catch (_: Exception) {}
         }
-        tempFile.delete()
+        try { tempFile.delete() } catch (_: SecurityException) {}
     }
 
     companion object {
