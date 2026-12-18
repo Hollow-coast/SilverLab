@@ -17,13 +17,67 @@ internal object StrictLosslessStrip {
     fun walk(
         data: ByteBuffer, offset: Int, length: Int, width: Int, height: Int, precision: Int,
         rowA: IntArray, rowB: IntArray, checkActive: () -> Unit, sink: Sink
+    ) = walkBytes(Bytes(data), offset, length, width, height, precision, rowA, rowB, checkActive, sink)
+
+    internal const val CACHE_BYTES = 32 * 1024
+
+    /** Same decoder, one read-only strip window, never a materialized payload. */
+    fun walkPositional(
+        source: PtcReadAt, offset: Long, length: Int, width: Int, height: Int, precision: Int,
+        rowA: IntArray, rowB: IntArray, checkActive: () -> Unit, sink: Sink,
+    ) {
+        if (offset < 0 || length < 4 || offset > source.size - length) deny(Stage.BOUNDS)
+        walkBytes(Bytes(null, StripCache(source, offset, length, checkActive)), 0, length,
+            width, height, precision, rowA, rowB, checkActive, sink)
+    }
+
+    private class Bytes(val buffer: ByteBuffer?, val cache: StripCache? = null) {
+        val limit = buffer?.limit() ?: checkNotNull(cache).length
+        fun u8(i: Int): Int = (if (buffer != null) buffer.get(i) else checkNotNull(cache).get(i)).toInt() and 255
+    }
+
+    private class StripCache(
+        val source: PtcReadAt, val start: Long, val length: Int, val check: () -> Unit,
+    ) {
+        private val bytes = ByteArray(minOf(CACHE_BYTES,length))
+        private var first = -1
+        private var end = -1
+        private var lookBehindAt = -1
+        private var lookBehind: Byte = 0
+        fun get(at: Int): Byte {
+            if (at == lookBehindAt && at >= 0) return lookBehind
+            if (at !in first until end) {
+                check()
+                if (at !in 0 until length) deny(Stage.BOUNDS)
+                // Align to strip-relative blocks. The final read ends at the
+                // declared strip boundary, never at the following file block.
+                val aligned = at and -CACHE_BYTES
+                val count = minOf(bytes.size,length-aligned)
+                // ensure() can peek through a chunk edge at FF, then
+                // finish() consumes that same FF. Keep one look-behind so
+                // a marker on the boundary cannot reread two whole chunks.
+                val previous = aligned-1
+                lookBehindAt = if (previous in first until end) previous else -1
+                if (lookBehindAt >= 0) lookBehind = bytes[previous-first]
+                source.readFully(start + aligned,bytes,count)
+                first = aligned
+                end = aligned + count
+                check()
+            }
+            return bytes[at-first]
+        }
+    }
+
+    private fun walkBytes(
+        data: Bytes, offset: Int, length: Int, width: Int, height: Int, precision: Int,
+        rowA: IntArray, rowB: IntArray, checkActive: () -> Unit, sink: Sink,
     ) {
         if (width !in 2..32768 || height !in 1..32768 || precision !in setOf(10, 12, 14, 16) ||
             rowA.size != width || rowB.size != width || rowA === rowB ||
-            offset < 0 || length < 4 || offset.toLong() + length > data.limit()
+            offset < 0 || length < 4 || offset.toLong() + length > data.limit
         ) deny(Stage.BOUNDS)
         val end = offset + length
-        fun u8(i: Int) = data.get(i).toInt() and 255
+        fun u8(i: Int) = data.u8(i)
         fun u16(i: Int) = (u8(i) shl 8) or u8(i + 1)
         if (u16(offset) != 0xFFD8) deny(Stage.MARKER)
 
@@ -144,10 +198,10 @@ internal object StrictLosslessStrip {
         }
     }
 
-    private class Entropy(val input: ByteBuffer, var pos: Int, val end: Int) {
+    private class Entropy(val input: Bytes, var pos: Int, val end: Int) {
         private var bits = 0
         private var accumulator = 0
-        private fun u8(i: Int) = input.get(i).toInt() and 255
+        private fun u8(i: Int) = input.u8(i)
 
         fun ensure(n: Int): Boolean {
             while (bits < n && pos < end) {
@@ -184,7 +238,7 @@ internal object StrictLosslessStrip {
     }
 
     private fun decode(
-        data: ByteBuffer, start: Int, end: Int, width: Int, height: Int, precision: Int, predictor: Int,
+        data: Bytes, start: Int, end: Int, width: Int, height: Int, precision: Int, predictor: Int,
         table: Huffman, rowA: IntArray, rowB: IntArray, checkActive: () -> Unit, sink: Sink
     ) {
         val input = Entropy(data, start, end)

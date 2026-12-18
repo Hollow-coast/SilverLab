@@ -49,9 +49,10 @@ import com.silverlab.film.ui.DarkroomScreen
 import com.silverlab.film.ui.NegativeViewer
 import com.silverlab.film.ui.AppStrings
 import com.silverlab.film.ui.RollArchiveScreen
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -248,7 +249,8 @@ private fun SilverLabApp(
                     return@launch
                 }
                 val decoded = withContext(Dispatchers.IO) {
-                    DngDecoder.decodeFromUri(activity, uri)
+                    val importContext = currentCoroutineContext()
+                    DngDecoder.decodeFromUri(activity, uri) { importContext.ensureActive() }
                 }
                 val savedAutoEv = decoded.savedDngPath?.let { autoEvPrefs.getFloat("auto_ev_$it", 0f) } ?: 0f
                 val frame = if (savedAutoEv != 0f) decoded.copy(autoExposureEv = savedAutoEv) else decoded
@@ -259,6 +261,8 @@ private fun SilverLabApp(
                 developedBitmap = null
                 developedTargetViewport = 0
                 currentRawFrame = frame
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = "Import error: ${e.message}"
             } finally {

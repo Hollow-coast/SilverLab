@@ -79,20 +79,28 @@ internal object PtcDngReader {
         val analogBalance: List<Fraction>?,
     )
 
+    data class DensitySof3(val offset: Long, val length: Int, val precision: Int)
+
     class Layout internal constructor(
         val metadata: Metadata, val endian: ByteOrder, private val rowsPerStrip: Int,
         private val offsets: LongArray, private val source: PtcReadAt, val scanMode: ScanMode? = null,
+        val densitySof3: DensitySof3? = null,
     ) {
+        fun walkDensitySof3(rowA: IntArray, rowB: IntArray, check: () -> Unit, sink: StrictLosslessStrip.Sink) {
+            val wire = densitySof3 ?: denyPtc(PtcProblem.STORAGE)
+            StrictLosslessStrip.walkPositional(source,wire.offset,wire.length,metadata.width,metadata.height,
+                wire.precision,rowA,rowB,check,sink)
+        }
         /** Exactly the full stored row; ActiveArea is a separate, validated sensor-coordinate window. */
         fun readRow(y: Int, target: ByteArray) {
-            if (y !in 0 until metadata.height || target.size < metadata.width * 2) denyPtc(PtcProblem.STORAGE)
+            if (densitySof3 != null || y !in 0 until metadata.height || target.size < metadata.width * 2) denyPtc(PtcProblem.STORAGE)
             val stride = metadata.width * 2
             source.readFully(offsets[y / rowsPerStrip] + (y % rowsPerStrip).toLong() * stride, target, stride)
         }
 
         /** A compact stored-pixel span; do not read the rest of the row for D(x). */
         fun readWindowRow(y: Int, x: Int, width: Int, target: ByteArray) {
-            if (y !in 0 until metadata.height || width !in 1..metadata.width || x !in 0..metadata.width - width ||
+            if (densitySof3 != null || y !in 0 until metadata.height || width !in 1..metadata.width || x !in 0..metadata.width - width ||
                 target.size < width * 2) denyPtc(PtcProblem.STORAGE)
             val stride = metadata.width * 2
             source.readFully(offsets[y / rowsPerStrip] + (y % rowsPerStrip).toLong() * stride + 2L * x,
@@ -241,25 +249,30 @@ internal object PtcDngReader {
             val version = integers(get(t,50706,4,PtcProblem.SOURCE,1))
             if (version[0] != 1L || version[1] > 7L ||
                 scalar(t,262,PtcProblem.SOURCE,3) != 32803L) denyPtc(PtcProblem.SOURCE)
-            if (scalar(t,259,PtcProblem.STORAGE,3) != 1L ||
-                scalar(t,258,PtcProblem.STORAGE,3) != 16L ||
-                scalar(t,277,PtcProblem.STORAGE,3) != 1L ||
+            val compression = scalar(t,259,PtcProblem.STORAGE,3)
+            val precision = scalar(t,258,PtcProblem.STORAGE,3)
+            val sof3 = density && compression == 7L
+            if (if (sof3) version[1] < 1L || precision !in listOf(12L,16L)
+                else compression != 1L || precision != 16L) denyPtc(PtcProblem.STORAGE)
+            if (scalar(t,277,PtcProblem.STORAGE,3) != 1L ||
                 listOf(266,284,317,339).any { optional(t,it,1,PtcProblem.STORAGE,3) != 1L })
                 denyPtc(PtcProblem.STORAGE)
             val w = scalar(t,256,PtcProblem.STORAGE,3,4)
             val h = scalar(t,257,PtcProblem.STORAGE,3,4)
-            if (w !in 1..MAX_WIDTH.toLong() || h < 1 || h > MAX_PIXELS / w) denyPtc(PtcProblem.STORAGE)
+            if (w !in 1..MAX_WIDTH.toLong() || h < 1 || h > MAX_PIXELS / w ||
+                (sof3 && (w < 2 || h > 32768))) denyPtc(PtcProblem.STORAGE)
             val width = w.toInt()
             val height = h.toInt()
             val rows = scalar(t,278,PtcProblem.STORAGE,3,4).coerceAtMost(h).toInt()
             if (rows < 1) denyPtc(PtcProblem.STORAGE)
             val n = 1+(height-1)/rows
-            if (n > MAX_STRIPS) denyPtc(PtcProblem.STORAGE)
+            if (n > MAX_STRIPS || (sof3 && n != 1)) denyPtc(PtcProblem.STORAGE)
             val offsets = integers(get(t,273,n,PtcProblem.STORAGE,3,4))
             val counts = integers(get(t,279,n,PtcProblem.STORAGE,3,4))
             val strips=(0 until n).map { i ->
-                val len=2L*width*minOf(rows,height-i*rows)
-                if (offsets[i] < 8 || counts[i] != len) denyPtc(PtcProblem.STORAGE)
+                val len = if (sof3) counts[i] else 2L*width*minOf(rows,height-i*rows)
+                if (offsets[i] < 8 || counts[i] != len || (sof3 && len !in 4L..MAX_BYTES))
+                    denyPtc(PtcProblem.STORAGE)
                 span(offsets[i],len)
             }.sortedBy { it.start }
             if (strips.zipWithNext().any { (a,b) -> a.overlaps(b) }) denyPtc(PtcProblem.STORAGE)
@@ -299,7 +312,7 @@ internal object PtcDngReader {
             val blacks=if (field.type==5) fractions(field,PtcProblem.LEVELS) else integers(field).map {Fraction.of(it,1)}
             val black=List(4) {blacks[it%blackN]}
             val white=scalar(t,50717,PtcProblem.LEVELS,3,4)
-            if (white !in 1..65535 || black.any { it.n>=white*it.d }) denyPtc(PtcProblem.LEVELS)
+            if (white !in 1L..((1L shl precision.toInt())-1L) || black.any { it.n>=white*it.d }) denyPtc(PtcProblem.LEVELS)
             val one=Fraction.of(1,1)
             if ((50718 in t && fractions(get(t,50718,2,PtcProblem.PROCESSING,5),PtcProblem.PROCESSING).any {it!=one}) ||
                 (50734 in t && fractions(get(t,50734,1,PtcProblem.PROCESSING,5),PtcProblem.PROCESSING)[0]!=one))
@@ -352,7 +365,8 @@ internal object PtcDngReader {
                 ScanMode(flag(34850, 0L..8L), flag(41986, 0L..2L), flag(41991, 0L..4L),
                     optical(33437), optical(37386), identity(42036), analog)
             } else null
-            return Layout(m,endian,rows,offsets,source,mode)
+            val wire = if (sof3) DensitySof3(offsets[0],counts[0].toInt(),precision.toInt()) else null
+            return Layout(m,endian,rows,offsets,source,mode,wire)
         }
     }
 }

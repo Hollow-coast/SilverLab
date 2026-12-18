@@ -25,11 +25,12 @@ internal object DngCodeLevels {
 
     fun inspect(
         b: ByteBuffer, ifd0: Int, fullWidth: Int, fullHeight: Int, outputWidth: Int, outputHeight: Int,
-        isUnambiguousPrimaryBayer: Boolean, losslessPlane: ShortArray? = null, sfrFilesPlane: ShortArray? = null
+        isUnambiguousPrimaryBayer: Boolean, losslessPlane: ShortArray? = null, sfrFilesPlane: ShortArray? = null,
+        densityRegion: DngDensityProfile.Region? = null,
     ): RawCodeLevels {
         if (!isUnambiguousPrimaryBayer) return RawCodeLevels.Unavailable(source)
         return try {
-            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight, losslessPlane, sfrFilesPlane)
+            validate(b, ifd0, fullWidth, fullHeight, outputWidth, outputHeight, losslessPlane, sfrFilesPlane, densityRegion)
         } catch (e: Declined) {
             RawCodeLevels.Unavailable(e.reason)
         } catch (_: IndexOutOfBoundsException) {
@@ -38,7 +39,8 @@ internal object DngCodeLevels {
     }
 
     private fun validate(
-        b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int, losslessPlane: ShortArray?, sfrFilesPlane: ShortArray?
+        b: ByteBuffer, start: Int, w: Int, h: Int, outW: Int, outH: Int, losslessPlane: ShortArray?, sfrFilesPlane: ShortArray?,
+        densityRegion: DngDensityProfile.Region?,
     ): RawCodeLevels {
         val capacity = b.capacity()
         if (start < 8 || start.toLong() + 2 > capacity || w !in 2..32768 || h !in 2..32768) reject(storage)
@@ -212,11 +214,11 @@ internal object DngCodeLevels {
                 limit?.let { it < 1.0 } != true && white >= 256 &&
                 sfrStorage(b, tags, occupied, ranges)
         }
-        fun verified(): RawCodeLevels.Verified {
-            if (sfr == null) return checked
+        fun verified(patch: DngDensityProfile.CodePatch? = null): RawCodeLevels.Verified {
+            if (sfr == null && patch == null) return checked
             return RawCodeLevels.Verified(checked.origin, checked.cfa, checked.region,
                 checked.white, checked.black, checked.responseLimit,
-                BayerSfrInput(sfr, area, cfa, white, black))
+                sfr?.let { BayerSfrInput(it, area, cfa, white, black) },patch)
         }
         if (strips == null) return verified()
         val plane = losslessPlane ?: reject(source)
@@ -227,8 +229,10 @@ internal object DngCodeLevels {
         val snapshot = b.asReadOnlyBuffer()
         return RawCodeLevels.LosslessPending(plane) { active ->
             try {
-                proveStrips(snapshot, w, depth, strips, area, outW, outH, plane, active)
-                verified()
+                val collector = densityRegion?.let { DngDensityProfile.PatchCollector(it) }
+                proveStrips(snapshot, w, depth, strips, area, outW, outH, plane, active,collector)
+                val patch = try { collector?.complete() } catch (_: PtcDenied) { null }
+                verified(patch)
             } catch (_: StrictLosslessStrip.Rejected) {
                 RawCodeLevels.Unavailable(storage)
             }
@@ -299,7 +303,8 @@ internal object DngCodeLevels {
 
     private fun proveStrips(
         snapshot: ByteBuffer, width: Int, depth: Int, strips: List<Strip>,
-        area: RawCodeLevels.Region, outW: Int, outH: Int, plane: ShortArray, checkActive: () -> Unit
+        area: RawCodeLevels.Region, outW: Int, outH: Int, plane: ShortArray, checkActive: () -> Unit,
+        collector: DngDensityProfile.PatchCollector?,
     ) {
         checkActive()
         if (plane.size.toLong() != outW.toLong() * outH)
@@ -311,6 +316,7 @@ internal object DngCodeLevels {
                 snapshot, strip.offset, strip.length, width, strip.rows, depth, rowA, rowB, checkActive
             ) { x, y, value ->
                 val imageY = strip.top + y
+                collector?.take(x,imageY,value)
                 if (imageY >= area.top && imageY < area.bottom && x >= area.left && x < area.right) {
                     val i = (imageY - area.top) * outW + x - area.left
                     if ((plane[i].toInt() and 0xFFFF) != value)

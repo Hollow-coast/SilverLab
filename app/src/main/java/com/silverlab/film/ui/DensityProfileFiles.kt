@@ -44,6 +44,7 @@ internal object DensityProfileFiles {
                 if (open == dark) throw DngDensityProfile.Refused(DngDensityProfile.Problem.DUPLICATE)
                 openFile(resolver, open, signal, ::active).use { o ->
                     openFile(resolver, dark, signal, ::active).use { b ->
+                        if (o.sameFile(b)) throw DngDensityProfile.Refused(DngDensityProfile.Problem.DUPLICATE)
                         val value = DngDensityProfile.evaluate(owned, o, b, ::active)
                         o.verifyUnchanged()
                         b.verifyUnchanged()
@@ -105,6 +106,9 @@ internal object DensityProfileFiles {
                 done += n
             }
         }
+
+        fun sameFile(other: OwnedSource): Boolean =
+            initial.st_dev == other.initial.st_dev && initial.st_ino == other.initial.st_ino
 
         fun verifyUnchanged() {
             active()

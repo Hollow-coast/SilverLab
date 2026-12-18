@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
 
 /**
  * Full 10/12/14/16-bit DNG / TIFF-EP decoder supporting:
@@ -61,20 +62,22 @@ object DngDecoder {
         )
     }
 
-    fun decodeFromUri(context: Context, uri: Uri): RawFrame {
+    fun decodeFromUri(context: Context, uri: Uri, checkActive: () -> Unit = {}): RawFrame {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read selected file")
 
         val rotation = readExifRotation(context, uri)
 
         try {
-            val rawFrame = parseHighBitDepthDng(bytes, rotation, null, fromFilesForSfr = true)
+            val rawFrame = parseHighBitDepthDng(bytes, rotation, null, fromFilesForSfr = true, checkActive=checkActive)
             if (rawFrame != null) {
                 Log.i(TAG, "Decoded high-bit-depth DNG: ${rawFrame.summaryString()}")
                 return rawFrame
             }
         } catch (e: OutOfMemoryError) {
             throw IllegalStateException("DNG is too large for available memory", e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Native 16-bit DNG parse skipped (${e.message}), using ImageDecoder fallback")
         }
@@ -215,7 +218,8 @@ object DngDecoder {
         parseHighBitDepthDng(bytes, fallbackRotation, savedPath, fromFilesForSfr = false)
 
     internal fun parseHighBitDepthDng(
-        bytes: ByteArray, fallbackRotation: Int, savedPath: String?, fromFilesForSfr: Boolean
+        bytes: ByteArray, fallbackRotation: Int, savedPath: String?, fromFilesForSfr: Boolean,
+        checkActive: () -> Unit = {},
     ): RawFrame? {
         if (bytes.size < 16) return null
         val order = when {
@@ -457,6 +461,40 @@ object DngDecoder {
         val phases = if (originalBayerContainer) Rms48Phases.fromOriginalContainer(bytes) else null
 
         return if (isBayer) {
+            val fileInput = fromFilesForSfr && savedPath == null
+            val declaredArea = active?.toList() ?: listOf(0,0,fullH,fullW)
+            val qualified = fileInput && rawIfd === ifd0 && originalBayerContainer
+            val sof3Check = if (qualified && rawIfd.compression == 7) {
+                try {
+                    Result.success(DngDensityProfile.prepareSof3(bytes,croppedBuffer.size,fullW,fullH,
+                        finalW,finalH,cfa,declaredArea,checkActive))
+                } catch (failure: PtcDenied) {
+                    Result.failure(failure)
+                }
+            } else null
+            val sof3Layout = sof3Check?.getOrNull()
+            val sameWitnessRegion = sof3Layout?.metadata?.takeUnless(DngDensityProfile::isOdd)
+                ?.let(DngDensityProfile::region)
+            val levels = DngCodeLevels.inspect(
+                buf, ifd0Offset, fullW, fullH, finalW, finalH,
+                rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
+                    !ifd0.computational && exifIfd?.computational != true,
+                losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa },
+                sfrFilesPlane = croppedBuffer.takeIf {
+                    fileInput && rawLooksSingleCfa && (rawIfd.compression == 1 || rawIfd.compression == 7)
+                },
+                densityRegion = sameWitnessRegion,
+            )
+            val density = when {
+                !fileInput -> null
+                rawIfd.compression != 1 && rawIfd.compression != 7 -> null
+                !qualified -> DensityPrimary.Denied(PtcProblem.SOURCE)
+                rawIfd.compression == 1 -> DngDensityProfile.bind(
+                    bytes,croppedBuffer,fullW,fullH,finalW,finalH,cfa,declaredArea
+                )
+                sof3Layout != null -> DngDensityProfile.bindSof3(sof3Layout,croppedBuffer,levels,checkActive)
+                else -> DensityPrimary.Denied((sof3Check?.exceptionOrNull() as? PtcDenied)?.reason ?: PtcProblem.STORAGE)
+            }
             RawFrame(
                 width = finalW,
                 height = finalH,
@@ -485,22 +523,8 @@ object DngDecoder {
                         active?.toList() ?: listOf(0, 0, fullH, fullW)
                     ) else PtcPrimary.Denied(PtcProblem.SOURCE)
                 } else null,
-                densityPrimary = if (fromFilesForSfr && savedPath == null && rawIfd.compression == 1) {
-                    if (rawIfd === ifd0 && originalBayerContainer) DngDensityProfile.bind(
-                        bytes, croppedBuffer, fullW, fullH, finalW, finalH, cfa,
-                        active?.toList() ?: listOf(0, 0, fullH, fullW)
-                    ) else DensityPrimary.Denied(PtcProblem.SOURCE)
-                } else null,
-                rawCodeLevels = DngCodeLevels.inspect(
-                    buf, ifd0Offset, fullW, fullH, finalW, finalH,
-                    rawIfd === ifd0 && candidates.count { it.photometric == 32803 || it.photometric == 34892 } == 1 &&
-                        !ifd0.computational && exifIfd?.computational != true,
-                    losslessPlane = croppedBuffer.takeIf { rawIfd.compression == 7 && rawLooksSingleCfa },
-                    sfrFilesPlane = croppedBuffer.takeIf {
-                        fromFilesForSfr && savedPath == null && rawLooksSingleCfa &&
-                            (rawIfd.compression == 1 || rawIfd.compression == 7)
-                    }
-                )
+                densityPrimary = density,
+                rawCodeLevels = levels,
             )
         } else {
             RawFrame(

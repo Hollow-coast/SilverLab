@@ -180,9 +180,12 @@ private fun ProfileResult(report: DngDensityProfile.Report) {
 
 @Composable
 private fun inputReason(reason: PtcProblem): String = when (reason) {
-    PtcProblem.SOURCE, PtcProblem.STORAGE -> AppStrings.tr(
-        "three original uncompressed UInt16 Bayer DNGs from Files are required.",
-        "нужны три исходных несжатых UInt16 Bayer DNG из «Файлов».")
+    PtcProblem.SOURCE -> AppStrings.tr(
+        "three original native Bayer exposures from Files are required.",
+        "нужны три исходных кадра Bayer из «Файлов».")
+    PtcProblem.STORAGE -> AppStrings.tr(
+        "RAW storage could not be verified: use uncompressed UInt16 or a supported, complete 12/16-bit SOF3 strip.",
+        "Не удалось проверить хранение RAW: нужен несжатый UInt16 или поддерживаемая полная полоса SOF3 12/16 бит.")
     PtcProblem.UNREADABLE -> AppStrings.tr("Files did not supply a stable seekable original.",
         "«Файлы» не предоставили стабильный оригинал с позиционным чтением.")
     PtcProblem.CFA -> AppStrings.tr("Bayer phase is invalid or differs.", "Фаза Bayer неверна или различается.")

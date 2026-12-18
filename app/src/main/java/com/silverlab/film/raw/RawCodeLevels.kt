@@ -58,7 +58,8 @@ sealed interface RawCodeLevels {
         val white: Int,
         val black: List<Double>,
         val responseLimit: Double?,
-        internal val sfrInput: BayerSfrInput? = null
+        internal val sfrInput: BayerSfrInput? = null,
+        internal val densityPatch: DngDensityProfile.CodePatch? = null,
     ) : RawCodeLevels
 }
 

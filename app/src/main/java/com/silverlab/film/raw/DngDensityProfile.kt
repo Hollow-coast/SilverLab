@@ -12,7 +12,9 @@ sealed class DensityPrimary {
         val storageX: Int,
         val storageY: Int,
         val stride: Int,
-        val plane: ShortArray,
+        val plane: ShortArray?,
+        val pending: RawCodeLevels.LosslessPending? = null,
+        val compact: DngDensityProfile.CodePatch? = null,
     ) : DensityPrimary()
 
     internal class Denied(val reason: PtcProblem) : DensityPrimary()
@@ -43,6 +45,73 @@ internal object DngDensityProfile {
     )
     data class Report(val region: Region, val bands: List<Band>)
 
+    // Lifetime-bound to one validated capture; callers never mutate the array.
+    internal class CodePatch(val region: Region, val values: ShortArray)
+
+    /** Explicit sensor coordinates. No dependency on EXIF, cropping or the renderer. */
+    internal class PatchCollector(private val r: Region) {
+        private val words = ShortArray(SITE_SIDE * SITE_SIDE)
+        private var count = 0
+
+        fun take(x: Int, y: Int, value: Int) {
+            val dx = x-r.firstX
+            val dy = y-r.firstY
+            if (dx in 0 until WINDOW && dy in 0 until WINDOW && ((dx or dy) and 1) == 0) {
+                words[(dy/2)*SITE_SIDE + dx/2] = value.toShort()
+                count++
+            }
+        }
+
+        /** Call only after the complete verifier has returned past its terminal EOI. */
+        fun complete(): CodePatch {
+            if (count != words.size) denyPtc(PtcProblem.STORAGE)
+            return CodePatch(r,words)
+        }
+    }
+
+    private const val ODD_INGRESS_PIXELS = 12_000_000L
+
+    internal fun prepareSof3(
+        bytes: ByteArray, planeSize: Int, storedWidth: Int, storedHeight: Int,
+        bufferWidth: Int, bufferHeight: Int, pattern: CfaPattern, declaredArea: List<Int>,
+        check: () -> Unit,
+    ): PtcDngReader.Layout {
+        val layout = PtcDngReader.readDensity(PtcMemory(bytes),check)
+        if (layout.densitySof3 == null) denyPtc(PtcProblem.STORAGE)
+        val m = layout.metadata
+        val a = m.active
+        if (m.width != storedWidth || m.height != storedHeight || pattern != m.cfa ||
+            declaredArea != listOf(a.top, a.left, a.bottom, a.right) ||
+            bufferWidth != a.right - (a.left and -2) || bufferHeight != a.bottom - (a.top and -2) ||
+            bufferWidth.toLong() * bufferHeight != planeSize.toLong()) denyPtc(PtcProblem.GEOMETRY)
+        region(m)  // Fail too-small before any original entropy processing.
+        if (isOdd(m) && m.width.toLong() * m.height > ODD_INGRESS_PIXELS) denyPtc(PtcProblem.STORAGE)
+        return layout
+    }
+
+    internal fun isOdd(metadata: PtcDngReader.Metadata): Boolean =
+        ((metadata.active.left or metadata.active.top) and 1) != 0
+
+    internal fun bindSof3(
+        layout: PtcDngReader.Layout, plane: ShortArray, levels: RawCodeLevels, check: () -> Unit,
+    ): DensityPrimary = try {
+        val m = layout.metadata
+        val mode = checkNotNull(layout.scanMode)
+        if (isOdd(m)) {
+            // Already on the Files IO worker. Retain only the 8192-byte
+            // patch, never a new compressed snapshot or a second raster.
+            val patch = readSof3(layout,region(m),IntArray(m.width),IntArray(m.width),check)
+            DensityPrimary.Ready(UUID.randomUUID(),m,mode,0,0,0,null,compact=patch)
+        } else {
+            // Another action might already be proving this source. Use the
+            // same once-per-capture lock and authoritative terminal result.
+            val pending = levels as? RawCodeLevels.LosslessPending ?: denyPtc(PtcProblem.STORAGE)
+            DensityPrimary.Ready(UUID.randomUUID(),m,mode,0,0,0,plane,pending=pending)
+        }
+    } catch (e: PtcDenied) {
+        DensityPrimary.Denied(e.reason)
+    }
+
     /**
      * Bind to the already-owned, unchanged native U16 crop, not a render.
      * The legacy crop stores row/column immediately before an odd ActiveArea
@@ -55,6 +124,7 @@ internal object DngDensityProfile {
         bufferWidth: Int, bufferHeight: Int, pattern: CfaPattern, declaredArea: List<Int>,
     ): DensityPrimary = try {
         val layout = PtcDngReader.readDensity(PtcMemory(bytes))
+        if (layout.densitySof3 != null) denyPtc(PtcProblem.STORAGE)
         val m = layout.metadata
         val a = m.active
         val storageX = a.left and -2
@@ -81,7 +151,7 @@ internal object DngDensityProfile {
         if (a.mode != b.scanMode) denyPtc(PtcProblem.PROCESSING)
     }
 
-    private fun region(m: PtcDngReader.Metadata): Region {
+    internal fun region(m: PtcDngReader.Metadata): Region {
         val area = m.active
         if (area.width < WINDOW || area.height < WINDOW) denyPtc(PtcProblem.TOO_SMALL)
         val site = when (m.cfa) {
@@ -114,9 +184,21 @@ internal object DngDensityProfile {
         return result
     }
 
-    fun evaluate(
+    private fun readSof3(layout: PtcDngReader.Layout, r: Region,
+                         rowA: IntArray, rowB: IntArray, check: () -> Unit): CodePatch {
+        val collector = PatchCollector(r)
+        try {
+            layout.walkDensitySof3(rowA,rowB,check,collector::take)
+        } catch (_: StrictLosslessStrip.Rejected) {
+            denyPtc(PtcProblem.STORAGE)
+        }
+        check()
+        return collector.complete()
+    }
+
+    internal fun readCodes(
         primary: DensityPrimary.Ready, open: PtcReadAt, dark: PtcReadAt, check: () -> Unit = {},
-    ): Report {
+    ): Triple<CodePatch,CodePatch,CodePatch> {
         check()
         val o = PtcDngReader.readDensity(open, check)
         val b = PtcDngReader.readDensity(dark, check)
@@ -125,17 +207,42 @@ internal object DngDensityProfile {
         matching(primary, o)
         matching(primary, b)
         val r = region(primary.metadata)
-        val n = ShortArray(SITE_SIDE * SITE_SIDE)
-        for (y in 0 until SITE_SIDE) {
-            check()
-            val offset = (r.firstY - primary.storageY + SENSOR_STEP * y) * primary.stride + r.firstX - primary.storageX
-            for (x in 0 until SITE_SIDE) n[y * SITE_SIDE + x] = primary.plane[offset + SENSOR_STEP * x]
+        val n = primary.compact ?: when (val proof = primary.pending) {
+            null -> {
+                val samePlane = checkNotNull(primary.plane)
+                val words = ShortArray(SITE_SIDE * SITE_SIDE)
+                for (y in 0 until SITE_SIDE) {
+                    check()
+                    val offset = (r.firstY - primary.storageY + SENSOR_STEP * y) * primary.stride +
+                        r.firstX - primary.storageX
+                    for (x in 0 until SITE_SIDE) words[y * SITE_SIDE + x] = samePlane[offset + SENSOR_STEP * x]
+                }
+                CodePatch(r,words)
+            }
+            else -> {
+                val verdict = proof.verify(checkNotNull(primary.plane),check) as? RawCodeLevels.Verified
+                verdict?.densityPatch ?: denyPtc(PtcProblem.STORAGE)
+            }
         }
+        if (n.region != r) denyPtc(PtcProblem.GEOMETRY)
+        val anySof3 = o.densitySof3 != null || b.densitySof3 != null
+        val rowA = if (anySof3) IntArray(primary.metadata.width) else IntArray(0)
+        val rowB = if (anySof3) IntArray(primary.metadata.width) else IntArray(0)
         val row = ByteArray((WINDOW - 1) * 2)
-        val exposed = readWindow(o, r, row, check)
-        val darkened = readWindow(b, r, row, check)
+        fun codes(layout: PtcDngReader.Layout): CodePatch =
+            if (layout.densitySof3 != null) readSof3(layout,r,rowA,rowB,check)
+            else CodePatch(r,readWindow(layout,r,row,check))
+        val exposed = codes(o)
+        val darkened = codes(b)
         check()
-        return fromCodes(r, primary.metadata.white, n, exposed, darkened, check)
+        return Triple(n,exposed,darkened)
+    }
+
+    fun evaluate(
+        primary: DensityPrimary.Ready, open: PtcReadAt, dark: PtcReadAt, check: () -> Unit = {},
+    ): Report {
+        val (n,o,b) = readCodes(primary,open,dark,check)
+        return fromCodes(n.region,primary.metadata.white,n.values,o.values,b.values,check)
     }
 
     /** Exact integer sums of means; no source hashes, no dark substitution or average of log pixels. */
