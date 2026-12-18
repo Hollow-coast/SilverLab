@@ -521,7 +521,8 @@ struct DarkroomView: View {
                 #if DEBUG && targetEnvironment(simulator)
                 let smokeArgs=ProcessInfo.processInfo.arguments
                 let isSfrSmoke=smokeArgs.contains("--silverlab-sfr-smoke") ||
-                    smokeArgs.contains("--silverlab-sof3-sfr-smoke")
+                    smokeArgs.contains("--silverlab-sof3-sfr-smoke") ||
+                    smokeArgs.contains("--silverlab-field-sfr-smoke")
                 let isPtcSmoke=smokeArgs.contains("--silverlab-ptc-pair-smoke")
                 if img != nil,!rawCodeSmokeOpened,
                    smokeArgs.contains("--silverlab-raw-levels-smoke") || isSfrSmoke || isPtcSmoke {
@@ -562,7 +563,8 @@ struct DarkroomView: View {
         #if DEBUG && targetEnvironment(simulator)
         let args=ProcessInfo.processInfo.arguments
         let losslessSfr=args.contains("--silverlab-sof3-sfr-smoke")
-        let sfr=args.contains("--silverlab-sfr-smoke") || losslessSfr
+        let fieldSfr=args.contains("--silverlab-field-sfr-smoke")
+        let sfr=args.contains("--silverlab-sfr-smoke") || losslessSfr || fieldSfr
         let ptc=args.contains("--silverlab-ptc-pair-smoke")
         guard rawCodeSmokeOpened,args.contains("--silverlab-raw-levels-smoke") || sfr || ptc else{return}
         let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
@@ -581,6 +583,25 @@ struct DarkroomView: View {
                     guard ptcSmokeRound==1,rawCodeSheet==nil else {return}
                     ptcSmokeRound=2
                     rawCodeSheet=capture.rawCodeRequest
+                }
+            }
+            return
+        }
+        if fieldSfr {
+            let round = sfrSmokeRound, id = capture.rawCodeRequest.id
+            let marker = (unchanged ? "SFR_FIELD_CLOSED_UNCHANGED " : "SFR_FIELD_CLOSE_FAILED ") + id.uuidString
+            try? marker.write(to: folder.appendingPathComponent("sl-m26-r\(round)-closed.txt"),
+                              atomically: true, encoding: .utf8)
+            let reopen = args.firstIndex(of: "--silverlab-field-sfr-smoke").map {
+                $0 + 1 < args.count && args[$0 + 1] == "wire12"
+            } ?? false
+            if unchanged, round == 1, reopen {
+                Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled, sfrSmokeRound == 1, rawCodeSheet == nil,
+                          capture.rawCodeRequest.id == id else { return }
+                    sfrSmokeRound = 2
+                    rawCodeSheet = capture.rawCodeRequest
                 }
             }
             return

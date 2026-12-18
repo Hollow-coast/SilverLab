@@ -307,6 +307,69 @@ case "$status" in
       "$d/so-framework-check" sfr-raster "$out/$prefix-full.png" "$expected" | tee "$out/$prefix-render-proof.txt"
       cmp "$docs/m24-$mode-wire.dng" "$out/m24-$mode-wire.dng"
     done
+    # M26: two selections in one proof-backed panel, then actual close/reopen;
+    # a second original in direct U16 storage has the same physical G_R codes.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_field_sfr_fixture.py fixtures "$docs"
+    swiftc -swift-version 5 -D DEBUG -O -parse-as-library ios/SilverLab/Engine/{BayerCodeLevels,StrictBayerSOF3,SlantedEdgeSFR,PtcDngReader}.swift \
+      tools/strategy/CheckFieldSfr.swift -o "$d/m26-native-check"
+    "$d/m26-native-check" "$docs" | tee "$out/sl-m26-host-proof.txt"
+    cp "$docs/m26-oracle.json" "$out/"
+    field_visible() {
+      local round="$1" field="$2" signal="$3" n marker evidence
+      marker="$docs/sl-m26-r$round-$field-visible.json"
+      evidence="$prefix-r$round-$field"
+      for ((n=0;n<85;n++)); do
+        if [[ -s "$docs/sl-m26-error.txt" ]]; then cat "$docs/sl-m26-error.txt" >&2; return 1; fi
+        [[ -s "$marker" ]] && break
+        sleep 1
+      done
+      if [[ ! -s "$marker" ]]; then echo "Missing visible field report for $mode round $round $field" >&2; return 1; fi
+      test "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["field"]==sys.argv[2]; print(r["captureID"])' "$marker" "$field")" = "$identity"
+      xcrun simctl io "$udid" screenshot "$out/$evidence-panel.png"
+      touch "$docs/sl-m26-r$round-$signal.mock"
+      cp "$marker" "$out/$evidence-visible.json"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_field_sfr_fixture.py verify \
+        "$out/m26-oracle.json" "$mode" "$field" "$out/$prefix-owned.json" "$out/$evidence-visible.json" \
+        | tee "$out/$evidence-proof.txt"
+      "$d/so-framework-check" sfr-field-panel "$out/$evidence-panel.png" "$out/$evidence-visible.json" \
+        | tee "$out/$evidence-screen-proof.txt"
+    }
+    for mode in wire12 plain-o8; do
+      prefix="sl-m26-$mode"
+      cp "$docs/m26-$mode.dng" "$out/"
+      rm -f "$docs"/sl-m26-r{1,2}-{center,topLeft,bottomRight}-visible.json \
+        "$docs"/sl-m26-r{1,2}-{change.mock,close.mock,closed.txt} "$docs"/sl-m26-{full.png,owned.json,error.txt}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-field-sfr-smoke "$mode"
+      for ((i=0;i<85;i++)); do
+        if [[ -s "$docs/sl-m26-error.txt" ]]; then cat "$docs/sl-m26-error.txt" >&2; exit 1; fi
+        [[ -s "$docs/sl-m26-owned.json" ]] && break
+        sleep 1
+      done
+      test -s "$docs/sl-m26-owned.json"
+      cp "$docs/sl-m26-owned.json" "$out/$prefix-owned.json"
+      identity="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["captureID"])' "$out/$prefix-owned.json")"
+      if [[ "$mode" == wire12 ]]; then
+        field_visible 1 center change
+        field_visible 1 topLeft close
+        wait_for_panel_close "$docs/sl-m26-r1-closed.txt" "$out/$prefix-r1-closed.txt" "SFR_FIELD_CLOSED_UNCHANGED $identity"
+        field_visible 2 bottomRight close
+        wait_for_panel_close "$docs/sl-m26-r2-closed.txt" "$out/$prefix-r2-closed.txt" "SFR_FIELD_CLOSED_UNCHANGED $identity"
+        python3 - "$out/$prefix-r1-center-visible.json" "$out/$prefix-r1-topLeft-visible.json" "$out/$prefix-r2-bottomRight-visible.json" <<'M26REQ'
+import json,sys
+reports=[json.load(open(f)) for f in sys.argv[1:]]
+assert len({r["request"] for r in reports})==3
+assert len({r["captureID"] for r in reports})==1
+assert all(r["strictWalks"]==1 and r["bankWrites"]==147456 for r in reports)
+M26REQ
+      else
+        field_visible 1 bottomRight close
+        wait_for_panel_close "$docs/sl-m26-r1-closed.txt" "$out/$prefix-r1-closed.txt" "SFR_FIELD_CLOSED_UNCHANGED $identity"
+      fi
+      cp "$docs/sl-m26-full.png" "$out/$prefix-full.png"
+      "$d/so-framework-check" sfr-field-raster "$out/$prefix-full.png" 1101x1201 | tee "$out/$prefix-render-proof.txt"
+      cmp "$docs/m26-$mode.dng" "$out/m26-$mode.dng"
+    done
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"

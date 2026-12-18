@@ -133,6 +133,12 @@ struct SilverLabApp: App {
                     }
                     return
                 }
+                if let i = arguments.firstIndex(of: "--silverlab-field-sfr-smoke") {
+                    guard arguments.contains("--silverlab-smoke"), i + 1 < arguments.count,
+                          ["wire12", "plain-o8"].contains(arguments[i + 1]) else { return }
+                    fieldSfrSmoke(folder: folder, mode: arguments[i + 1])
+                    return
+                }
                 if let i=arguments.firstIndex(of:"--silverlab-sof3-sfr-smoke") {
                     let n=i+1
                     guard arguments.contains("--silverlab-smoke"),n<arguments.count,
@@ -469,6 +475,32 @@ struct SilverLabApp: App {
             try "S_RGB16_FILES_RENDERED".write(to:result,atomically:true,encoding:.utf8)
         } catch {
             try? "S_RGB16_FILES_FAILED: \(error)".write(to:result,atomically:true,encoding:.utf8)
+        }
+    }
+
+    @MainActor private func fieldSfrSmoke(folder: URL, mode: String) {
+        let url = folder.appendingPathComponent("m26-" + mode + ".dng")
+        do {
+            let imported = try RawCaptureData.importedFile(url)
+            let input = imported.rawCodeRequest
+            guard let raw = input.filesDng, try Data(contentsOf: url) == raw
+            else { throw RawCaptureData.ImportError.unsupported }
+            var model = DevelopmentSettings(stock: .kodakVision3_500T, scanner: .kodak2383Sampled)
+            model.grainScale = 0
+            model.halationScale = 0
+            guard let full = MetalFilmEngine.shared.renderExport(capture: imported, settings: model)?.pngData()
+            else { throw RawCaptureData.ImportError.unsupported }
+            try full.write(to: folder.appendingPathComponent("sl-m26-full.png"), options: .atomic)
+            let sha = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+            let owned = ["state": "imported", "mode": mode, "captureID": input.id.uuidString, "sha256": sha]
+            try JSONSerialization.data(withJSONObject: owned, options: .sortedKeys).write(
+                to: folder.appendingPathComponent("sl-m26-owned.json"), options: .atomic)
+            settings = model
+            currentCapture = imported
+            showSplash = false
+        } catch {
+            try? "M26 original Files input or Metal render failed".write(
+                to: folder.appendingPathComponent("sl-m26-error.txt"), atomically: true, encoding: .utf8)
         }
     }
 

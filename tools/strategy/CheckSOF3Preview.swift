@@ -59,11 +59,11 @@ func verifyPanel(_ path: String, _ type: String) throws {
 }
 // M18: independently establish a real, nonblank production file and the
 // visible e-SFR action/result. No reuse of RAW numbers as a pixel proof.
-func checkSfrRaster(_ path:String,_ expected:String) throws {
+func checkSfrRaster(_ path:String,_ expected:String,maximum:Int=1024) throws {
     let dims=expected.split(separator:"x").compactMap{Int($0)}
     let image=try read(path)
     guard dims.count==2,dims[0]==image.width,dims[1]==image.height,
-          (200...1024).contains(image.width),(200...1024).contains(image.height)
+          (200...maximum).contains(image.width),(200...maximum).contains(image.height)
     else {throw Check.image}
     let width=image.width,height=image.height
     var rgb=[UInt8](repeating:0,count:width*height*4)
@@ -105,6 +105,45 @@ func checkSfrPanel(_ path:String,_ type:String) throws {
     }
     print(type,"actual SwiftUI e-SFR section readable, no camera overlay")
 }
+// Match the actual new coordinates separately from the inherited e-SFR guard.
+func readableFieldSfrText(_ text: String, field: String, roi: [Int], center: [Int]) -> Bool {
+    let names = ["center":"center", "topLeft":"top left", "bottomRight":"bottom right"]
+    guard let name = names[field], roi.count == 2, center.count == 2,
+          text.range(of: #"\bsensor\s+region\s*:\s*"# + name + #"\b"#, options: .regularExpression) != nil,
+          !text.contains("access the camera"), !text.contains("would like to access"),
+          !text.contains("allow access"), !text.contains("central density") else { return false }
+    let xy = #"\s*\(?\s*"# + String(roi[0]) + #"\s*,\s*"# + String(roi[1]) + #"\s*\)?"#
+    let middle = #"\s*\(?\s*"# + String(center[0]) + #"\s*,\s*"# + String(center[1]) + #"\s*\)?"#
+    // OCR may recognize only this literal ROI label as ROL/RO1; numeric
+    // coordinates and 128×128 remain mandatory and are never substituted.
+    return text.range(of: #"\braw\s+ro[il1]\s+origin"# + xy + #"\b"#, options: .regularExpression) != nil &&
+           text.range(of: #"\bactual\s+center"# + middle + #"\b"#, options: .regularExpression) != nil &&
+           text.range(of: #"\b128\s*[×x]\s*128\s+g\s+in\s+red\s+row\b"#, options: .regularExpression) != nil
+}
+
+func checkFieldSfrPanel(_ path: String, _ report: String) throws {
+    let data = try Data(contentsOf: URL(fileURLWithPath: report))
+    guard let report = try JSONSerialization.jsonObject(with: data) as? [String:Any],
+          let field = report["field"] as? String,
+          let center = report["center"] as? [Int],
+          let shape = report["roi"] as? [String:Any], let roi = shape["xy"] as? [Int],
+          report["state"] as? String == "ready"
+    else { throw Check.input }
+    try checkSfrPanel(path, report["sfr10"] is NSNull ? "no-crossing" : "ready")
+    let img = try read(path)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["en-US"]
+    try VNImageRequestHandler(cgImage:img).perform([request])
+    let text = (request.results?.compactMap { $0.topCandidates(1).first?.string.lowercased() } ?? [])
+        .joined(separator: " ")
+    guard readableFieldSfrText(text, field: field, roi: roi, center: center) else {
+        fputs("Native SFR field and coordinates not readable: \(text)\n", stderr)
+        throw Check.screenshot
+    }
+    print(field, "actual selected SFR region, center and native G_R grid readable")
+}
+
 func checkDensityPanel(_ path:String,_ mode:String) throws {
     let img=try read(path)
     guard img.width>=600,img.height>img.width,["odd","mixed","too-small"].contains(mode)
@@ -176,6 +215,8 @@ do {
     case "panel":try verifyPanel(args[2],args[3])
     case "sfr-raster":try checkSfrRaster(args[2],args[3])
     case "sfr-panel":try checkSfrPanel(args[2],args[3])
+    case "sfr-field-raster":try checkSfrRaster(args[2],args[3],maximum:1536)
+    case "sfr-field-panel":try checkFieldSfrPanel(args[2],args[3])
     case "density-panel":try checkDensityPanel(args[2],args[3])
     case "ptc-panel":try checkPtcPanel(args[2],args[3])
     default:throw Check.input

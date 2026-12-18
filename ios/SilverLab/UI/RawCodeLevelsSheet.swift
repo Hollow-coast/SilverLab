@@ -22,11 +22,16 @@ struct RawCodeLevelsSheet: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:12) {
                     #if DEBUG && targetEnvironment(simulator)
-                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability,smokeRound:sfrSmokeRound,smokeDismiss:{dismiss()})
+                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability,
+                                          activeWidth: activeSize?.activeWidth, activeHeight: activeSize?.activeHeight,
+                                          smokeRound:sfrSmokeRound,smokeDismiss:{dismiss()},
+                                          smokeWalkCount: loadedPanel?.strictWalks ?? 0,
+                                          smokeBankWrites: loadedPanel?.bankWrites ?? 0)
                         .id(input.id)
                     PtcPairSection(input:input,smokeRound:ptcSmokeRound,smokeDismiss:{dismiss()})
                     #else
-                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability)
+                    BayerSlantedEdgeSection(input:input,availability:edgeAvailability,
+                                          activeWidth: activeSize?.activeWidth, activeHeight: activeSize?.activeHeight)
                         .id(input.id)
                     PtcPairSection(input:input)
                     #endif
@@ -80,16 +85,17 @@ struct RawCodeLevelsSheet: View {
         }
     }
 
-    private var edgeAvailability:BayerSlantedEdgeSection.Availability {
+    private var loadedPanel: LoadedRawCodePanel? {
+        guard case .ready(let panel) = outcome else { return nil }
+        return panel
+    }
+    private var activeSize: BayerCodeLevels.Report? { loadedPanel?.levels }
+
+    private var edgeAvailability: BayerSlantedEdgeSection.Availability {
         switch outcome {
-        case .loading:return input.waitingForLosslessEdge ? .waiting : .direct
-        case .refused:return input.waitingForLosslessEdge ? .proofFailed : .direct
-        case .ready(let ready):
-            guard let edge=ready.losslessEdge else {return .direct}
-            switch edge {
-            case .success(let proof):return .verified(proof)
-            case .failure(let reason):return .refused(reason)
-            }
+        case .loading: return input.waitingForLosslessEdge ? .waiting : .direct
+        case .refused: return input.waitingForLosslessEdge ? .proofFailed : .direct
+        case .ready(let ready): return ready.losslessFields.map { .bank($0) } ?? .direct
         }
     }
 

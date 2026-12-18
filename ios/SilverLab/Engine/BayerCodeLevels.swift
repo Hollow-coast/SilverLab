@@ -1,5 +1,36 @@
 import Foundation
 
+// Integer quarters of the stored ActiveArea, not screen/EXIF coordinates.
+enum NativeSfrField: String, CaseIterable, Sendable {
+    case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+
+    var xQuarter: Int {
+        switch self {
+        case .topLeft, .left, .bottomLeft: return 1
+        case .top, .center, .bottom: return 2
+        case .topRight, .right, .bottomRight: return 3
+        }
+    }
+    var yQuarter: Int {
+        switch self {
+        case .topLeft, .top, .topRight: return 1
+        case .left, .center, .right: return 2
+        case .bottomLeft, .bottom, .bottomRight: return 3
+        }
+    }
+
+    static func offset(span: Int, quarter: Int) -> Int? {
+        // TIFF/DNG layout already guards this dimension. Bound it here too so
+        // the exact rational comparison cannot overflow for a standalone call.
+        guard (256...32768).contains(span), (1...3).contains(quarter) else { return nil }
+        let numerator = span * quarter
+        guard 4 * 128 <= numerator, numerator <= 4 * (span - 128) else { return nil }
+        let offset = (numerator / 4 - 128) & ~1
+        guard offset >= 0, offset <= span - 256 else { return nil }
+        return offset
+    }
+}
+
 /// A separate code-space diagnostic. No method in this type takes a CIImage,
 /// RGB texture, Photos rendition or a rendered fallback.
 enum BayerCodeLevels {
@@ -35,10 +66,25 @@ enum BayerCodeLevels {
         let linearResponseLimit: Double?
     }
 
+    struct FieldArea: Sendable {
+        let left, top, width, height: Int
+    }
+    struct FieldPatch: Sendable {
+        let patch: SlantedEdgeSFR.Patch
+        let area: FieldArea
+    }
     struct PanelReport: Sendable {
         let levels: Report
-        // nil preserves the original direct, unsampled storage path.
-        let losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>?
+        // nil keeps the direct uncompressed read on the explicit action path.
+        let losslessFields: [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>]?
+        // The M24 default and portable regression probes still see the same centre.
+        var losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>? {
+            losslessFields?[.center]?.map { $0.patch }
+        }
+        #if DEBUG
+        var strictWalks = 0
+        var bankWrites = 0
+        #endif
     }
 
     static func analyze(_ data: Data, checkActive: () throws -> Void = {}) throws -> Report {
@@ -55,32 +101,42 @@ enum BayerCodeLevels {
                 hist[site * 65536 + Int(code)] += 1
                 totals[site] += 1
             }
-            var losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>?
-            var roiToCollect: SlantedEdgeSFR.ROI?
+            var fields: [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>]?
+            #if DEBUG
+            var walks = 0
+            var writes = 0
+            let reachedStrictWalker: (() -> Void)? = { walks += 1 }
+            #else
+            let reachedStrictWalker: (() -> Void)? = nil
+            #endif
             if collectLosslessEdge && layout.isLosslessSOF3 {
+                // The same stricter edge source checks as M24. Only bounded
+                // metadata is checked again; there is just one raster walk.
+                let eligible: Layout?
                 do {
-                    // The same M18 source checks, beyond eligibility for the
-                    // histogram. Reparse bounded metadata, not the JPEG raster.
-                    let eligible = try reader.layout(checkActive:checkActive, forSfr:true)
-                    roiToCollect = try edgeROI(eligible)
+                    eligible = try reader.layout(checkActive: checkActive, forSfr: true)
                 } catch is Unavailable {
-                    losslessEdge = .failure(.source)
-                } catch let reason as SlantedEdgeSFR.Refusal {
-                    losslessEdge = .failure(reason)
+                    eligible = nil
                 }
-            }
-            if let roiToCollect {
-                var edge=EdgeCollector(roi:roiToCollect)
-                try reader.walkLossless(layout, checkActive:checkActive) { x,y,code in
-                    count((y&1)*2+(x&1),code)
-                    edge.visit(x,y,code)
+                if let eligible {
+                    var bank = EdgeBank(eligible)
+                    try reader.walkLossless(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { x,y,code in
+                        count((y&1)*2+(x&1),code)
+                        bank.visit(x, y, code)
+                    }
+                    try checkActive()
+                    #if DEBUG
+                    writes = bank.writes
+                    #endif
+                    // Entire original strip/entropy/EOI succeeded. No partial
+                    // proof (even if every ROI is already full) escapes.
+                    fields = bank.finish()
+                } else {
+                    try reader.walk(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { site,code in count(site,code) }
+                    fields = Dictionary(uniqueKeysWithValues: NativeSfrField.allCases.map { ($0, .failure(.source)) })
                 }
-                try checkActive()
-                // No patch is exposed until the original whole strip, including
-                // its real EOI, and the exact active sublattice have completed.
-                losslessEdge = edge.finish()
             } else {
-                try reader.walk(layout, checkActive:checkActive) { site,code in count(site,code) }
+                try reader.walk(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { site,code in count(site,code) }
             }
             var sites = [Statistics]()
             for i in 0..<4 {
@@ -107,38 +163,105 @@ enum BayerCodeLevels {
             let report = Report(activeWidth:layout.area.width,activeHeight:layout.area.height,white:layout.white,
                                 linearResponseLimit:layout.linearResponseLimit,
                                 sites:sites.sorted { $0.site.rawValue < $1.site.rawValue })
-            return PanelReport(levels:report,losslessEdge:losslessEdge)
+            try checkActive()
+            var panel = PanelReport(levels: report, losslessFields: fields)
+            #if DEBUG
+            panel.strictWalks = walks
+            panel.bankWrites = writes
+            #endif
+            return panel
         }
     }
 
-    private static func edgeROI(_ p: Layout)throws->SlantedEdgeSFR.ROI {
-        let side=SlantedEdgeSFR.side
-        guard p.area.width>=2*side,p.area.height>=2*side else {throw SlantedEdgeSFR.Refusal.size}
-        guard let idx=p.cfa.firstIndex(of:.greenRed) else {throw SlantedEdgeSFR.Refusal.source}
-        let x=p.area.left+(((p.area.width-2*side)/2) & ~1)
-        let y=p.area.top+(((p.area.height-2*side)/2) & ~1)
-        return .init(originX:x,originY:y,sampleX:x+(idx%2),sampleY:y+(idx/2),cfaIndex:idx,
-                     width:side,height:side,white:p.white,black:p.black[idx])
+    private static func fieldArea(_ p: Layout) -> FieldArea {
+        .init(left: p.area.left, top: p.area.top, width: p.area.width, height: p.area.height)
+    }
+
+    private static func edgeROI(_ p: Layout, field: NativeSfrField) throws -> SlantedEdgeSFR.ROI {
+        let side = SlantedEdgeSFR.side
+        guard let dx = NativeSfrField.offset(span: p.area.width, quarter: field.xQuarter),
+              let dy = NativeSfrField.offset(span: p.area.height, quarter: field.yQuarter)
+        else { throw SlantedEdgeSFR.Refusal.size }
+        guard let idx = p.cfa.firstIndex(of: .greenRed) else { throw SlantedEdgeSFR.Refusal.source }
+        let x = p.area.left + dx, y = p.area.top + dy
+        return .init(originX: x, originY: y, sampleX: x + idx % 2, sampleY: y + idx / 2,
+                     cfaIndex: idx, width: side, height: side, white: p.white, black: p.black[idx])
     }
 
     private struct EdgeCollector {
-        let roi:SlantedEdgeSFR.ROI
-        var words=[UInt16]()
-        var clipped=false
-        init(roi:SlantedEdgeSFR.ROI) {
-            self.roi=roi
-            words.reserveCapacity(roi.width*roi.height)
+        let field: NativeSfrField
+        let roi: SlantedEdgeSFR.ROI
+        var words = [UInt16]()
+        var clipped = false
+
+        init(field: NativeSfrField, roi: SlantedEdgeSFR.ROI) {
+            self.field = field
+            self.roi = roi
+            words.reserveCapacity(roi.width * roi.height)
         }
-        mutating func visit(_ x:Int,_ y:Int,_ code:UInt16) {
-            let dx=x-roi.sampleX,dy=y-roi.sampleY
-            guard dx>=0,dy>=0,dx<2*roi.width,dy<2*roi.height,(dx|dy)&1==0
-            else {return}
-            if Double(code)<=roi.black || Int(code)>=roi.white {clipped=true}
-            if words.count<roi.width*roi.height {words.append(code)}
+
+        mutating func append(_ code: UInt16) {
+            if Double(code) <= roi.black || Int(code) >= roi.white { clipped = true }
+            if words.count < roi.width * roi.height { words.append(code) }
         }
-        func finish()->Result<SlantedEdgeSFR.Patch,SlantedEdgeSFR.Refusal> {
-            guard words.count==roi.width*roi.height else {return .failure(.source)}
-            return clipped ? .failure(.levels) : .success(.init(roi:roi,words:words))
+        func finish(_ area: FieldArea) -> Result<FieldPatch, SlantedEdgeSFR.Refusal> {
+            guard words.count == roi.width * roi.height else { return .failure(.source) }
+            if clipped { return .failure(.levels) }
+            return .success(.init(patch: .init(roi: roi, words: words), area: area))
+        }
+    }
+
+    private struct EdgeBank {
+        let area: FieldArea
+        let xPhase, yPhase: Int
+        var collectors: [EdgeCollector] = []
+        var refused: [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>] = [:]
+        var row = -1
+        var rowCollectors: [Int] = []
+
+        init(_ p: Layout) {
+            area = BayerCodeLevels.fieldArea(p)
+            let site = p.cfa.firstIndex(of: .greenRed)
+            xPhase = (site ?? 0) % 2
+            yPhase = (site ?? 0) / 2
+            rowCollectors.reserveCapacity(9)
+            for field in NativeSfrField.allCases {
+                do {
+                    collectors.append(try EdgeCollector(field: field, roi: BayerCodeLevels.edgeROI(p, field: field)))
+                } catch let reason as SlantedEdgeSFR.Refusal {
+                    refused[field] = .failure(reason)
+                } catch {
+                    refused[field] = .failure(.source)
+                }
+            }
+        }
+
+        mutating func visit(_ x: Int, _ y: Int, _ code: UInt16) {
+            if row != y {
+                row = y
+                rowCollectors.removeAll(keepingCapacity: true)
+                if y & 1 == yPhase {
+                    // Bounded prepared set recomputed only at the row transition.
+                    // A sensor word can belong to more than one overlapping ROI.
+                    for i in collectors.indices {
+                        let r = collectors[i].roi
+                        if y >= r.sampleY && y < r.sampleY + 2 * r.height { rowCollectors.append(i) }
+                    }
+                }
+            }
+            guard !rowCollectors.isEmpty, x & 1 == xPhase else { return }
+            for i in rowCollectors {
+                let r = collectors[i].roi
+                if x >= r.sampleX && x < r.sampleX + 2 * r.width { collectors[i].append(code) }
+            }
+        }
+        #if DEBUG
+        var writes: Int { collectors.reduce(0) { $0 + $1.words.count } }
+        #endif
+        func finish() -> [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>] {
+            var values = refused
+            for collector in collectors { values[collector.field] = collector.finish(area) }
+            return values
         }
     }
 
@@ -162,26 +285,31 @@ enum BayerCodeLevels {
     /// Direct 128² G-in-red-row crop from the same bounded, immutable DNG.
     /// Never runs a full raster walk or reads a Core Image result.
     static func sfrPatch(_ data: Data, checkActive: () throws -> Void = {}) throws -> SlantedEdgeSFR.Patch {
-        try readSfrPatch(data,requireUnsigned16Storage:true,checkActive:checkActive)
+        try sfrFieldPatch(data, field: .center, checkActive: checkActive).patch
+    }
+
+    static func sfrFieldPatch(_ data: Data, field: NativeSfrField,
+                              checkActive: () throws -> Void = {}) throws -> FieldPatch {
+        try readSfrPatch(data, field: field, requireUnsigned16Storage: true, checkActive: checkActive)
     }
 
     #if DEBUG
     // A reader-only parity check, not a supported Files/UI profile. On the
     // tested Apple route these packed fixtures reported extent but blank pixels.
     static func sfrPackedReaderControl(_ data: Data) throws -> SlantedEdgeSFR.Patch {
-        try readSfrPatch(data,requireUnsigned16Storage:false,checkActive:{})
+        try readSfrPatch(data, field: .center, requireUnsigned16Storage: false, checkActive: {}).patch
     }
     #endif
 
     private static func readSfrPatch(
-        _ data: Data, requireUnsigned16Storage:Bool, checkActive: () throws -> Void
-    ) throws -> SlantedEdgeSFR.Patch {
+        _ data: Data, field: NativeSfrField, requireUnsigned16Storage: Bool, checkActive: () throws -> Void
+    ) throws -> FieldPatch {
         do {
             return try withPlane(data, checkActive:checkActive, forSfr:true) { reader,p in
                 // Direct indexing is only for uncompressed source bytes.
                 guard !p.isLosslessSOF3,!requireUnsigned16Storage || p.bitDepth==16
                 else {throw SlantedEdgeSFR.Refusal.source}
-                let roi=try edgeROI(p)
+                let roi=try edgeROI(p, field: field)
                 let side=roi.width,sx=roi.sampleX,sy=roi.sampleY
                 var words=[UInt16]()
                 words.reserveCapacity(side*side)
@@ -196,7 +324,7 @@ enum BayerCodeLevels {
                     }
                 }
                 try checkActive()
-                return SlantedEdgeSFR.Patch(roi:roi,words:words)
+                return FieldPatch(patch: .init(roi: roi, words: words), area: fieldArea(p))
             }
         } catch is Unavailable {
             throw SlantedEdgeSFR.Refusal.source
@@ -513,10 +641,11 @@ enum BayerCodeLevels {
             return UInt16((word>>(capacity-spill))&mask)
         }
 
-        func walk(_ p: Layout, checkActive: () throws -> Void, visit: (Int, UInt16) throws -> Void)throws {
+        func walk(_ p: Layout, checkActive: () throws -> Void, onStrictWalk: (() -> Void)? = nil,
+                  visit: (Int, UInt16) throws -> Void) throws {
             let a=p.area
             if p.isLosslessSOF3 {
-                try walkLossless(p,checkActive:checkActive) { x,y,code in
+                try walkLossless(p,checkActive:checkActive,onStrictWalk:onStrictWalk) { x,y,code in
                     try visit((y&1)*2+(x&1),code)
                 }
                 return
@@ -538,10 +667,11 @@ enum BayerCodeLevels {
                 }
             }
         }
-        func walkLossless(_ p:Layout, checkActive:() throws -> Void,
+        func walkLossless(_ p:Layout, checkActive:() throws -> Void, onStrictWalk: (() -> Void)? = nil,
                           visit:(Int,Int,UInt16) throws -> Void)throws {
             let a=p.area
             do {
+                onStrictWalk?()
                 try StrictBayerSOF3.walk(bytes,strip:p.strips[0],width:p.mosaicWidth,height:p.mosaicHeight,
                                          precision:p.bitDepth,checkActive:checkActive) { x,y,code in
                     if x>=a.left && x<a.right && y>=a.top && y<a.bottom {try visit(x,y,code)}
@@ -554,13 +684,37 @@ enum BayerCodeLevels {
 }
 
 struct VerifiedLosslessEdge: Sendable {
-    fileprivate let captureID:UUID
-    fileprivate let patch:SlantedEdgeSFR.Patch
+    fileprivate let captureID: UUID
+    fileprivate let field: NativeSfrField
+    fileprivate let value: BayerCodeLevels.FieldPatch
+}
+
+struct VerifiedLosslessFields: Sendable {
+    fileprivate let captureID: UUID
+    fileprivate let fields: [NativeSfrField: Result<BayerCodeLevels.FieldPatch, SlantedEdgeSFR.Refusal>]
+
+    func edge(_ field: NativeSfrField) -> Result<VerifiedLosslessEdge, SlantedEdgeSFR.Refusal> {
+        (fields[field] ?? .failure(.source)).map {
+            VerifiedLosslessEdge(captureID: captureID, field: field, value: $0)
+        }
+    }
+}
+
+struct MeasuredSfrField: Sendable {
+    let measurement: SlantedEdgeSFR.Measurement
+    let area: BayerCodeLevels.FieldArea
 }
 
 struct LoadedRawCodePanel: Sendable {
-    let levels:BayerCodeLevels.Report
-    let losslessEdge:Result<VerifiedLosslessEdge,SlantedEdgeSFR.Refusal>?
+    let levels: BayerCodeLevels.Report
+    let losslessFields: VerifiedLosslessFields?
+    var losslessEdge: Result<VerifiedLosslessEdge, SlantedEdgeSFR.Refusal>? {
+        losslessFields?.edge(.center)
+    }
+    #if DEBUG
+    var strictWalks = 0
+    var bankWrites = 0
+    #endif
 }
 
 struct RawCodeLevelsRequest: Identifiable, Sendable {
@@ -588,25 +742,35 @@ struct RawCodeLevelsRequest: Identifiable, Sendable {
         }
         let value=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
         try Task.checkCancellation()
-        return LoadedRawCodePanel(levels:value.levels,losslessEdge:value.losslessEdge.map {
-            $0.map { VerifiedLosslessEdge(captureID:id,patch:$0) }
+        var panel = LoadedRawCodePanel(levels: value.levels, losslessFields: value.losslessFields.map {
+            VerifiedLosslessFields(captureID: id, fields: $0)
         })
+        #if DEBUG
+        panel.strictWalks = value.strictWalks
+        panel.bankWrites = value.bankWrites
+        #endif
+        return panel
     }
 
-    func analyzeSlantedEdge(proof:VerifiedLosslessEdge?=nil) async throws -> SlantedEdgeSFR.Measurement {
+    func analyzeSlantedEdge(proof: VerifiedLosslessEdge? = nil) async throws -> SlantedEdgeSFR.Measurement {
+        try await analyzeSlantedField(.center, proof: proof).measurement
+    }
+
+    func analyzeSlantedField(_ field: NativeSfrField, proof: VerifiedLosslessEdge? = nil) async throws -> MeasuredSfrField {
         try Task.checkCancellation()
-        guard let data=filesDng,proof.map({$0.captureID==id}) ?? true else {throw SlantedEdgeSFR.Refusal.source}
-        let worker=Task.detached(priority:.userInitiated) {
-            let cancel={try Task.checkCancellation()}
-            let patch:SlantedEdgeSFR.Patch
-            if let proof {patch=proof.patch}
-            else {patch=try BayerCodeLevels.sfrPatch(data,checkActive:cancel)}
-            return try SlantedEdgeSFR.measure(patch,checkActive:cancel)
+        guard let data = filesDng, proof.map({ $0.captureID == id && $0.field == field }) ?? true
+        else { throw SlantedEdgeSFR.Refusal.source }
+        let worker = Task.detached(priority: .userInitiated) {
+            let cancel = { try Task.checkCancellation() }
+            let value: BayerCodeLevels.FieldPatch
+            if let proof { value = proof.value }
+            else { value = try BayerCodeLevels.sfrFieldPatch(data, field: field, checkActive: cancel) }
+            return MeasuredSfrField(measurement: try SlantedEdgeSFR.measure(value.patch, checkActive: cancel),
+                                    area: value.area)
         }
-        let outcome=try await withTaskCancellationHandler(operation:{try await worker.value},
-                                                            onCancel:{worker.cancel()})
+        let outcome = try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                            onCancel: { worker.cancel() })
         try Task.checkCancellation()
         return outcome
     }
-
 }
