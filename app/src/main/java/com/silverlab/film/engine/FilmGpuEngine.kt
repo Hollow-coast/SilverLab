@@ -1736,12 +1736,11 @@ class FilmGpuEngine {
             }
         }
 
-        // A master reads checked half/float RGB before the separate 8-bit preview readback.
-        if (hdrOutput && on16BitStrip != null) {
+        // A float attachment need not support GL_UNSIGNED_BYTE readback. A second read
+        // left GL_INVALID_OPERATION queued on Adreno and poisoned the following export.
+        val bmp = if (hdrOutput && on16BitStrip != null) {
             readFramebuffer16BitRows(renderW, renderH, on16BitStrip)
-        }
-
-        val bmp = readFramebufferToBitmap(renderW, renderH, 1)
+        } else readFramebufferToBitmap(renderW, renderH, 1)
         return DevelopResult(bmp, totalCrystalsBillions)
     }
 
@@ -1749,7 +1748,7 @@ class FilmGpuEngine {
      * Reads the currently bound framebuffer in row strips and emits big-endian RGB16 rows.
      * Strip height is sized to keep the direct read-back buffer near 8 MB.
      */
-    private fun readFramebuffer16BitRows(srcW: Int, srcH: Int, sink: Rgb16StripSink) {
+    private fun readFramebuffer16BitRows(srcW: Int, srcH: Int, sink: Rgb16StripSink): Bitmap {
         val bound = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, bound, 0)
         val srcIs16 = when {
@@ -1762,6 +1761,8 @@ class FilmGpuEngine {
         val bytesPerRow = srcW * mode.bytesPerPixel
         val stripRows = Rgb16Pack.maxStripRows(srcW, srcH, mode.bytesPerPixel)
         val buf = ByteBuffer.allocateDirect(stripRows * bytesPerRow).order(ByteOrder.nativeOrder())
+        val preview = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(stripRows * srcW)
         val out = ByteArray(stripRows * srcW * 6)
         val readType = when (mode) {
             HiBitExportPrecision.Readback.FLOAT -> GLES30.GL_FLOAT
@@ -1781,8 +1782,11 @@ class FilmGpuEngine {
                 HiBitExportPrecision.Readback.FLOAT -> Rgb16Pack.rgbaFloatsToRgb16Be(buf, srcW, rows, out)
                 HiBitExportPrecision.Readback.HALF -> Rgb16Pack.rgbaHalvesToRgb16Be(buf, srcW, rows, out)
             }
+            Rgb16Pack.toPreview(out, srcW * rows, pixels)
+            preview.setPixels(pixels, 0, srcW, 0, firstRow, srcW, rows)
             sink.onStrip(out, srcW, srcH, rows)
         }
+        return preview
     }
 
 

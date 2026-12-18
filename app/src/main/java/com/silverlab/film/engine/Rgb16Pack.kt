@@ -16,6 +16,21 @@ fun interface Rgb16StripSink {
 }
 
 internal object Rgb16Pack {
+    private fun channel(bytes: ByteArray, offset: Int): Int {
+        val code = ((bytes[offset].toInt() and 255) shl 8) or (bytes[offset+1].toInt() and 255)
+        return (code+128)/257
+    }
+
+    /** Opaque display preview, only the populated prefix of the last strip. */
+    fun toPreview(rgb: ByteArray, count: Int, pixels: IntArray) {
+        require(count in 0..minOf(pixels.size, rgb.size/6))
+        for (i in 0 until count) {
+            val p = i*6
+            pixels[i] = (255 shl 24) or (channel(rgb,p) shl 16) or
+                (channel(rgb,p+2) shl 8) or channel(rgb,p+4)
+        }
+    }
+
 
     /** Quantizes a clamped [0, 1] float to unsigned 16-bit (round-half-up, NaN -> 0). */
     fun toU16(v: Float): Int {
