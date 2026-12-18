@@ -65,6 +65,50 @@ xcrun simctl io "$udid" screenshot "$out/darkroom.png"
 if [[ -f "$docs/sl-c05-noise.txt" ]]; then cp "$docs/sl-c05-noise.txt" "$out/c05-noise.txt"; fi
 case "$status" in
   IMPORTED_RENDERED)
+    # Before any other smoke launch can ask for camera permission, exercise RAW
+    # panels in the same disposable simulator. The existing generic smoke flag
+    # suppresses initial AVCapture; the more specific RAW branch takes precedence.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py fixtures "$docs"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sof3_fixture.py fixtures "$docs"
+    cp "$docs/sl-m14-oracle.json" "$docs/sl-m16-oracle.json" "$out/"
+    swiftc tools/strategy/CheckSOF3Preview.swift -o "$d/so-framework-check"
+    for variant in rggb bggr denied m16-native12 m16-plain12 m16-native16 m16-plain16 m16-incomplete m16-multi; do
+      # Markers are per launch, written by the real visible RAW panel and dismiss handler.
+      rm -f "$docs/sl-m14-visible-levels.json" "$docs/sl-m14-close.mock" "$docs/sl-m14-closed.txt" "$docs/sl-m14-import-error.txt" "$docs/sl-m16-full.png" "$docs/sl-m16-owned.txt"
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-raw-levels-smoke "$variant"
+      for ((i=0;i<70;i++)); do
+        test -s "$docs/sl-m14-visible-levels.json" && break
+        if [[ -s "$docs/sl-m14-import-error.txt" ]]; then cat "$docs/sl-m14-import-error.txt" >&2; exit 1; fi
+        sleep 1
+      done
+      panel=ready
+      case "$variant" in denied|m16-incomplete|m16-multi) panel=refused;; esac
+      if [[ "$variant" == m16-* ]]; then
+        prefix="sl-$variant"
+        cp "$docs/sl-m16-full.png" "$out/$prefix-full.png"
+        cp "$docs/sl-m16-owned.txt" "$out/$prefix-owned.txt"
+        cp "$docs/$prefix.dng" "$out/$prefix.dng"
+        cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_sof3_fixture.py verify "$out/sl-m16-oracle.json" \
+          "$out/$prefix-visible.json" "$out/$prefix-owned.txt" "\${variant#m16-}" | tee "$out/$prefix-proof.txt"
+      else
+        prefix="sl-m14-$variant"
+        cp "$docs/sl-m14-visible-levels.json" "$out/$prefix-visible.json"
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py verify \
+          "$out/sl-m14-oracle.json" "$out/$prefix-visible.json" "$variant" | tee "$out/$prefix-proof.txt"
+      fi
+      xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+      "$d/so-framework-check" panel "$out/$prefix-panel.png" "$panel" | tee "$out/$prefix-screen-proof.txt"
+      touch "$docs/sl-m14-close.mock"
+      for ((i=0;i<20;i++)); do test -s "$docs/sl-m14-closed.txt" && break; sleep 1; done
+      cp "$docs/sl-m14-closed.txt" "$out/$prefix-closed.txt"
+      test "$(cat "$out/$prefix-closed.txt")" = RAW_LEVELS_CLOSED_UNCHANGED
+    done
+    for precision in 12 16; do
+      "$d/so-framework-check" pair "$out/sl-m16-native$precision-full.png" "$out/sl-m16-plain$precision-full.png" \
+        | tee "$out/sl-m16-$precision-bits-render-proof.txt"
+    done
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"
     cp "$docs/sl-rms48-geometry.txt" "$docs/sl-rms48-rotated-on.png" "$docs/sl-rms48-rotated-off.png" "$out"
@@ -256,26 +300,6 @@ PY_ORIENTATION
     cp "$docs/sl-m11-ui.txt" "$docs"/sl-m11-*-full.png "$docs"/sl-m11-*-full.jpg "$docs"/sl-m11-*-preview.png "$docs"/sl-m11-*-offset-crop.png "$out"
     swift tools/strategy/OrientationCheck.swift verify "$out" | tee "$out/m11-orientation.txt"
     xcrun simctl io "$udid" screenshot "$out/m11-portrait-darkroom.png"
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py fixtures "$docs"
-    cp "$docs/sl-m14-oracle.json" "$out/"
-    for variant in rggb bggr denied; do
-      # This is a dedicated simulator container. Each visible/closed marker is per launch.
-      rm -f "$docs/sl-m14-visible-levels.json" "$docs/sl-m14-close.mock" "$docs/sl-m14-closed.txt" "$docs/sl-m14-import-error.txt"
-      xcrun simctl terminate "$udid" "$bid"
-      xcrun simctl launch "$udid" "$bid" --silverlab-raw-levels-smoke "$variant"
-      for ((i=0;i<70;i++)); do
-        test -s "$docs/sl-m14-visible-levels.json" && break
-        if [[ -s "$docs/sl-m14-import-error.txt" ]]; then cat "$docs/sl-m14-import-error.txt" >&2; exit 1; fi
-        sleep 1
-      done
-      cp "$docs/sl-m14-visible-levels.json" "$out/sl-m14-$variant-visible.json"
-      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_raw_code_fixture.py verify         "$out/sl-m14-oracle.json" "$out/sl-m14-$variant-visible.json" "$variant" | tee "$out/sl-m14-$variant-proof.txt"
-      xcrun simctl io "$udid" screenshot "$out/sl-m14-$variant-panel.png"
-      touch "$docs/sl-m14-close.mock"
-      for ((i=0;i<20;i++)); do test -s "$docs/sl-m14-closed.txt" && break; sleep 1; done
-      cp "$docs/sl-m14-closed.txt" "$out/sl-m14-$variant-closed.txt"
-      test "$(cat "$out/sl-m14-$variant-closed.txt")" = RAW_LEVELS_CLOSED_UNCHANGED
-    done
     ;;
 
   IMPORTED_NO_METAL) echo "::notice::iOS launch and file import succeeded; this simulator exposes no Metal GPU. No simulator render claimed.";;

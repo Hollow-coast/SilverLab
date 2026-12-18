@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+#endif
 
 @main
 struct SilverLabApp: App {
@@ -57,13 +60,28 @@ struct SilverLabApp: App {
                 }
                 if let index=arguments.firstIndex(of:"--silverlab-raw-levels-smoke") {
                     let n=index+1
-                    guard n<arguments.count,["rggb","bggr","denied"].contains(arguments[n]) else{return}
+                    guard n<arguments.count else {return}
+                    let name=arguments[n]
+                    let m14=["rggb","bggr","denied"].contains(name)
+                    let m16=["m16-native12","m16-plain12","m16-native16","m16-plain16","m16-incomplete","m16-multi"].contains(name)
+                    guard m14 || m16 else {return}
                     do {
-                        let url=folder.appendingPathComponent("sl-m14-"+arguments[n]+".dng")
+                        let url=folder.appendingPathComponent(m14 ? "sl-m14-"+name+".dng" : "sl-"+name+".dng")
                         let c=try RawCaptureData.importedFile(url)
-                        guard c.rawCodeRequest.filesDng != nil else {throw RawCaptureData.ImportError.unsupported}
+                        guard let raw=c.rawCodeRequest.filesDng else {throw RawCaptureData.ImportError.unsupported}
                         var model=DevelopmentSettings(stock:.kodakVision3_500T,scanner:.kodak2383Sampled)
                         model.grainScale=0;model.halationScale=0
+                        if m16 {
+                            // DEBUG-only pixel proof for the current, exact owned Files input.
+                            let source=try Data(contentsOf:url)
+                            guard raw==source,
+                                  let img=MetalFilmEngine.shared.renderExport(capture:c,settings:model),
+                                  let png=img.pngData()
+                            else {throw RawCaptureData.ImportError.unsupported}
+                            try png.write(to:folder.appendingPathComponent("sl-m16-full.png"),options:.atomic)
+                            let hash=SHA256.hash(data:raw).map{String(format:"%02x",$0)}.joined()
+                            try hash.write(to:folder.appendingPathComponent("sl-m16-owned.txt"),atomically:true,encoding:.utf8)
+                        }
                         settings=model;currentCapture=c;showSplash=false
                     } catch {
                         try? "RAW levels fixture import failed".write(to:folder.appendingPathComponent("sl-m14-import-error.txt"),

@@ -26,6 +26,7 @@ enum BayerCodeLevels {
     }
     private struct Layout {
         let mosaicWidth, mosaicHeight, bitDepth, stripRows, rowBytes: Int
+        let isLosslessSOF3: Bool
         let strips: [Range<Int>]
         let area: RepeatingArea
         let cfa: [Site]
@@ -187,12 +188,14 @@ enum BayerCodeLevels {
             guard d.next==0, f[330]==nil, !hasProcessedMarker(f) else { throw Unavailable.source }
             var occupied=d.occupied
             occupied.append(0..<8)
+            var exifFields: [Int:Tag] = [:]
             if let exif=f[34665] {
                 guard [4,13].contains(exif.type),exif.count==1 else { throw Unavailable.source }
                 let local=try directory(integral(exif,0),checkActive:checkActive)
                 guard local.next==0,!hasProcessedMarker(local.fields),
                       ![256,257,258,262,273,279,330,33422,50713,50714,50717,50829].contains(where:{local.fields[$0] != nil})
                 else { throw Unavailable.source }
+                exifFields=local.fields
                 occupied.append(contentsOf:local.occupied)
             }
             func tag(_ k:Int,_ n:Int,_ types:[Int],_ reason:Unavailable)throws->Tag {
@@ -212,19 +215,32 @@ enum BayerCodeLevels {
             guard integral(version,0)==1 else { throw Unavailable.source }
             guard try scalar(262,[3],.source)==32803, try scalar(277,[3],.source)==1
             else { throw Unavailable.source }
-            guard try scalar(259,[3],.storage)==1,
-                  ![322,323,324,325].contains(where:{f[$0] != nil})
+            let compression=try scalar(259,[3],.storage)
+            guard [1,7].contains(compression), ![322,323,324,325].contains(where:{f[$0] != nil})
             else { throw Unavailable.storage }
+            let sof3=(compression==7)
+            if sof3 {
+                guard bytes.count <= 128*1024*1024, integral(version,1)>=1, f[347]==nil
+                else {throw Unavailable.storage}
+                if f[254] != nil {
+                    guard try scalar(254,[4],.source)==0 else {throw Unavailable.source}
+                }
+                if [50974,50975,52547].contains(where:{f[$0] != nil}) {throw Unavailable.transform}
+                if [254,259,278,322,323,324,325,347,50706,50974,50975,52547,51008,51009,51022]
+                    .contains(where:{exifFields[$0] != nil}) {throw Unavailable.source}
+            }
             try oneWhenPresent(266);try oneWhenPresent(284);try oneWhenPresent(317);try oneWhenPresent(339)
             let w=try scalar(256,[3,4],.storage), h=try scalar(257,[3,4],.storage)
             guard (2...32768).contains(w),(2...32768).contains(h),w*h<=60_000_000
             else { throw Unavailable.storage }
             let bits=try scalar(258,[3],.storage)
-            guard [10,12,14,16].contains(bits) else { throw Unavailable.storage }
+            guard [10,12,14,16].contains(bits), !sof3 || bits==12 || bits==16
+            else { throw Unavailable.storage }
 
             let rows=try scalar(278,[3,4],.storage)
             guard rows>=1 else { throw Unavailable.storage }
             let n=(h-1)/rows+1
+            guard !sof3 || n==1 else {throw Unavailable.storage}
             let offsets=try tag(273,n,[3,4],.storage)
             let sizes=try tag(279,n,[3,4],.storage)
             let rowBytes=(w*bits+7)/8
@@ -233,7 +249,8 @@ enum BayerCodeLevels {
             for i in 0..<n {
                 if i%64==0 { try checkActive() }
                 let off=integral(offsets,i),size=integral(sizes,i)
-                guard off>=8, size==rowBytes*min(rows,h-i*rows) else { throw Unavailable.storage }
+                guard off>=8, sof3 ? size>=4 : size==rowBytes*min(rows,h-i*rows)
+                else { throw Unavailable.storage }
                 strips.append(try region(off,size))
             }
             let sorted=strips.sorted{$0.lowerBound<$1.lowerBound}
@@ -316,11 +333,24 @@ enum BayerCodeLevels {
                 limit=t
             }
             return Layout(mosaicWidth:w,mosaicHeight:h,bitDepth:bits,stripRows:rows,rowBytes:rowBytes,
-                          strips:strips,area:area,cfa:cfa,black:black,white:white,linearResponseLimit:limit)
+                          isLosslessSOF3:sof3,strips:strips,area:area,cfa:cfa,black:black,white:white,linearResponseLimit:limit)
         }
 
         func walk(_ p: Layout, checkActive: () throws -> Void, visit: (Int, UInt16) throws -> Void)throws {
             let a=p.area
+            if p.isLosslessSOF3 {
+                do {
+                    try StrictBayerSOF3.walk(bytes,strip:p.strips[0],width:p.mosaicWidth,height:p.mosaicHeight,
+                                             precision:p.bitDepth,checkActive:checkActive) { x,y,code in
+                        if x>=a.left && x<a.right && y>=a.top && y<a.bottom {
+                            try visit((y&1)*2+(x&1),code)
+                        }
+                    }
+                } catch is StrictBayerSOF3.Failure {
+                    throw Unavailable.storage
+                }
+                return
+            }
             let bits=p.bitDepth
             let mask=(1<<bits)-1
             for y in a.top..<a.bottom {
