@@ -381,7 +381,11 @@ object DngDecoder {
         val crops = areaInside &&
             (active[0] > 0 || active[1] > 0 || active[2] < fullH || active[3] < fullW)
         val hasBlackDeltas = rawIfd.dngBlackDeltaH != null || rawIfd.dngBlackDeltaV != null
-        val allowPhaseSpan = fromFilesForSfr && savedPath == null &&
+        // The declared Bayer plane is identical on Files import and archive reopen.
+        // Keep measurement eligibility separate and reject ambiguous input provenance.
+        val importedDng = fromFilesForSfr && savedPath == null
+        val archivedDng = !fromFilesForSfr && !savedPath.isNullOrBlank()
+        val allowPhaseSpan = (importedDng || archivedDng) &&
             rawIfd.bitsPerSample in 8..16 &&
             rawIfd.dngBlackRepeat?.let { it.type == 3 && it.count == 2 } == true &&
             when (val declared = rawIfd.dngActiveArea) {

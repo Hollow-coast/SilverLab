@@ -94,6 +94,22 @@ class DngBlackDeltasTest {
         }
     }
 
+    @Test fun archivedDngMatchesImportedPlaneWithoutChangingNativeSamples() {
+        for (bytes in listOf(fixture(), fixture(IntArray(width), IntArray(height)), fixture(horizontal,vertical))) {
+            val imported = decode(bytes)
+            val archived = checkNotNull(DngDecoder.parseHighBitDepthDng(bytes,0,"roll/frame.dng"))
+            val expected = checkNotNull(imported.dngBlackDeltas)
+            val actual = checkNotNull(archived.dngBlackDeltas)
+            assertEquals(expected.whiteSpan,actual.whiteSpan,0f)
+            assertArrayEquals(expected.baseBlack,actual.baseBlack,0f)
+            assertArrayEquals(imported.bayerData,archived.bayerData)
+            assertEquals("roll/frame.dng",archived.savedDngPath)
+        }
+        for (bytes in listOf(fixture(uniform=true),fixture(omitWhite=true),fixture(omitRepeat=true))) {
+            assertNull(checkNotNull(DngDecoder.parseHighBitDepthDng(bytes,0,"roll/frame.dng")).dngBlackDeltas)
+        }
+    }
+
     @Test fun maximumBlackUsesThePhasesThatActuallyOccurAndKeepsSubDnHeadroom() {
         val f=decode(fixture(horizontal,vertical,white=325))
         val d=checkNotNull(f.dngBlackDeltas)

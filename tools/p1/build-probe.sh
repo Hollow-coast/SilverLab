@@ -15,6 +15,7 @@ if [[ -n "${IT8_DIR:-}" ]]; then
     cp "$IT8_DIR"/{Portra160,Portra400,Ektar100}.txt "$dest/app/src/main/assets/it8/"
 fi
 cd "$dest"
-sed -i.bak 's/applicationId = "com.silverlab.film"/applicationId = "com.silverlab.film.p1probe"/' app/build.gradle.kts
+# The probe must stay isolated even when silverlabDeviceTest is set.
+sed -i.bak '/^[[:space:]]*applicationId = .*"com.silverlab.film"$/s/applicationId = .*/applicationId = "com.silverlab.film.p1probe"/' app/build.gradle.kts
 grep -q 'applicationId = "com.silverlab.film.p1probe"' app/build.gradle.kts
 "${GRADLE:-./gradlew}" :app:assembleDebug
