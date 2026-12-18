@@ -71,15 +71,32 @@ internal object PtcDngReader {
         val iso: Int, val shutter: Fraction, val make: String?, val model: String?, val uniqueModel: String?,
     )
 
+    // Optional declarations for the transmission pilot only. Matching these
+    // fields never proves the same physical module, light or temperature.
+    data class ScanMode(
+        val exposureProgram: Long?, val exposureMode: Long?, val gainControl: Long?,
+        val fNumber: Fraction?, val focalLength: Fraction?, val lensModel: String?,
+        val analogBalance: List<Fraction>?,
+    )
+
     class Layout internal constructor(
         val metadata: Metadata, val endian: ByteOrder, private val rowsPerStrip: Int,
-        private val offsets: LongArray, private val source: PtcReadAt,
+        private val offsets: LongArray, private val source: PtcReadAt, val scanMode: ScanMode? = null,
     ) {
         /** Exactly the full stored row; ActiveArea is a separate, validated sensor-coordinate window. */
         fun readRow(y: Int, target: ByteArray) {
             if (y !in 0 until metadata.height || target.size < metadata.width * 2) denyPtc(PtcProblem.STORAGE)
             val stride = metadata.width * 2
             source.readFully(offsets[y / rowsPerStrip] + (y % rowsPerStrip).toLong() * stride, target, stride)
+        }
+
+        /** A compact stored-pixel span; do not read the rest of the row for D(x). */
+        fun readWindowRow(y: Int, x: Int, width: Int, target: ByteArray) {
+            if (y !in 0 until metadata.height || width !in 1..metadata.width || x !in 0..metadata.width - width ||
+                target.size < width * 2) denyPtc(PtcProblem.STORAGE)
+            val stride = metadata.width * 2
+            source.readFully(offsets[y / rowsPerStrip] + (y % rowsPerStrip).toLong() * stride + 2L * x,
+                target, width * 2)
         }
     }
 
@@ -89,7 +106,11 @@ internal object PtcDngReader {
     private data class Field(val type: Int, val count: Int, val start: Long)
     private data class Directory(val values: Map<Int, Field>, val next: Long)
 
-    fun read(source: PtcReadAt, check: () -> Unit = {}): Layout = Parser(source, check).layout()
+    fun read(source: PtcReadAt, check: () -> Unit = {}): Layout = Parser(source, check, false).layout()
+
+    // Relative CFA/BlackLevel origin is used explicitly by D(x). Keep the
+    // existing PTC even-phase contract, duplicate/exposure rules and verdicts.
+    fun readDensity(source: PtcReadAt, check: () -> Unit = {}): Layout = Parser(source, check, true).layout()
 
     fun bind(
         bytes: ByteArray, plane: ShortArray, fullW: Int, fullH: Int, activeW: Int, activeH: Int,
@@ -107,7 +128,7 @@ internal object PtcDngReader {
     fun sameShutter(a: Fraction, b: Fraction): Boolean =
         abs(a.value - b.value) <= maxOf(1e-9, 1e-5 * maxOf(a.value, b.value))
 
-    private class Parser(private val source: PtcReadAt, private val check: () -> Unit) {
+    private class Parser(private val source: PtcReadAt, private val check: () -> Unit, private val density: Boolean) {
         private lateinit var endian: ByteOrder
         private val occupied = ArrayList<Span>()
         private val directories = ArrayList<Span>()
@@ -265,7 +286,7 @@ internal object PtcDngReader {
             }
             val a = if (50829 in t) integers(get(t,50829,4,PtcProblem.ACTIVE_AREA,3,4)) else longArrayOf(0,0,h,w)
             if (a[0] < 0 || a[1] < 0 || a[2] > h || a[3] > w ||
-                a[2] <= a[0] || a[3] <= a[1] || a[0] % 2 != 0L || a[1] % 2 != 0L)
+                a[2] <= a[0] || a[3] <= a[1] || (!density && (a[0] % 2 != 0L || a[1] % 2 != 0L)))
                 denyPtc(PtcProblem.ACTIVE_AREA)
             val active = Area(a[0].toInt(),a[1].toInt(),a[2].toInt(),a[3].toInt())
 
@@ -300,12 +321,38 @@ internal object PtcDngReader {
             val iso=both.filter {34855 in it}.map {scalar(it,34855,PtcProblem.ISO,3)}
             if(iso.isEmpty() || iso.any {it<=0L} || iso.distinct().size!=1) denyPtc(PtcProblem.ISO)
             val times=both.filter {33434 in it}.map {fractions(get(it,33434,1,PtcProblem.EXPOSURE,5),PtcProblem.EXPOSURE)[0]}
-            if(times.isEmpty() || times.any {it.n==0L || !sameShutter(times[0],it)}) denyPtc(PtcProblem.EXPOSURE)
+            if(times.isEmpty() || times.any { it.n == 0L || if (density) times[0] != it else !sameShutter(times[0], it) })
+                denyPtc(PtcProblem.EXPOSURE)
             val orientations=both.filter {274 in it}.map {scalar(it,274,PtcProblem.ORIENTATION,3)}
             if(orientations.any {it !in 1..8} || orientations.distinct().size>1) denyPtc(PtcProblem.ORIENTATION)
             val m=Metadata(width,height,active,cfa,black,white.toInt(),(orientations.firstOrNull()?:1).toInt(),
                 iso[0].toInt(),times[0],identity(271),model,unique)
-            return Layout(m,endian,rows,offsets,source)
+            val mode = if (density) {
+                if (m.uniqueModel == null && (m.make == null || m.model == null)) denyPtc(PtcProblem.IDENTITY)
+                if (orientations.isEmpty()) denyPtc(PtcProblem.ORIENTATION)
+                fun flag(tag: Int, range: LongRange): Long? {
+                    val values = both.filter { tag in it }.map { scalar(it, tag, PtcProblem.PROCESSING, 3) }
+                    if (values.distinct().size > 1 || values.any { it !in range }) denyPtc(PtcProblem.PROCESSING)
+                    return values.firstOrNull()
+                }
+                fun optical(tag: Int): Fraction? {
+                    val values = both.filter { tag in it }.map {
+                        fractions(get(it, tag, 1, PtcProblem.PROCESSING, 5), PtcProblem.PROCESSING)[0]
+                    }
+                    if (values.distinct().size > 1 || values.any { it.n == 0L }) denyPtc(PtcProblem.PROCESSING)
+                    return values.firstOrNull()
+                }
+                // AnalogBalance, unlike AsShotNeutral, describes gain already
+                // applied to stored RAW values. Do not normalize it away.
+                if (50727 in e) denyPtc(PtcProblem.PROCESSING)
+                val analog = if (50727 in t) fractions(
+                    get(t, 50727, 3, PtcProblem.PROCESSING, 5), PtcProblem.PROCESSING
+                ) else null
+                if (analog?.any { it.n == 0L } == true) denyPtc(PtcProblem.PROCESSING)
+                ScanMode(flag(34850, 0L..8L), flag(41986, 0L..2L), flag(41991, 0L..4L),
+                    optical(33437), optical(37386), identity(42036), analog)
+            } else null
+            return Layout(m,endian,rows,offsets,source,mode)
         }
     }
 }
