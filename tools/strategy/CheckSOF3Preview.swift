@@ -193,8 +193,16 @@ func checkRawDensityProfilePanel(_ path:String,_ receipt:String) throws {
     let readable:Bool
     switch state {
     case "refused":
-        guard value["reason"] as? String == "duplicate",value["report"]==nil else {throw Check.input}
-        readable = !named && text.contains("profile not measured") && has(#"identical\s+"# + cfa + #"\s+samples"#)
+        guard let reason=value["reason"] as? String,value["report"]==nil else {throw Check.input}
+        switch reason {
+        case "duplicate":
+            readable = !named && text.contains("profile not measured") && has(#"identical\s+"# + cfa + #"\s+samples"#)
+        case "storage":
+            guard value["sourceProof"] as? String=="terminal-refusal" else {throw Check.input}
+            readable = !named && text.contains("profile not measured") &&
+                text.contains("raw storage could not be verified") && has(#"\bsof\s*3\s+strip\b"#)
+        default: throw Check.input
+        }
     case "ready":
         guard let report=value["report"] as? [String:Any],let region=report["region"] as? [String:Int],
               let x=region["firstX"],let y=region["firstY"],(0...12000).contains(x),(0...12000).contains(y),
@@ -214,7 +222,13 @@ func checkRawDensityProfilePanel(_ path:String,_ receipt:String) throws {
                 + #"\b[^a-z0-9]{0,8}d\s*=\s*"# + dText + #"\b"#
             if has(row) {matches += 1}
         }
-        readable = named && has(coords) && matches>=2
+        let oddSOF3 = value["sourceProof"] as? String == "odd-on-demand"
+        // In the new odd SOF3 smoke the same screen contains a successful
+        // D(x) and an independent histogram refusal. Require actual pixels
+        // to name that refusal; older receipts do not select this extra gate.
+        let histogram = #"\braw\s+histogram\s+not\s+measured\s*:\s*active\s+area\b"#
+        readable = named && has(coords) && matches>=2 &&
+            (!oddSOF3 || (has(histogram) && !text.contains("profile not measured")))
     default:
         throw Check.input
     }

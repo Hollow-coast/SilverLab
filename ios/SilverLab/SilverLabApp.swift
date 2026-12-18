@@ -135,7 +135,7 @@ struct SilverLabApp: App {
                 }
                 if let i = arguments.firstIndex(of: "--silverlab-density-profile-smoke") {
                     guard arguments.contains("--silverlab-smoke"), i + 1 < arguments.count,
-                          ["profile","duplicate"].contains(arguments[i+1]) else { return }
+                          ["profile","duplicate","sof12","sof16","sof3-missing-eoi"].contains(arguments[i+1]) else { return }
                     densityProfileSmoke(folder:folder,mode:arguments[i+1])
                     return
                 }
@@ -486,7 +486,8 @@ struct SilverLabApp: App {
 
     @MainActor private func densityProfileSmoke(folder: URL, mode: String) {
         do {
-            let original=folder.appendingPathComponent("m28-"+mode+"-negative.dng")
+            let source=mode.hasPrefix("sof") ? "m30-" : "m28-"
+            let original=folder.appendingPathComponent(source+mode+"-negative.dng")
             let imported=try RawCaptureData.importedFile(original)
             let input=imported.rawCodeRequest
             guard let raw=input.filesDng else {throw PtcRefusal.source}

@@ -5,19 +5,92 @@ import Foundation
 enum StrictBayerSOF3 {
     enum Failure: Error { case bounds, marker, frame, table, scan, entropy, range, end }
 
+    private protocol StripBytes {
+        var limit: Int { get }
+        func byte(_ index: Int) throws -> UInt8
+    }
+
+    private struct DirectBytes: StripBytes {
+        let raw: UnsafeRawBufferPointer
+        var limit: Int { raw.count }
+        @inline(__always) func byte(_ index: Int) -> UInt8 { raw[index] }
+    }
+
+    static let positionalCapacity = 32 * 1024
+
+    // One reusable scratch window across the two coordinated reference
+    // descriptors. Its pointer and read closure never leave this walk.
+    private final class PositionalBytes: StripBytes {
+        let source: PtcReadAt
+        let base, limit: Int
+        let cache: UnsafeMutableRawBufferPointer
+        let check: () throws -> Void
+        private var start = -1, end = -1, lookBehindAt = -1
+        private var lookBehind: UInt8 = 0
+
+        init(_ source: PtcReadAt, strip: Range<Int>, cache: UnsafeMutableRawBufferPointer,
+             check: @escaping () throws -> Void) {
+            self.source=source; base=strip.lowerBound; limit=strip.count; self.cache=cache; self.check=check
+        }
+
+        func byte(_ index: Int) throws -> UInt8 {
+            if index == lookBehindAt, index >= 0 { return lookBehind }
+            if index < start || index >= end {
+                try check()
+                guard index >= 0, index < limit else { throw Failure.bounds }
+                let aligned = index & ~(StrictBayerSOF3.positionalCapacity-1)
+                let n = min(cache.count,limit-aligned)
+                // Entropy peeks past FF when checking stuffing then may read
+                // that FF again during EOI. Do not fetch the previous block twice.
+                let previous = aligned-1
+                lookBehindAt = previous >= start && previous < end ? previous : -1
+                if lookBehindAt >= 0 { lookBehind = cache[previous-start] }
+                try source.read(base+aligned,UnsafeMutableRawBufferPointer(start:cache.baseAddress,count:n))
+                start=aligned; end=aligned+n
+                try check()
+            }
+            return cache[index-start]
+        }
+    }
+
     static func walk(
         _ bytes: UnsafeRawBufferPointer, strip: Range<Int>, width: Int, height: Int, precision: Int,
         checkActive: () throws -> Void, visit: (Int, Int, UInt16) throws -> Void
     ) throws {
-        guard strip.lowerBound >= 0, strip.upperBound <= bytes.count, strip.count >= 4,
+        var rows = [Int32]()
+        try walkBytes(DirectBytes(raw:bytes),strip:strip,width:width,height:height,precision:precision,
+                      rows:&rows,checkActive:checkActive,visit:visit)
+    }
+
+    static func walkPositional(
+        _ source: PtcReadAt, strip: Range<Int>, width: Int, height: Int, precision: Int,
+        cache: inout [UInt8], rows: inout [Int32], checkActive: () throws -> Void,
+        visit: (Int, Int, UInt16) throws -> Void
+    ) throws {
+        _ = try source.region(strip.lowerBound,strip.count)
+        if cache.count != positionalCapacity { cache = [UInt8](repeating:0,count:positionalCapacity) }
+        try withoutActuallyEscaping(checkActive) { check in
+            try cache.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                let window = PositionalBytes(source,strip:strip,cache:out,check:check)
+                try walkBytes(window,strip:0..<strip.count,width:width,height:height,precision:precision,
+                              rows:&rows,checkActive:check,visit:visit)
+            }
+        }
+    }
+
+    private static func walkBytes<Input: StripBytes>(
+        _ bytes: Input, strip: Range<Int>, width: Int, height: Int, precision: Int, rows: inout [Int32],
+        checkActive: () throws -> Void, visit: (Int, Int, UInt16) throws -> Void
+    ) throws {
+        guard strip.lowerBound >= 0, strip.upperBound <= bytes.limit, strip.count >= 4,
               (2...32768).contains(width), (1...32768).contains(height), width*height <= 60_000_000,
               precision == 12 || precision == 16
         else { throw Failure.bounds }
         var pos = strip.lowerBound
         let end = strip.upperBound
-        func u8(_ i: Int) -> Int { Int(bytes[i]) }
-        func u16(_ i: Int) -> Int { (u8(i) << 8) | u8(i + 1) }
-        guard u16(pos) == 0xFFD8 else { throw Failure.marker }
+        func u8(_ i: Int) throws -> Int { Int(try bytes.byte(i)) }
+        func u16(_ i: Int) throws -> Int { try (u8(i) << 8) | u8(i + 1) }
+        guard try u16(pos) == 0xFFD8 else { throw Failure.marker }
         pos += 2
         var component: Int?
         var tables = [Huffman?](repeating: nil, count: 4)
@@ -25,41 +98,41 @@ enum StrictBayerSOF3 {
         while end-pos >= 4 {
             try checkActive()
             markers += 1
-            guard markers <= 64, u8(pos) == 255 else { throw Failure.marker }
+            guard markers <= 64, try u8(pos) == 255 else { throw Failure.marker }
             pos += 1
             var fill = 0
-            while pos < end && u8(pos) == 255 {
+            while try pos < end && u8(pos) == 255 {
                 pos += 1; fill += 1
                 if fill > 32 { throw Failure.marker }
             }
             guard end-pos >= 3 else { throw Failure.marker }
-            let marker = u8(pos); pos += 1
-            let length = u16(pos)
+            let marker = try u8(pos); pos += 1
+            let length = try u16(pos)
             guard length >= 2, length <= end-pos else { throw Failure.marker }
             let payload = pos + 2, segmentEnd = pos + length
             switch marker {
             case 0xC3:
-                guard component == nil, length == 11, u8(payload) == precision,
-                      u16(payload + 1) == height, u16(payload + 3) == width,
-                      u8(payload + 5) == 1, u8(payload + 7) == 0x11, u8(payload + 8) == 0
+                guard component == nil, length == 11, try u8(payload) == precision,
+                      try u16(payload + 1) == height, try u16(payload + 3) == width,
+                      try u8(payload + 5) == 1, try u8(payload + 7) == 0x11, try u8(payload + 8) == 0
                 else { throw Failure.frame }
-                component = u8(payload + 6)
+                component = try u8(payload + 6)
             case 0xC4:
                 var at = payload
                 guard segmentEnd-at >= 18 else { throw Failure.table }
                 while at < segmentEnd {
                     try checkActive()
                     guard segmentEnd-at >= 18 else { throw Failure.table }
-                    let index = u8(at); at += 1
+                    let index = try u8(at); at += 1
                     guard index <= 3, tables[index] == nil else { throw Failure.table }
                     var lengths = [Int](repeating: 0, count: 17)
-                    for n in 1...16 { lengths[n] = u8(at); at += 1 }
+                    for n in 1...16 { lengths[n] = try u8(at); at += 1 }
                     let count = lengths.reduce(0,+)
                     guard (1...17).contains(count), count <= segmentEnd-at else { throw Failure.table }
                     var found = 0
                     var values = [Int]()
                     for _ in 0..<count {
-                        let code = u8(at); at += 1
+                        let code = try u8(at); at += 1
                         guard code <= 16, (found & (1 << code)) == 0 else { throw Failure.table }
                         found |= 1 << code
                         values.append(code)
@@ -68,15 +141,15 @@ enum StrictBayerSOF3 {
                 }
             case 0xDA:
                 guard let id = component else { throw Failure.frame }
-                guard length == 8, u8(payload) == 1, u8(payload + 1) == id,
-                      u8(payload + 4) == 0, u8(payload + 5) == 0
+                guard length == 8, try u8(payload) == 1, try u8(payload + 1) == id,
+                      try u8(payload + 4) == 0, try u8(payload + 5) == 0
                 else { throw Failure.scan }
-                let selectors = u8(payload + 2), predictor = u8(payload + 3)
+                let selectors = try u8(payload + 2), predictor = try u8(payload + 3)
                 guard (selectors & 15) == 0, (selectors >> 4) <= 3, (1...7).contains(predictor)
                 else { throw Failure.scan }
                 guard let table = tables[selectors >> 4] else { throw Failure.table }
                 try samples(bytes, pos:segmentEnd, end:end, width:width, height:height, precision:precision,
-                            predictor:predictor, table:table, checkActive:checkActive, visit:visit)
+                            predictor:predictor, table:table, rows:&rows, checkActive:checkActive, visit:visit)
                 return
             case 0xE0...0xEF, 0xFE: break    // bounded, non-picture APP/COM data
             default: throw Failure.marker   // other frame types, DRI, DNL, second SOI, etc.
@@ -115,8 +188,8 @@ enum StrictBayerSOF3 {
                 code <<= 1
             }
         }
-        func symbol(_ stream: inout Entropy) throws -> Int {
-            if stream.ensure(8) {
+        func symbol<Input: StripBytes>(_ stream: inout Entropy<Input>) throws -> Int {
+            if try stream.ensure(8) {
                 let hit = fast[stream.peek(8)]
                 if hit != 0 {
                     stream.drop(hit >> 8)
@@ -132,22 +205,22 @@ enum StrictBayerSOF3 {
         }
     }
 
-    private struct Entropy {
-        let bytes: UnsafeRawBufferPointer
+    private struct Entropy<Input: StripBytes> {
+        let bytes: Input
         var pos: Int
         let end: Int
         private var count = 0
         private var value: UInt32 = 0
 
-        init(_ bytes: UnsafeRawBufferPointer, pos: Int, end: Int) {
+        init(_ bytes: Input, pos: Int, end: Int) {
             self.bytes=bytes;self.pos=pos;self.end=end
         }
 
-        mutating func ensure(_ n: Int) -> Bool {
+        mutating func ensure(_ n: Int) throws -> Bool {
             while count < n && pos < end {
-                let b = bytes[pos]
+                let b = try bytes.byte(pos)
                 if b == 255 {
-                    guard end-pos >= 2, bytes[pos + 1] == 0 else { break }
+                    guard end-pos >= 2, try bytes.byte(pos + 1) == 0 else { break }
                     pos += 2
                 } else { pos += 1 }
                 value = (value << 8) | UInt32(b)
@@ -158,32 +231,32 @@ enum StrictBayerSOF3 {
         func peek(_ n: Int) -> Int { Int((value >> (count-n)) & ((1 << n)-1)) }
         mutating func drop(_ n: Int) { count -= n }
         mutating func read(_ n: Int) throws -> Int {
-            guard ensure(n) else { throw Failure.entropy }
+            guard try ensure(n) else { throw Failure.entropy }
             let result = peek(n)
             drop(n)
             return result
         }
 
         mutating func finish() throws {
-            guard count <= 7, count==0 || peek(count)==(1 << count)-1, pos < end, bytes[pos]==255
+            guard count <= 7, count==0 || peek(count)==(1 << count)-1, pos < end, try bytes.byte(pos)==255
             else { throw Failure.end }
             pos += 1
             var fill = 0
-            while pos < end && bytes[pos] == 255 {
+            while try pos < end && bytes.byte(pos) == 255 {
                 pos += 1; fill += 1
                 if fill > 32 { throw Failure.end }
             }
-            guard end-pos == 1, bytes[pos] == 0xD9 else { throw Failure.end }
+            guard end-pos == 1, try bytes.byte(pos) == 0xD9 else { throw Failure.end }
         }
     }
 
-    private static func samples(
-        _ bytes: UnsafeRawBufferPointer, pos: Int, end: Int, width: Int, height: Int, precision: Int,
-        predictor: Int, table: Huffman, checkActive: () throws -> Void, visit: (Int, Int, UInt16) throws -> Void
+    private static func samples<Input: StripBytes>(
+        _ bytes: Input, pos: Int, end: Int, width: Int, height: Int, precision: Int,
+        predictor: Int, table: Huffman, rows: inout [Int32], checkActive: () throws -> Void, visit: (Int, Int, UInt16) throws -> Void
     ) throws {
         var stream = Entropy(bytes, pos:pos, end:end)
         let maximum = (1 << precision)-1
-        var rows = [Int32](repeating: 0, count: 2*width)
+        if rows.count != 2*width { rows = [Int32](repeating:0,count:2*width) }
         try rows.withUnsafeMutableBufferPointer { buffer in
             var prev = 0, curr = width
             for y in 0..<height {

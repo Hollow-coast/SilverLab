@@ -20,7 +20,8 @@ enum DngDensityProfile {
             self.role = role
         }
     }
-    struct Region: Equatable, Codable, Sendable { let firstX, firstY: Int }
+    typealias Region = RawDensityRegion
+    private static let oddOriginalMaximumPixels = 12_000_000
     struct Band: Codable, Sendable {
         let index, firstX: Int
         let signalDn, openDn, transmission, density: Double
@@ -86,15 +87,70 @@ enum DngDensityProfile {
         return words
     }
 
+    private static func hasOddOrigin(_ m: PtcDngReader.Metadata) -> Bool {
+        ((m.active.left | m.active.top) & 1) != 0
+    }
+
+    private static func verifyOddSize(_ m: PtcDngReader.Metadata) throws {
+        guard m.height <= oddOriginalMaximumPixels/m.width else { throw PtcRefusal.storage }
+    }
+
+    /// Returns the even crop for the already-scheduled panel witness. Odd
+    /// originals have no histogram witness, and are only decoded on demand.
+    static func panelRegion(_ owned: Data, check: () throws -> Void = {}) throws -> Region? {
+        try withOwned(owned) {
+            let p=try PtcDngReader.readDensity($0,check:check)
+            guard p.densitySOF3 != nil else { throw PtcRefusal.storage }
+            let r=try region(p.metadata)
+            if hasOddOrigin(p.metadata) {
+                try verifyOddSize(p.metadata)
+                return nil
+            }
+            return r
+        }
+    }
+
+    private struct Collector {
+        let region: Region
+        private var words = [UInt16](repeating:0,count:side*side)
+        private var count = 0
+
+        init(_ r: Region) { region=r }
+        mutating func add(_ x:Int,_ y:Int,_ code:UInt16) {
+            let dy=y-region.firstY
+            guard (0..<sensorWindow).contains(dy),dy&1==0 else { return }
+            let dx=x-region.firstX
+            guard (0..<sensorWindow).contains(dx),dx&1==0 else { return }
+            words[(dy/2)*side+dx/2]=code
+            count+=1
+        }
+        func exact() throws -> [UInt16] {
+            guard count==words.count else {throw PtcRefusal.storage}
+            return words
+        }
+    }
+
+    private static func extractSOF3(_ p: PtcDngReader.Layout,_ r: Region,
+                                    walk: (PtcDngReader.DensitySOF3,(Int,Int,UInt16) throws -> Void) throws -> Void,
+                                    check: () throws -> Void) throws -> [UInt16] {
+        guard let wire=p.densitySOF3 else {throw PtcRefusal.storage}
+        var c=Collector(r)
+        do { try walk(wire) { c.add($0,$1,$2) } }
+        catch is StrictBayerSOF3.Failure {throw PtcRefusal.storage}
+        try check()
+        return try c.exact()
+    }
+
     static func evaluate(_ owned: Data, open: PtcReadAt, dark: PtcReadAt,
+                         captureID: UUID? = nil, proof: VerifiedRawDensityPatch? = nil,
                          check: () throws -> Void = {}) throws -> Report {
-        let (r,white,n,o,b) = try readTriplet(owned,open:open,dark:dark,check:check)
+        let (r,white,n,o,b) = try readTriplet(owned,open:open,dark:dark,captureID:captureID,proof:proof,check:check)
         return try fromCodes(r,white:white,negative:n,open:o,dark:b,check:check)
     }
 
     // Kept synchronous to keep the input borrow/FDs inside the coordinated scope.
     private static func readTriplet(_ owned: Data, open: PtcReadAt, dark: PtcReadAt,
-                                    check: () throws -> Void) throws -> (Region,Int,[UInt16],[UInt16],[UInt16]) {
+                                    captureID: UUID?, proof: VerifiedRawDensityPatch?, check: () throws -> Void) throws -> (Region,Int,[UInt16],[UInt16],[UInt16]) {
         try withOwned(owned) { negative in
             let n = try PtcDngReader.readDensity(negative,check:check)
             let o = try PtcDngReader.readDensity(open,check:check)
@@ -103,9 +159,38 @@ enum DngDensityProfile {
             try matching(n,b)
             let r = try region(n.metadata)
             var row = [UInt8](repeating:0,count:2 * (sensorWindow-1))
-            let N = try extract(negative,n,r,row:&row,check:check)
-            let O = try extract(open,o,r,row:&row,check:check)
-            let B = try extract(dark,b,r,row:&row,check:check)
+            let N: [UInt16]
+            if n.densitySOF3 != nil {
+                if hasOddOrigin(n.metadata) {
+                    guard proof==nil else {throw PtcRefusal.source}
+                    try verifyOddSize(n.metadata)
+                    N=try extractSOF3(n,r,walk:{ wire,visit in
+                        try owned.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                            try StrictBayerSOF3.walk(raw,strip:wire.strip,width:n.metadata.width,
+                                height:n.metadata.height,precision:wire.precision,checkActive:check,visit:visit)
+                        }
+                    },check:check)
+                } else {
+                    guard let proof else {throw PtcRefusal.storage}
+                    guard proof.captureID==captureID,proof.region==r,proof.words.count==side*side
+                    else {throw PtcRefusal.source}
+                    N=proof.words
+                }
+            } else {
+                guard proof==nil else {throw PtcRefusal.source}
+                N=try extract(negative,n,r,row:&row,check:check)
+            }
+            var cache = [UInt8](), rows = [Int32]()
+            func reference(_ source: PtcReadAt,_ p: PtcDngReader.Layout) throws -> [UInt16] {
+                if p.densitySOF3==nil {return try extract(source,p,r,row:&row,check:check)}
+                return try extractSOF3(p,r,walk:{ wire,visit in
+                    try StrictBayerSOF3.walkPositional(source,strip:wire.strip,width:p.metadata.width,
+                        height:p.metadata.height,precision:wire.precision,cache:&cache,rows:&rows,
+                        checkActive:check,visit:visit)
+                },check:check)
+            }
+            let O=try reference(open,o)
+            let B=try reference(dark,b)
             try check()
             return (r,n.metadata.white,N,O,B)
         }
@@ -148,9 +233,10 @@ enum DngDensityProfile {
     }
 
     #if DEBUG
-    static func probeOriginalWords(_ owned: Data, open: PtcReadAt, dark: PtcReadAt)
-        throws -> (Region,[UInt16],[UInt16],[UInt16]) {
-        let (r,_,n,o,b) = try readTriplet(owned,open:open,dark:dark,check:{})
+    static func probeOriginalWords(_ owned: Data, open: PtcReadAt, dark: PtcReadAt,
+                                   captureID: UUID? = nil, proof: VerifiedRawDensityPatch? = nil,
+                                   check: () throws -> Void = {}) throws -> (Region,[UInt16],[UInt16],[UInt16]) {
+        let (r,_,n,o,b) = try readTriplet(owned,open:open,dark:dark,captureID:captureID,proof:proof,check:check)
         return (r,n,o,b)
     }
     #endif

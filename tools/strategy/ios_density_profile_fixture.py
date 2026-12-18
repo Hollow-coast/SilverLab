@@ -135,9 +135,9 @@ def verify(oracle,mode,owned,shown):
     print("original Files:",r["first"],"8 bands exact against independent TIFF/Decimal within",err)
 
 
-def verify_exports(jpeg: Path, rgb16: Path):
+def verify_exports(jpeg: Path, rgb16: Path, dims=(267,301)):
     png=inspect_rgb16(rgb16.read_bytes())
-    assert (png["width"],png["height"],png["bit_depth"])==(267,301,16)
+    assert (png["width"],png["height"],png["bit_depth"])==(*dims,16)
     assert min(png["unique_rgb"])>=32 and png["not_8bit_promoted"]>0
     data=jpeg.read_bytes()
     assert data[:2]==b"\xff\xd8"
@@ -150,7 +150,7 @@ def verify_exports(jpeg: Path, rgb16: Path):
         if code in (0xc0,0xc1,0xc2):
             bits,width_height=data[pos+4],data[pos+5:pos+9]
             h,w=struct.unpack(">HH",width_height)
-            assert (w,h,bits)==(267,301,8)
+            assert (w,h,bits)==(*dims,8)
             print(json.dumps({"raw_png16":png,"jpeg_sof":[w,h,bits]},sort_keys=True))
             return
         assert code != 0xda

@@ -28,6 +28,17 @@ struct PtcReadAt {
     }
 }
 
+/// A D(x) crop in native stored coordinates, never an e-SFR patch.
+struct RawDensityRegion: Equatable, Codable, Sendable {
+    let firstX, firstY: Int
+}
+
+struct VerifiedRawDensityPatch: Sendable {
+    let captureID: UUID
+    let region: RawDensityRegion
+    let words: [UInt16]
+}
+
 enum PtcDngReader {
     static let maximumBytes=128*1024*1024
     private static let maximumPixels=50_000_000
@@ -83,12 +94,18 @@ enum PtcDngReader {
         let analogBalance: [Fraction]?
     }
 
+    struct DensitySOF3 {
+        let strip: Range<Int>
+        let precision: Int
+    }
+
     struct Layout {
         let metadata:Metadata
         let littleEndian:Bool
         let rowsPerStrip:Int
         let offsets:[Int]
         let scanMode: ScanMode?
+        let densitySOF3: DensitySOF3?
         func rowStart(_ y:Int)->Int {offsets[y/rowsPerStrip]+(y%rowsPerStrip)*metadata.width*2}
     }
 
@@ -221,24 +238,28 @@ enum PtcDngReader {
             } else {e=[:]}
             let version=try integers(field(t,50706,4,.source,[1]))
             guard version[0]==1,version[1]<=7,try scalar(t,262,.source,[3])==32803 else {throw PtcRefusal.source}
-            guard try scalar(t,259,.storage,[3])==1,try scalar(t,258,.storage,[3])==16,
-                  try scalar(t,277,.storage,[3])==1 else {throw PtcRefusal.storage}
+            let compression=try scalar(t,259,.storage,[3]), precision=try scalar(t,258,.storage,[3])
+            let sof3=density && compression==7
+            guard sof3 ? (version[1]>=1 && (precision==12 || precision==16)) :
+                (compression==1 && precision==16) else {throw PtcRefusal.storage}
+            guard try scalar(t,277,.storage,[3])==1 else {throw PtcRefusal.storage}
             for k in [266,284,317,339] {
                 guard try opt(t,k,1,.storage,[3])==1 else {throw PtcRefusal.storage}
             }
             let w=try scalar(t,256,.storage,[3,4]),h=try scalar(t,257,.storage,[3,4])
-            guard (1...32768).contains(w),h>0,h<=maximumPixels/w else {throw PtcRefusal.storage}
+            guard (1...32768).contains(w),h>0,h<=maximumPixels/w,!sof3 || (w>=2 && h<=32768) else {throw PtcRefusal.storage}
             let rows=min(h,try scalar(t,278,.storage,[3,4]))
             guard rows>0 else {throw PtcRefusal.storage}
             let n=(h-1)/rows+1
-            guard n<=4096 else {throw PtcRefusal.storage}
+            guard n<=4096,!sof3 || n==1 else {throw PtcRefusal.storage}
             let offsets=try integers(field(t,273,n,.storage,[3,4]))
             let sizes=try integers(field(t,279,n,.storage,[3,4]))
             var strips:[Range<Int>]=[]
             strips.reserveCapacity(n)
             for i in 0..<n {
                 if i%64==0 {try check()}
-                guard offsets[i]>=8,sizes[i]==2*w*min(rows,h-i*rows) else {throw PtcRefusal.storage}
+                guard offsets[i]>=8,sof3 ? sizes[i]>=4 : sizes[i]==2*w*min(rows,h-i*rows)
+                else {throw PtcRefusal.storage}
                 strips.append(try source.region(offsets[i],sizes[i]))
             }
             strips.sort{$0.lowerBound<$1.lowerBound}
@@ -280,7 +301,7 @@ enum PtcDngReader {
             let blackValues=q.type==5 ? try fractions(q,.levels) : try integers(q).map{Fraction($0,1)}
             let black=(0..<4).map{blackValues[$0%blackCount]}
             let white=try scalar(t,50717,.levels,[3,4])
-            guard (1...65535).contains(white),black.allSatisfy({$0.n<white*$0.d}) else {throw PtcRefusal.levels}
+            guard (1...((1<<precision)-1)).contains(white),black.allSatisfy({$0.n<white*$0.d}) else {throw PtcRefusal.levels}
             let unit=Fraction(1,1)
             if t[50718] != nil {
                 guard try fractions(field(t,50718,2,.processing,[5]),.processing).allSatisfy({$0==unit})
@@ -344,7 +365,8 @@ enum PtcDngReader {
                     gainControl: flag(41991,0...4), fNumber: optical(33437), focalLength: optical(37386),
                     lensModel: identity(42036), analogBalance: analog)
             } else { mode = nil }
-            return Layout(metadata:metadata,littleEndian:little,rowsPerStrip:rows,offsets:offsets,scanMode:mode)
+            return Layout(metadata:metadata,littleEndian:little,rowsPerStrip:rows,offsets:offsets,scanMode:mode,
+                          densitySOF3:sof3 ? DensitySOF3(strip:strips[0],precision:precision) : nil)
         }
     }
 }

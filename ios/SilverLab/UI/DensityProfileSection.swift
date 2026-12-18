@@ -4,10 +4,17 @@ import UniformTypeIdentifiers
 
 struct DensityProfileSection: View {
     let input: RawCodeLevelsRequest
+    var availability: Availability = .direct
+
+    enum Availability {
+        case direct, waiting, verified(VerifiedRawDensityPatch), refused(PtcRefusal)
+        var isWaiting: Bool { if case .waiting=self {return true};return false }
+    }
 
     #if DEBUG && targetEnvironment(simulator)
     var smokeRound = 0
     var smokeDismiss: (() -> Void)? = nil
+    var smokeWalkCount = 0
     #endif
     @ObservedObject private var strings = AppStrings.shared
     @State private var showing = false
@@ -43,6 +50,12 @@ struct DensityProfileSection: View {
             if showing {
                 if input.filesDng == nil {
                     DensityProfileInputRefusal(reason:.source)
+                } else if case .waiting=availability {
+                    ProgressView(strings.tr("Verifying original lossless Bayer codes…",
+                                            "Проверяем исходные lossless-отсчёты Bayer…"))
+                        .accessibilityIdentifier("raw-density-profile-proof-waiting")
+                } else if case .refused(let reason)=availability {
+                    DensityProfileInputRefusal(reason:reason)
                 } else {
                     Text(strings.tr(
                         "Negative: the current original RAW. Choose open (light on, film removed), then dark (light blocked).",
@@ -92,8 +105,15 @@ struct DensityProfileSection: View {
         } onCancellation:{ reset() }
         .task(id:pending?.id) {
             guard let request=pending,let original=input.filesDng,isCurrent(request) else { return }
+            let proof: VerifiedRawDensityPatch?
+            switch availability {
+            case .direct:proof=nil
+            case .verified(let value):proof=value
+            case .waiting,.refused:return
+            }
             do {
-                let report=try await DensityProfileFiles.evaluate(negative:original,open:request.open,dark:request.dark)
+                let report=try await DensityProfileFiles.evaluate(negative:original,open:request.open,dark:request.dark,
+                                                                   captureID:request.capture,proof:proof)
                 guard !Task.isCancelled,isCurrent(request) else { return }
                 finish(.ready(report),request)
             } catch is CancellationError {
@@ -108,7 +128,7 @@ struct DensityProfileSection: View {
         }
         .onChange(of:input.id) { _,_ in reset(); showing=false }
         #if DEBUG && targetEnvironment(simulator)
-        .task(id:smokeRound) { await runSmoke() }
+        .task(id:availability.isWaiting) { await runSmoke() }
         .task(id:receipt) { await recordSmoke() }
         #endif
     }
@@ -160,20 +180,29 @@ struct DensityProfileSection: View {
     private var smokeMode: String? {
         let args=ProcessInfo.processInfo.arguments
         guard (1...2).contains(smokeRound),let i=args.firstIndex(of:"--silverlab-density-profile-smoke"),
-              i+1<args.count,["profile","duplicate"].contains(args[i+1]) else { return nil }
+              i+1<args.count,["profile","duplicate","sof12","sof16","sof3-missing-eoi"].contains(args[i+1])
+        else { return nil }
         return args[i+1]
     }
 
     @MainActor private func runSmoke() async {
-        guard let mode=smokeMode,input.filesDng != nil else {return}
+        guard let mode=smokeMode,input.filesDng != nil,!availability.isWaiting else {return}
         try? await Task.sleep(nanoseconds:250_000_000)
         guard !Task.isCancelled,!showing else {return}
         let dir=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
         showing=true
+        if case .refused(let reason)=availability {
+            // Capture the genuinely displayed strict-source refusal, not a
+            // simulated Files result or a fabricated report.
+            result = .input(reason)
+            receipt = UUID()
+            return
+        }
+        let source=mode.hasPrefix("sof") ? "m30-" : "m28-"
         // Invoke the same role assignment and calculation as the Files
         // callbacks/buttons, not a simulated response or manual picker claim.
-        accept(dir.appendingPathComponent("m28-"+mode+"-open.dng"),role:.open)
-        accept(dir.appendingPathComponent("m28-"+mode+"-dark.dng"),role:.dark)
+        accept(dir.appendingPathComponent(source+mode+"-open.dng"),role:.open)
+        accept(dir.appendingPathComponent(source+mode+"-dark.dng"),role:.dark)
         begin()
     }
 
@@ -182,7 +211,7 @@ struct DensityProfileSection: View {
         let id=input.id
         do {try await Task.sleep(nanoseconds:350_000_000)} catch {return}
         guard !Task.isCancelled,receipt==issued,showing,input.id==id else {return}
-        let evidence: SmokeReport
+        var evidence: SmokeReport
         switch shown {
         case .ready(let profile):
             evidence=SmokeReport(state:"ready",captureID:id.uuidString,request:issued.uuidString,
@@ -193,6 +222,17 @@ struct DensityProfileSection: View {
         case .input(let p):
             evidence=SmokeReport(state:"refused",captureID:id.uuidString,request:issued.uuidString,
                                  report:nil,reason:p.rawValue)
+        }
+        if let mode=smokeMode, mode.hasPrefix("sof") {
+            switch (mode, availability, shown) {
+            case ("sof12",.verified(let proof),.ready):
+                guard proof.captureID==id,proof.words.count==4096,smokeWalkCount==1 else {return}
+                evidence.sourceProof="shared"
+                evidence.strictWalks=smokeWalkCount
+            case ("sof16",.direct,.ready): evidence.sourceProof="odd-on-demand"
+            case ("sof3-missing-eoi",.refused(.storage),.input(.storage)): evidence.sourceProof="terminal-refusal"
+            default: return
+            }
         }
         let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
         let marker="sl-m28-r"+String(smokeRound)
@@ -213,6 +253,8 @@ struct DensityProfileSection: View {
         let state,captureID,request: String
         let report: DngDensityProfile.Report?
         let reason: String?
+        var sourceProof: String? = nil
+        var strictWalks: Int? = nil
     }
     #endif
 }
@@ -256,9 +298,12 @@ struct DensityProfileInputRefusal: View {
     }
     private var message: String {
         switch reason {
-        case .source,.storage: return strings.tr(
-            "three original uncompressed UInt16 Bayer DNGs from Files are required.",
-            "нужны три исходных несжатых UInt16 Bayer DNG из «Файлов».")
+        case .source: return strings.tr(
+            "three original native Bayer DNGs from Files are required.",
+            "нужны три исходных кадра Bayer из «Файлов».")
+        case .storage: return strings.tr(
+            "RAW storage could not be verified: use uncompressed UInt16 or a supported, complete 12/16-bit SOF3 strip.",
+            "Не удалось проверить хранение RAW: нужен несжатый UInt16 или поддерживаемая полная полоса SOF3 12/16 бит.")
         case .unreadable: return strings.tr("Files did not supply a stable seekable original.",
             "«Файлы» не предоставили стабильный оригинал с позиционным чтением.")
         case .cfa: return strings.tr("Bayer phase is invalid or differs.","Фаза Bayer неверна или различается.")

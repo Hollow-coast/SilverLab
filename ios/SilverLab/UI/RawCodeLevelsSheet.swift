@@ -11,6 +11,7 @@ struct RawCodeLevelsSheet: View {
     @ObservedObject private var strings=AppStrings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var outcome: Outcome = .loading
+    @State private var densityStatus: DensityProfileSection.Availability?
     private let amber=Color(red:0.91,green:0.55,blue:0.31)
 
     private enum Outcome {
@@ -30,14 +31,16 @@ struct RawCodeLevelsSheet: View {
                                           smokeBankWrites: loadedPanel?.bankWrites ?? 0)
                         .id(input.id)
                     PtcPairSection(input:input,smokeRound:ptcSmokeRound,smokeDismiss:{dismiss()})
-                    DensityProfileSection(input:input,smokeRound:densityProfileSmokeRound,smokeDismiss:{dismiss()})
+                    DensityProfileSection(input:input,availability:densityAvailability,
+                                          smokeRound:densityProfileSmokeRound,smokeDismiss:{dismiss()},
+                                          smokeWalkCount:loadedPanel?.strictWalks ?? 0)
                         .id(input.id)
                     #else
                     BayerSlantedEdgeSection(input:input,availability:edgeAvailability,
                                           activeWidth: activeSize?.activeWidth, activeHeight: activeSize?.activeHeight)
                         .id(input.id)
                     PtcPairSection(input:input)
-                    DensityProfileSection(input:input).id(input.id)
+                    DensityProfileSection(input:input,availability:densityAvailability).id(input.id)
                     #endif
                     switch outcome {
                     case .loading:
@@ -51,9 +54,7 @@ struct RawCodeLevelsSheet: View {
                         .task {await writeVisibleProbe(.ready(r))}
                         #endif
                     case .refused(let reason):
-                        Text(message(reason))
-                            .foregroundStyle(.primary)
-                            .accessibilityIdentifier("raw-code-levels-refusal")
+                        RawHistogramRefusal(reason:reason)
                             #if DEBUG && targetEnvironment(simulator)
                             .task {await writeVisibleProbe(.refused(reason))}
                             #endif
@@ -73,20 +74,47 @@ struct RawCodeLevelsSheet: View {
         .accessibilityIdentifier("raw-code-levels-sheet")
         .task(id:input.id) {
             outcome = .loading
+            densityStatus = nil
+            var densityRegion: RawDensityRegion?
+            if input.waitingForLosslessEdge,let original=input.filesDng {
+                let preflight=Task.detached(priority:.userInitiated) {
+                    try DngDensityProfile.panelRegion(original,check:{try Task.checkCancellation()})
+                }
+                do {
+                    densityRegion=try await withTaskCancellationHandler(operation:{try await preflight.value},
+                                                                         onCancel:{preflight.cancel()})
+                    guard !Task.isCancelled else{return}
+                    if densityRegion==nil {densityStatus = .direct} // Eligible odd; no eager D(x) walk.
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else{return}
+                    densityStatus = .refused(error as? PtcRefusal ?? .storage)
+                }
+            }
             do {
-                let report=try await input.analyzePanel()
+                let report=try await input.analyzePanel(densityRegion:densityRegion)
                 guard !Task.isCancelled else{return}
+                if densityRegion != nil {
+                    densityStatus=report.densityPatch.map(DensityProfileSection.Availability.verified) ?? .refused(.storage)
+                }
                 outcome = .ready(report)
             } catch is CancellationError {
                 return
             } catch let reason as BayerCodeLevels.Unavailable {
                 guard !Task.isCancelled else{return}
+                if densityRegion != nil {densityStatus = .refused(.storage)}
                 outcome = .refused(reason)
             } catch {
                 guard !Task.isCancelled else{return}
+                if densityRegion != nil {densityStatus = .refused(.storage)}
                 outcome = .refused(.storage)
             }
         }
+    }
+
+    private var densityAvailability: DensityProfileSection.Availability {
+        densityStatus ?? (input.waitingForLosslessEdge ? .waiting : .direct)
     }
 
     private var loadedPanel: LoadedRawCodePanel? {
@@ -161,23 +189,6 @@ struct RawCodeLevelsSheet: View {
         return text
     }
 
-    private func message(_ reason:BayerCodeLevels.Unavailable)->String {
-        switch reason {
-        case .source: return strings.tr("Not measured: this source does not establish original Bayer codes from Files.",
-                                       "Не измеряется: источник не подтверждает исходные коды Bayer из «Файлов».")
-        case .storage: return strings.tr("Not measured: unsupported or incomplete RAW strips.",
-                                        "Не измеряется: неподдерживаемые или неполные полосы RAW.")
-        case .cfa: return strings.tr("Not measured: Bayer positions could not be established.",
-                                    "Не измеряется: позиции Bayer не установлены.")
-        case .activeArea: return strings.tr("Not measured: active area or mosaic alignment is unsupported.",
-                                           "Не измеряется: неподдерживаемая активная область или фаза мозаики.")
-        case .declaredLevels: return strings.tr("Not measured: explicit black or white levels are missing or invalid.",
-                                                "Не измеряется: не заданы или неверны уровни чёрного или белого.")
-        case .transform: return strings.tr("Not measured: unsupported mapping, processing, or spatial black adjustment.",
-                                          "Не измеряется: неподдержанное преобразование кодов, обработка или карта чёрного.")
-        }
-    }
-
     #if DEBUG && targetEnvironment(simulator)
     @MainActor
     private func writeVisibleProbe(_ outcome:Outcome)async {
@@ -217,4 +228,34 @@ struct RawCodeLevelsSheet: View {
         }
     }
     #endif
+}
+
+/// This notice belongs only to the overall RAW histogram, not the
+/// independently verified D(x), e-SFR or PTC results in the same sheet.
+struct RawHistogramRefusal: View {
+    let reason: BayerCodeLevels.Unavailable
+    @ObservedObject private var strings=AppStrings.shared
+
+    var body: some View {
+        Text(strings.tr("RAW histogram not measured: ","Гистограмма RAW не измерена: ")+detail)
+            .foregroundStyle(.primary)
+            .accessibilityIdentifier("raw-code-levels-refusal")
+    }
+
+    private var detail: String {
+        switch reason {
+        case .source: return strings.tr("this source does not establish original Bayer codes from Files.",
+                                       "источник не подтверждает исходные коды Bayer из «Файлов».")
+        case .storage: return strings.tr("unsupported or incomplete RAW strips.",
+                                        "неподдерживаемые или неполные полосы RAW.")
+        case .cfa: return strings.tr("Bayer positions could not be established.",
+                                    "позиции Bayer не установлены.")
+        case .activeArea: return strings.tr("active area or mosaic alignment is unsupported.",
+                                           "неподдерживаемая активная область или фаза мозаики.")
+        case .declaredLevels: return strings.tr("explicit black or white levels are missing or invalid.",
+                                                "не заданы или неверны уровни чёрного или белого.")
+        case .transform: return strings.tr("unsupported mapping, processing, or spatial black adjustment.",
+                                          "неподдержанное преобразование кодов, обработка или карта чёрного.")
+        }
+    }
 }

@@ -77,6 +77,7 @@ enum BayerCodeLevels {
         let levels: Report
         // nil keeps the direct uncompressed read on the explicit action path.
         let losslessFields: [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>]?
+        let densityWords: [UInt16]?
         // The M24 default and portable regression probes still see the same centre.
         var losslessEdge: Result<SlantedEdgeSFR.Patch, SlantedEdgeSFR.Refusal>? {
             losslessFields?[.center]?.map { $0.patch }
@@ -92,7 +93,8 @@ enum BayerCodeLevels {
     }
 
     static func analyzePanel(
-        _ data: Data, collectLosslessEdge: Bool = true, checkActive: () throws -> Void = {}
+        _ data: Data, collectLosslessEdge: Bool = true, densityRegion: RawDensityRegion? = nil,
+        checkActive: () throws -> Void = {}
     ) throws -> PanelReport {
         try withPlane(data, checkActive: checkActive) { reader, layout in
             var hist = [UInt32](repeating: 0, count: 4 * 65536)
@@ -102,6 +104,7 @@ enum BayerCodeLevels {
                 totals[site] += 1
             }
             var fields: [NativeSfrField: Result<FieldPatch, SlantedEdgeSFR.Refusal>]?
+            var completedDensity: [UInt16]?
             #if DEBUG
             var walks = 0
             var writes = 0
@@ -109,32 +112,32 @@ enum BayerCodeLevels {
             #else
             let reachedStrictWalker: (() -> Void)? = nil
             #endif
-            if collectLosslessEdge && layout.isLosslessSOF3 {
-                // The same stricter edge source checks as M24. Only bounded
-                // metadata is checked again; there is just one raster walk.
+            if layout.isLosslessSOF3 && (collectLosslessEdge || densityRegion != nil) {
+                // Both stricter source qualifiers are independent. Only
+                // metadata is read again; there is one original raster walk.
                 let eligible: Layout?
-                do {
-                    eligible = try reader.layout(checkActive: checkActive, forSfr: true)
-                } catch is Unavailable {
-                    eligible = nil
+                if collectLosslessEdge {
+                    do { eligible = try reader.layout(checkActive: checkActive, forSfr: true) }
+                    catch is Unavailable { eligible=nil }
+                } else { eligible=nil }
+                var bank=eligible.map(EdgeBank.init)
+                var density=densityRegion.flatMap { DensityBank($0, layout) }
+                try reader.walkLossless(layout,checkActive:checkActive,onStrictWalk:reachedStrictWalker) { x,y,code in
+                    count((y&1)*2+(x&1),code)
+                    bank?.visit(x,y,code)
+                    density?.visit(x,y,code)
                 }
-                if let eligible {
-                    var bank = EdgeBank(eligible)
-                    try reader.walkLossless(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { x,y,code in
-                        count((y&1)*2+(x&1),code)
-                        bank.visit(x, y, code)
-                    }
-                    try checkActive()
-                    #if DEBUG
-                    writes = bank.writes
-                    #endif
-                    // Entire original strip/entropy/EOI succeeded. No partial
-                    // proof (even if every ROI is already full) escapes.
-                    fields = bank.finish()
-                } else {
-                    try reader.walk(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { site,code in count(site,code) }
-                    fields = Dictionary(uniqueKeysWithValues: NativeSfrField.allCases.map { ($0, .failure(.source)) })
+                try checkActive()
+                #if DEBUG
+                writes = bank?.writes ?? 0
+                #endif
+                // Entire original strip/entropy/EOI succeeded. No partial
+                // proof (even if every ROI is already full) escapes.
+                if collectLosslessEdge {
+                    fields=bank?.finish() ??
+                        Dictionary(uniqueKeysWithValues:NativeSfrField.allCases.map { ($0,.failure(.source)) })
                 }
+                completedDensity=density?.exact
             } else {
                 try reader.walk(layout, checkActive: checkActive, onStrictWalk: reachedStrictWalker) { site,code in count(site,code) }
             }
@@ -164,7 +167,7 @@ enum BayerCodeLevels {
                                 linearResponseLimit:layout.linearResponseLimit,
                                 sites:sites.sorted { $0.site.rawValue < $1.site.rawValue })
             try checkActive()
-            var panel = PanelReport(levels: report, losslessFields: fields)
+            var panel = PanelReport(levels: report, losslessFields: fields, densityWords: completedDensity)
             #if DEBUG
             panel.strictWalks = walks
             panel.bankWrites = writes
@@ -263,6 +266,32 @@ enum BayerCodeLevels {
             for collector in collectors { values[collector.field] = collector.finish(area) }
             return values
         }
+    }
+
+    private struct DensityBank {
+        let region: RawDensityRegion
+        private var words=[UInt16](repeating:0,count:64*64)
+        private var writes=0
+
+        init?(_ r: RawDensityRegion,_ p: Layout) {
+            let a=p.area
+            guard a.width>=128,a.height>=128,let site=p.cfa.firstIndex(of:.greenRed) else {return nil}
+            let x=a.left+((a.width-128)/2 & ~1)+site%2, y=a.top+((a.height-128)/2 & ~1)+site/2
+            guard r.firstX==x,r.firstY==y else {return nil}
+            region=r
+        }
+
+        mutating func visit(_ x:Int,_ y:Int,_ q:UInt16) {
+            let j=y-region.firstY
+            guard (0..<128).contains(j),j&1==0 else {return}
+            let i=x-region.firstX
+            guard (0..<128).contains(i),i&1==0 else {return}
+            // Never use e-SFR's black/white eligibility; B may lie below black.
+            words[(j/2)*64+i/2]=q
+            writes+=1
+        }
+
+        var exact: [UInt16]? {writes==words.count ? words : nil}
     }
 
     // Presentation hint only. It never qualifies metadata, samples, or proof.
@@ -708,6 +737,7 @@ struct MeasuredSfrField: Sendable {
 struct LoadedRawCodePanel: Sendable {
     let levels: BayerCodeLevels.Report
     let losslessFields: VerifiedLosslessFields?
+    let densityPatch: VerifiedRawDensityPatch?
     var losslessEdge: Result<VerifiedLosslessEdge, SlantedEdgeSFR.Refusal>? {
         losslessFields?.edge(.center)
     }
@@ -734,17 +764,21 @@ struct RawCodeLevelsRequest: Identifiable, Sendable {
     }
     var waitingForLosslessEdge:Bool {filesDng.map(BayerCodeLevels.hasLosslessHeader) ?? false}
 
-    func analyzePanel() async throws -> LoadedRawCodePanel {
+    func analyzePanel(densityRegion: RawDensityRegion? = nil) async throws -> LoadedRawCodePanel {
         try Task.checkCancellation()
         guard let data=filesDng else {throw BayerCodeLevels.Unavailable.source}
         let worker=Task.detached(priority:.userInitiated) {
-            try BayerCodeLevels.analyzePanel(data,checkActive:{try Task.checkCancellation()})
+            try BayerCodeLevels.analyzePanel(data,densityRegion:densityRegion,checkActive:{try Task.checkCancellation()})
         }
         let value=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
         try Task.checkCancellation()
+        let proof: VerifiedRawDensityPatch?
+        if let r=densityRegion,let words=value.densityWords {
+            proof=VerifiedRawDensityPatch(captureID:id,region:r,words:words)
+        } else {proof=nil}
         var panel = LoadedRawCodePanel(levels: value.levels, losslessFields: value.losslessFields.map {
             VerifiedLosslessFields(captureID: id, fields: $0)
-        })
+        }, densityPatch:proof)
         #if DEBUG
         panel.strictWalks = value.strictWalks
         panel.bankWrites = value.bankWrites

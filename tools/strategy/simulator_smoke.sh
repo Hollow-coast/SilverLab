@@ -373,7 +373,7 @@ M26REQ
     # M28: explicit synthetic negative/open/dark through the production Files
     # reader, with a visible fixture-backed report and UUID-bound dismissal.
     PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_profile_fixture.py fixtures "$docs"
-    swiftc -swift-version 5 -D DEBUG -O -parse-as-library ios/SilverLab/Engine/{PtcDngReader,PtcPairStats,DngDensityProfile,DensityProfileFiles}.swift \
+    swiftc -swift-version 5 -D DEBUG -O -parse-as-library ios/SilverLab/Engine/{PtcDngReader,PtcPairStats,DngDensityProfile,DensityProfileFiles,StrictBayerSOF3}.swift \
       tools/strategy/CheckDngDensityProfile.swift -o "$d/m28-native-check"
     "$d/m28-native-check" "$docs" | tee "$out/sl-m28-host-proof.txt"
     cp "$docs/m28-oracle.json" "$out/"
@@ -427,6 +427,52 @@ first,second=[json.load(open(f)) for f in sys.argv[1:]]
 assert first.pop("request") != second.pop("request")
 assert first == second and first["state"] == "ready"
 M28REQ
+
+    # M30 follows the unchanged U16 proof: actual shared/odd SOF3 and
+    # a native Files original which the ordinary preview reads but EOI rejects.
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_sof3_fixture.py fixtures "$docs"
+    swiftc -swift-version 5 -D DEBUG -O -parse-as-library \
+      ios/SilverLab/Engine/{BayerCodeLevels,StrictBayerSOF3,SlantedEdgeSFR,PtcDngReader,PtcPairStats,DngDensityProfile,DensityProfileFiles}.swift \
+      tools/strategy/CheckSof3DensityProfile.swift -o "$d/m30-native-check"
+    "$d/m30-native-check" "$docs" | tee "$out/sl-m30-host-proof.txt"
+    cp "$docs/m30-oracle.json" "$out/"
+    for mode in sof12 sof16 sof3-missing-eoi; do
+      prefix="sl-m30-$mode"
+      for role in negative open dark; do cp "$docs/m30-$mode-$role.dng" "$out/"; done
+      rm -f "$docs"/sl-m28-r{1,2}-{visible.json,close.mock,closed.txt,after.png,after.jpg,after-rgb16.png} \
+        "$docs"/sl-m28-{owned.json,error.txt,before.png,before.jpg,before-rgb16.png}
+      xcrun simctl terminate "$udid" "$bid"
+      xcrun simctl launch "$udid" "$bid" --silverlab-smoke --silverlab-density-profile-smoke "$mode"
+      for ((i=0;i<85;i++)); do
+        if [[ -s "$docs/sl-m28-error.txt" ]]; then cat "$docs/sl-m28-error.txt" >&2; exit 1; fi
+        [[ -s "$docs/sl-m28-owned.json" && -s "$docs/sl-m28-r1-visible.json" ]] && break
+        sleep 1
+      done
+      if [[ ! -s "$docs/sl-m28-r1-visible.json" ]]; then echo "Missing M30 $mode visible panel" >&2; exit 1; fi
+      cp "$docs/sl-m28-owned.json" "$out/$prefix-owned.json"
+      identity="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["captureID"])' "$out/$prefix-owned.json")"
+      xcrun simctl io "$udid" screenshot "$out/$prefix-panel.png"
+      touch "$docs/sl-m28-r1-close.mock"
+      cp "$docs/sl-m28-r1-visible.json" "$out/$prefix-visible.json"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_sof3_fixture.py verify "$out/m30-oracle.json" \
+        "$mode" "$out/$prefix-owned.json" "$out/$prefix-visible.json" | tee "$out/$prefix-proof.txt"
+      "$d/so-framework-check" raw-profile-panel "$out/$prefix-panel.png" "$out/$prefix-visible.json" \
+        | tee "$out/$prefix-screen-proof.txt"
+      wait_for_panel_close "$docs/sl-m28-r1-closed.txt" "$out/$prefix-closed.txt" "DENSITY_PROFILE_CLOSED_UNCHANGED $identity"
+      for ext in .png .jpg -rgb16.png; do
+        cp "$docs/sl-m28-before$ext" "$out/$prefix-before$ext"
+        cp "$docs/sl-m28-r1-after$ext" "$out/$prefix-after$ext"
+        cmp "$out/$prefix-before$ext" "$out/$prefix-after$ext"
+      done
+      for role in negative open dark; do cmp "$docs/m30-$mode-$role.dng" "$out/m30-$mode-$role.dng"; done
+      width=270; height=304
+      if [[ "$mode" == sof16 ]]; then width=267; height=301; fi
+      "$d/so-framework-check" sfr-raster "$out/$prefix-before.png" "${width}x${height}" \
+        | tee "$out/$prefix-render-proof.txt"
+      PYTHONDONTWRITEBYTECODE=1 python3 tools/strategy/ios_density_sof3_fixture.py exports \
+        "$out/$prefix-before.jpg" "$out/$prefix-before-rgb16.png" "$width" "$height" \
+        | tee "$out/$prefix-color-proof.txt"
+    done
 
     cp "$docs/sl-result.png" "$docs/sl-control.png" "$docs/sl-d76-6.png" "$docs/sl-d76-10.png" "$docs/sl-hp5-off.png" "$docs/sl-hp5-on.png" "$out"
     cp "$docs/sl-export.jpg" "$docs/sl-paper-export.jpg" "$out"

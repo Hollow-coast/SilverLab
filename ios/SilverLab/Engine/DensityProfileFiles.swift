@@ -40,16 +40,18 @@ enum DensityProfileFiles {
     }()
 
     static func evaluate(negative: Data, open: URL, dark: URL,
+                         captureID: UUID? = nil, proof: VerifiedRawDensityPatch? = nil,
                          checkActive: @escaping @Sendable () throws -> Void = {}) async throws -> DngDensityProfile.Report {
         try await run(negative:negative,open:open,dark:dark,queue:filesQueue,
-                      checkActive:checkActive,registered:{},observedRead:nil)
+                      checkActive:checkActive,registered:{},observedRead:nil,captureID:captureID,proof:proof)
     }
 
     private static func run(
         negative: Data, open: URL, dark: URL, queue: OperationQueue,
         checkActive: @escaping @Sendable () throws -> Void,
         registered: @escaping @Sendable () -> Void,
-        observedRead: (@Sendable (Int) -> Void)?
+        observedRead: (@Sendable (Int) -> Void)?,
+        captureID: UUID? = nil, proof: VerifiedRawDensityPatch? = nil
     ) async throws -> DngDensityProfile.Report {
         let lease = Lease()
         let worker = Task.detached(priority:.userInitiated) {
@@ -77,7 +79,8 @@ enum DensityProfileFiles {
                                     try lease.check()
                                     guard error == nil else { throw PtcRefusal.unreadable }
                                     return try readReferences(negative:negative,open:o.url,dark:b.url,
-                                        check:{ try lease.check(); try checkActive() },observedRead:observedRead)
+                                        check:{ try lease.check(); try checkActive() },observedRead:observedRead,
+                                        captureID:captureID,proof:proof)
                                 })
                             }
                         }
@@ -104,7 +107,8 @@ enum DensityProfileFiles {
 
     private static func readReferences(
         negative: Data, open: URL, dark: URL,
-        check: @escaping () throws -> Void, observedRead: (@Sendable (Int) -> Void)?
+        check: @escaping () throws -> Void, observedRead: (@Sendable (Int) -> Void)?,
+        captureID: UUID?, proof: VerifiedRawDensityPatch?
     ) throws -> DngDensityProfile.Report {
         try check()
         let a = try Reference(open)
@@ -116,7 +120,8 @@ enum DensityProfileFiles {
         else { throw DngDensityProfile.Refusal(.duplicate) }
         let outcome = Result {
             try DngDensityProfile.evaluate(negative,open:a.reader(check:check,observedRead:observedRead),
-                                           dark:b.reader(check:check,observedRead:observedRead),check:check)
+                                           dark:b.reader(check:check,observedRead:observedRead),
+                                           captureID:captureID,proof:proof,check:check)
         }
         try check()
         try a.verifyUnchanged()
@@ -203,12 +208,12 @@ enum DensityProfileFiles {
         catch is CancellationError { }
     }
 
-    static func cancelDuringReadControl(negative: Data, open: URL, dark: URL) async throws {
+    static func cancelDuringReadControl(negative: Data, open: URL, dark: URL, rasterReadSize: Int = 254) async throws {
         let readStarted = DispatchSemaphore(value:0), release = DispatchSemaphore(value:0)
         let operation = Task {
             try await run(negative:negative,open:open,dark:dark,queue:filesQueue,
                           checkActive:{},registered:{},observedRead:{ count in
-                guard count == 254 else { return }
+                guard count == rasterReadSize else { return }
                 readStarted.signal()
                 _ = release.wait(timeout:.now()+5)
             })
